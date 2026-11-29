@@ -86,6 +86,14 @@ impl Pacer {
         self.next.saturating_duration_since(now)
     }
 
+    pub fn slot_time(&self) -> Instant {
+        self.next
+    }
+
+    pub fn interval(&self) -> Duration {
+        self.interval
+    }
+
     /// Call after the work of a slot is done; returns how many slots were skipped.
     pub fn finish_slot(&mut self, now: Instant) -> u64 {
         self.next += self.interval;

@@ -183,6 +183,9 @@ pub enum BotEvent {
     },
     ScreenShareStarted,
     ScreenShareStopped,
+    ShareFpsAdapted {
+        fps: u32,
+    },
     RemoteScreenShareStarted {
         identity: String,
     },
@@ -342,6 +345,7 @@ impl BotEvent {
             },
             Event::ScreenShareStarted { .. } => Self::ScreenShareStarted,
             Event::ScreenShareStopped => Self::ScreenShareStopped,
+            Event::ShareFpsAdapted { fps } => Self::ShareFpsAdapted { fps: *fps },
             Event::RemoteScreenShareStarted { identity } => Self::RemoteScreenShareStarted {
                 identity: identity.clone(),
             },

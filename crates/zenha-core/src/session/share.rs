@@ -677,4 +677,30 @@ mod tests {
             6
         );
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn share_fps_adapted_forwards_only_while_sharing() {
+        let mut h = harness();
+        h.join("geral").await;
+
+        assert!(h.backend.emit(BackendEvent::ShareFpsAdapted { fps: 30 }));
+        tokio::task::yield_now().await;
+        assert_eq!(h.events.try_recv().ok(), None);
+
+        start_share(&h, "s1");
+        assert!(matches!(h.next().await, Event::ScreenShareStarted { .. }));
+
+        assert!(h.backend.emit(BackendEvent::ShareFpsAdapted { fps: 30 }));
+        assert_eq!(h.next().await, Event::ShareFpsAdapted { fps: 30 });
+
+        assert!(h.backend.emit(BackendEvent::ShareFpsAdapted { fps: 60 }));
+        assert_eq!(h.next().await, Event::ShareFpsAdapted { fps: 60 });
+
+        h.send(Command::StopScreenShare);
+        assert_eq!(h.next().await, Event::ScreenShareStopped);
+
+        assert!(h.backend.emit(BackendEvent::ShareFpsAdapted { fps: 30 }));
+        tokio::task::yield_now().await;
+        assert_eq!(h.events.try_recv().ok(), None);
+    }
 }

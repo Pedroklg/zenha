@@ -465,6 +465,7 @@ pub(super) fn apply_room_event(state: &mut RoomState, event: UiEvent) -> Option<
         }
         share @ (UiEvent::ScreenShareStarted { .. }
         | UiEvent::ScreenShareStopped
+        | UiEvent::ShareFpsAdapted { .. }
         | UiEvent::ShareFailed { .. }
         | UiEvent::RemoteScreenShareStarted { .. }
         | UiEvent::RemoteScreenShareStopped { .. }

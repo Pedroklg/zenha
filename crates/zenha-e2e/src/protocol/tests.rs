@@ -238,6 +238,15 @@ fn core_events_are_translated() {
             identity: "t".into()
         })
     );
+    assert_eq!(
+        BotEvent::from_core(&Event::ShareFpsAdapted { fps: 30 }),
+        Some(BotEvent::ShareFpsAdapted { fps: 30 })
+    );
+    let line = encode_event(42, &BotEvent::ShareFpsAdapted { fps: 30 });
+    assert_eq!(
+        decode_event(&line).map(|s| s.event),
+        Some(BotEvent::ShareFpsAdapted { fps: 30 })
+    );
 }
 
 fn transfer(state: TransferState) -> Event {

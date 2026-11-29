@@ -399,6 +399,14 @@ fn share_events_are_forwarded_and_share_errors_are_shown_in_portuguese() {
             .translate(Event::CommandFailed(SessionError::NotInRoom))
             .is_empty()
     );
+    assert_eq!(
+        translator.translate(Event::ShareFpsAdapted { fps: 30 }),
+        vec![UiEvent::ShareFpsAdapted { fps: 30 }]
+    );
+    assert_eq!(
+        translator.translate(Event::ShareFpsAdapted { fps: 60 }),
+        vec![UiEvent::ShareFpsAdapted { fps: 60 }]
+    );
 }
 
 #[test]

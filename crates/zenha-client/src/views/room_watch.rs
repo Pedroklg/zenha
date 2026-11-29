@@ -261,7 +261,7 @@ pub(super) fn local_share_preview(
         return;
     };
     if share.preview_collapsed {
-        collapsed_share_bar(ui, compact, actions);
+        collapsed_share_bar(ui, share, compact, actions);
         ui.add_space(if compact { 8.0 } else { 16.0 });
         return;
     }
@@ -303,6 +303,7 @@ pub(super) fn local_share_preview(
                                 actions.push(UserAction::StopShare);
                             }
                         });
+                        fps_adaptation_notice_label(ui, share, 6.0);
                     });
                 });
             } else {
@@ -328,12 +329,18 @@ pub(super) fn local_share_preview(
                 if ui.button("Recolher").clicked() {
                     actions.push(UserAction::ToggleSharePreviewCollapsed);
                 }
+                fps_adaptation_notice_label(ui, share, 6.0);
             }
         });
     ui.add_space(if compact { 8.0 } else { 16.0 });
 }
 
-fn collapsed_share_bar(ui: &mut egui::Ui, compact: bool, actions: &mut Vec<UserAction>) {
+fn collapsed_share_bar(
+    ui: &mut egui::Ui,
+    share: &ShareState,
+    compact: bool,
+    actions: &mut Vec<UserAction>,
+) {
     let padding = if compact {
         Margin::symmetric(12, 8)
     } else {
@@ -360,7 +367,22 @@ fn collapsed_share_bar(ui: &mut egui::Ui, compact: bool, actions: &mut Vec<UserA
                     actions.push(UserAction::StopShare);
                 }
             });
+            fps_adaptation_notice_label(ui, share, 4.0);
         });
+}
+
+fn fps_adaptation_notice_label(ui: &mut egui::Ui, share: &ShareState, top_space: f32) {
+    if let Some(notice) = share.fps_adaptation_notice() {
+        ui.add_space(top_space);
+        ui.add(
+            egui::Label::new(
+                RichText::new(notice)
+                    .size(12.0)
+                    .color(theme::STATUS_PENDING),
+            )
+            .wrap(),
+        );
+    }
 }
 
 fn preview_box(
