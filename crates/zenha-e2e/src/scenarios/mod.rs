@@ -155,6 +155,12 @@ pub const ALL: &[ScenarioDef] = &[
         needs_media: true,
         run: p2p_share::p2p_rewatch,
     },
+    ScenarioDef {
+        name: "p2p-resume",
+        title: "Espectador volta ao P2P sozinho depois que a vaga abre",
+        needs_media: true,
+        run: p2p_share::p2p_resume,
+    },
 ];
 
 pub fn room_name(scenario: &str) -> String {
@@ -222,6 +228,7 @@ mod tests {
                 "p2p-cleanup",
                 "p2p-disabled",
                 "p2p-rewatch",
+                "p2p-resume",
             ]
         );
         assert!(!ALL[0].needs_media);
