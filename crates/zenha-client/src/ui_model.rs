@@ -352,6 +352,9 @@ pub enum UiEvent {
         preview: FeedHandle,
     },
     ScreenShareStopped,
+    ShareFpsAdapted {
+        fps: u32,
+    },
     ShareFailed {
         message: String,
     },

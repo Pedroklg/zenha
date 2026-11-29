@@ -490,6 +490,10 @@ pub enum Event {
         preview: FrameSlot,
     },
     ScreenShareStopped,
+    /// Local GPU share send rate adapted when the hardware encoder could not keep up or recovered.
+    ShareFpsAdapted {
+        fps: u32,
+    },
     RemoteScreenShareStarted {
         identity: String,
     },

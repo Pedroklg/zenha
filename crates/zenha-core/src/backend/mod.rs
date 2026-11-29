@@ -63,6 +63,9 @@ pub enum BackendEvent {
     ScreenShareEnded {
         reason: CaptureEnd,
     },
+    ShareFpsAdapted {
+        fps: u32,
+    },
     MicLevel {
         level_db: i8,
         gate_open: bool,

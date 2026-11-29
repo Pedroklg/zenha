@@ -365,6 +365,59 @@ fn local_share_preview_collapses_and_expands_in_room_ui() {
 }
 
 #[test]
+fn local_share_preview_shows_and_clears_adapted_fps_notice() {
+    let mut harness = demo_harness(egui::Vec2::new(1280.0, 720.0), demo::SELF_NAME);
+
+    harness.run_steps(2);
+    harness.get_by_label("Geral").click();
+    harness.run_steps(2);
+
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .dispatch(&ctx, vec![UserAction::OpenSharePicker]);
+    harness.run_steps(2);
+    harness.get_by_label("Iniciar").click();
+    harness.run_steps(2);
+
+    let notice = "Transmitindo a 30 fps: o encoder não acompanhou 60 fps";
+    assert!(harness.query_by_label(notice).is_none());
+
+    harness
+        .state_mut()
+        .state
+        .apply_event(crate::ui_model::UiEvent::ShareFpsAdapted { fps: 30 });
+    harness.run_steps(2);
+    assert!(harness.query_by_label(notice).is_some());
+
+    // Remains visible when collapsed.
+    harness.get_by_label("Recolher").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label(notice).is_some());
+
+    // Clears when recovering to 60 fps.
+    harness
+        .state_mut()
+        .state
+        .apply_event(crate::ui_model::UiEvent::ShareFpsAdapted { fps: 60 });
+    harness.run_steps(2);
+    assert!(harness.query_by_label(notice).is_none());
+
+    // Clears when stopping the share.
+    harness
+        .state_mut()
+        .state
+        .apply_event(crate::ui_model::UiEvent::ShareFpsAdapted { fps: 30 });
+    harness.run_steps(2);
+    assert!(harness.query_by_label(notice).is_some());
+    harness.get_by_label("Expandir").click();
+    harness.run_steps(2);
+    harness.get_by_label("Parar transmissão").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label(notice).is_none());
+}
+
+#[test]
 fn demo_update_footer_prompts_in_room_shows_progress_and_completes() {
     let mut harness = demo_harness(egui::Vec2::new(960.0, 600.0), demo::SELF_NAME);
 

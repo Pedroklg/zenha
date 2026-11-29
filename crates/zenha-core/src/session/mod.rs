@@ -249,6 +249,11 @@ impl Session {
                     self.stop_share().await;
                 }
             }
+            Some(BackendEvent::ShareFpsAdapted { fps }) => {
+                if self.sharing {
+                    self.emit(Event::ShareFpsAdapted { fps });
+                }
+            }
             Some(BackendEvent::Reconnecting) => {
                 if let Phase::Connected { reconnecting, .. } = &mut self.phase
                     && !*reconnecting

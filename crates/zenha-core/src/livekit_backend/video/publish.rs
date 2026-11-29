@@ -231,6 +231,12 @@ pub(crate) async fn publish_share(
                     let _ = events.send(BackendEvent::ScreenShareEnded { reason });
                 }
             }),
+            on_fps_adapted: Box::new({
+                let events = events.clone();
+                move |fps| {
+                    let _ = events.send(BackendEvent::ShareFpsAdapted { fps });
+                }
+            }),
         };
         match publish_gpu_share(room.clone(), target, preset, gpu_target, output).await {
             Ok(share) => return Ok(share),

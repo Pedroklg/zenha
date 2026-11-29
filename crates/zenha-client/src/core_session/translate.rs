@@ -225,6 +225,7 @@ impl Translator {
                 preview: feed_handle(preview),
             }],
             Event::ScreenShareStopped => vec![UiEvent::ScreenShareStopped],
+            Event::ShareFpsAdapted { fps } => vec![UiEvent::ShareFpsAdapted { fps }],
             Event::RemoteScreenShareStarted { identity } => {
                 vec![UiEvent::RemoteScreenShareStarted { identity }]
             }

@@ -117,6 +117,7 @@ pub struct ShareState {
     pub local: LocalShare,
     pub preview: Option<PreviewState>,
     pub preview_collapsed: bool,
+    pub adapted_fps: Option<u32>,
     pub error: Option<String>,
     pub remote: Vec<String>,
     pub watching: Option<WatchState>,
@@ -124,6 +125,13 @@ pub struct ShareState {
 }
 
 impl ShareState {
+    pub fn fps_adaptation_notice(&self) -> Option<String> {
+        (self.local == LocalShare::Active)
+            .then_some(self.adapted_fps)
+            .flatten()
+            .map(|fps| format!("Transmitindo a {fps} fps: o encoder não acompanhou 60 fps"))
+    }
+
     pub fn is_sharing_remote(&self, identity: &str) -> bool {
         self.remote.iter().any(|id| id == identity)
     }
@@ -147,6 +155,7 @@ impl ShareState {
                 self.serial += 1;
                 self.local = LocalShare::Active;
                 self.preview_collapsed = false;
+                self.adapted_fps = None;
                 self.preview = Some(PreviewState {
                     feed: preview,
                     serial: self.serial,
@@ -156,6 +165,12 @@ impl ShareState {
                 self.local = LocalShare::Idle;
                 self.preview = None;
                 self.preview_collapsed = false;
+                self.adapted_fps = None;
+            }
+            UiEvent::ShareFpsAdapted { fps } => {
+                if self.local == LocalShare::Active {
+                    self.adapted_fps = (fps < 60).then_some(fps);
+                }
             }
             UiEvent::ShareFailed { message } => {
                 self.error = Some(message);
@@ -163,6 +178,7 @@ impl ShareState {
                     self.local = LocalShare::Idle;
                     self.preview = None;
                     self.preview_collapsed = false;
+                    self.adapted_fps = None;
                 }
             }
             UiEvent::RemoteScreenShareStarted { identity } => {
@@ -190,6 +206,7 @@ impl ShareState {
         self.error = None;
         self.local = LocalShare::Starting;
         self.preview_collapsed = false;
+        self.adapted_fps = None;
     }
 
     pub(super) fn toggle_preview_collapsed(&mut self) {
@@ -637,5 +654,36 @@ mod tests {
 
         state.apply_event(UiEvent::ScreenShareStarted { preview: feed() });
         assert!(!room(&state).share.preview_collapsed);
+    }
+
+    #[test]
+    fn fps_adaptation_notice_appears_at_30fps_and_clears_on_60fps_or_stop() {
+        let mut state = state_with_code();
+        in_room(&mut state);
+
+        // Stale event while not sharing is ignored.
+        state.apply_event(UiEvent::ShareFpsAdapted { fps: 30 });
+        assert_eq!(room(&state).share.fps_adaptation_notice(), None);
+
+        state.apply_event(UiEvent::ScreenShareStarted { preview: feed() });
+        assert_eq!(room(&state).share.fps_adaptation_notice(), None);
+
+        state.apply_event(UiEvent::ShareFpsAdapted { fps: 30 });
+        assert_eq!(
+            room(&state).share.fps_adaptation_notice().as_deref(),
+            Some("Transmitindo a 30 fps: o encoder não acompanhou 60 fps")
+        );
+
+        state.apply_event(UiEvent::ShareFpsAdapted { fps: 60 });
+        assert_eq!(room(&state).share.fps_adaptation_notice(), None);
+
+        state.apply_event(UiEvent::ShareFpsAdapted { fps: 30 });
+        assert!(room(&state).share.fps_adaptation_notice().is_some());
+
+        state.apply_event(UiEvent::ScreenShareStopped);
+        assert_eq!(room(&state).share.fps_adaptation_notice(), None);
+
+        state.apply_event(UiEvent::ScreenShareStarted { preview: feed() });
+        assert_eq!(room(&state).share.fps_adaptation_notice(), None);
     }
 }

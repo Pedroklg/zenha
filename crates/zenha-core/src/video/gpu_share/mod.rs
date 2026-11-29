@@ -56,6 +56,13 @@ const MIN_SIDE: u32 = 64;
 const ENCODER_RING: usize = 4;
 const LATENCY_CAPACITY: usize = 320;
 const MAX_IN_FLIGHT_TIMESTAMPS: usize = 16;
+const ADAPTED_LOW_FPS: u32 = 30;
+const GOVERNOR_EVAL_WINDOW: Duration = Duration::from_secs(1);
+const GOVERNOR_MAX_IDLE_GAP: Duration = Duration::from_millis(500);
+const GOVERNOR_MIN_SAMPLES: usize = 3;
+const GOVERNOR_DOWN_STREAK: Duration = Duration::from_secs(3);
+const GOVERNOR_UP_STREAK: Duration = Duration::from_secs(10);
+const GOVERNOR_UP_BUDGET_RATIO: f64 = 0.60;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GpuError {
@@ -163,6 +170,7 @@ pub(crate) struct ShareOutput {
     pub preview: FrameSlot,
     pub ui_visible: Arc<AtomicBool>,
     pub on_end: Box<dyn FnOnce(CaptureEnd) + Send>,
+    pub on_fps_adapted: Box<dyn FnMut(u32) + Send>,
 }
 
 pub(crate) type SizeReport = Result<(u32, u32), String>;
@@ -474,9 +482,18 @@ impl Default for LatencyRecorder {
 }
 
 impl LatencyRecorder {
+    fn len(&self) -> usize {
+        self.samples_us.len()
+    }
+
     fn record(&mut self, duration: Duration) {
         self.samples_us
             .push(u64::try_from(duration.as_micros()).unwrap_or(u64::MAX));
+    }
+
+    fn record_ms(&mut self, ms: f64) {
+        let us = (ms.max(0.0) * 1000.0).round() as u64;
+        self.samples_us.push(us);
     }
 
     fn percentiles(&mut self) -> LatencyPercentiles {
@@ -538,6 +555,169 @@ impl InFlightTimestamps {
     }
 }
 
+/// Adapts the target send rate between `base_fps` and 30 fps with hysteresis based on p95 encode time.
+struct FpsGovernor {
+    base_fps: u32,
+    current_fps: u32,
+    down_threshold_ms: f64,
+    up_threshold_ms: f64,
+    window_start: Option<Instant>,
+    last_sample_at: Option<Instant>,
+    samples: LatencyRecorder,
+    bad_since: Option<Instant>,
+    good_since: Option<Instant>,
+}
+
+impl FpsGovernor {
+    fn new(base_fps: u32) -> Self {
+        let budget_ms = 1000.0 / f64::from(base_fps.max(1));
+        Self {
+            base_fps,
+            current_fps: base_fps,
+            down_threshold_ms: budget_ms,
+            up_threshold_ms: budget_ms * GOVERNOR_UP_BUDGET_RATIO,
+            window_start: None,
+            last_sample_at: None,
+            samples: LatencyRecorder::default(),
+            bad_since: None,
+            good_since: None,
+        }
+    }
+
+    fn current_fps(&self) -> u32 {
+        self.current_fps
+    }
+
+    /// Observes one frame's encode duration in ms and returns `Some(new_fps)` on a rate change.
+    fn observe(&mut self, encode_ms: f64, now: Instant) -> Option<u32> {
+        if self.base_fps <= ADAPTED_LOW_FPS || !encode_ms.is_finite() || encode_ms < 0.0 {
+            return None;
+        }
+        let encode_dur = Duration::from_micros((encode_ms * 1000.0).round() as u64);
+        if self.last_sample_at.is_some_and(|last| {
+            now.saturating_duration_since(last)
+                .saturating_sub(encode_dur)
+                > GOVERNOR_MAX_IDLE_GAP
+        }) {
+            self.samples.clear();
+            self.window_start = None;
+            self.bad_since = None;
+            self.good_since = None;
+        }
+        self.last_sample_at = Some(now);
+
+        let Some(win_start) = self.window_start else {
+            self.window_start = Some(now);
+            self.samples.record_ms(encode_ms);
+            return None;
+        };
+
+        if now.saturating_duration_since(win_start) < GOVERNOR_EVAL_WINDOW {
+            self.samples.record_ms(encode_ms);
+            return None;
+        }
+
+        if self.samples.len() < GOVERNOR_MIN_SAMPLES {
+            self.samples.clear();
+            self.window_start = Some(now);
+            self.bad_since = None;
+            self.good_since = None;
+            self.samples.record_ms(encode_ms);
+            return None;
+        }
+
+        let p95_ms = self.samples.percentiles().p95_ms;
+        self.samples.clear();
+
+        if let Some(next_fps) = self.evaluate_window(p95_ms, win_start, now) {
+            self.current_fps = next_fps;
+            self.bad_since = None;
+            self.good_since = None;
+            // Start the next window on the first post-transition frame so the trigger sample
+            // from the previous cadence does not bias the new cadence's initial window.
+            self.window_start = None;
+            return Some(next_fps);
+        }
+
+        self.window_start = Some(now);
+        self.samples.record_ms(encode_ms);
+        None
+    }
+
+    fn evaluate_window(&mut self, p95_ms: f64, win_start: Instant, now: Instant) -> Option<u32> {
+        if self.current_fps > ADAPTED_LOW_FPS {
+            self.good_since = None;
+            if p95_ms > self.down_threshold_ms {
+                let since = *self.bad_since.get_or_insert(win_start);
+                if now.saturating_duration_since(since) >= GOVERNOR_DOWN_STREAK {
+                    return Some(ADAPTED_LOW_FPS);
+                }
+            } else {
+                self.bad_since = None;
+            }
+        } else {
+            self.bad_since = None;
+            if p95_ms < self.up_threshold_ms {
+                let since = *self.good_since.get_or_insert(win_start);
+                if now.saturating_duration_since(since) >= GOVERNOR_UP_STREAK {
+                    return Some(self.base_fps);
+                }
+            } else {
+                self.good_since = None;
+            }
+        }
+        None
+    }
+}
+
+/// Decides which pacer slots are submitted to the encoder when the send rate is throttled.
+struct SubmitThrottle {
+    base_fps: u32,
+    base_interval: Duration,
+    last_submitted_slot: Option<Instant>,
+}
+
+impl SubmitThrottle {
+    fn new(base_fps: u32, base_interval: Duration) -> Self {
+        Self {
+            base_fps,
+            base_interval,
+            last_submitted_slot: None,
+        }
+    }
+
+    fn should_submit(
+        &self,
+        target_fps: u32,
+        slot_time: Instant,
+        fresh: bool,
+        force_key: bool,
+        due: bool,
+    ) -> bool {
+        if force_key || due {
+            return true;
+        }
+        if !fresh {
+            return false;
+        }
+        if target_fps >= self.base_fps {
+            return true;
+        }
+        let stride = (self.base_fps / target_fps.max(1)).max(1);
+        let min_gap = self.base_interval * stride;
+        self.last_submitted_slot
+            .is_none_or(|prev| slot_time.saturating_duration_since(prev) >= min_gap)
+    }
+
+    fn mark_submitted(&mut self, slot_time: Instant) {
+        self.last_submitted_slot = Some(slot_time);
+    }
+
+    fn reset(&mut self) {
+        self.last_submitted_slot = None;
+    }
+}
+
 #[derive(Default)]
 struct Stats {
     captured: u64,
@@ -555,13 +735,14 @@ struct Stats {
 }
 
 impl Stats {
-    fn log(&mut self, window: Duration, encoder: &str, codec: &str) {
+    fn log(&mut self, window: Duration, encoder: &str, codec: &str, target_fps: u32) {
         let secs = window.as_secs_f64().max(0.001);
         let busy_ms = self.busy.as_secs_f64() * 1000.0 / self.submitted.max(1) as f64;
         let pct = self.encode_latency.percentiles();
         tracing::info!(
             encoder,
             codec,
+            target_fps,
             captured = self.captured,
             submitted = self.submitted,
             skipped = self.skipped,
@@ -637,6 +818,7 @@ fn run(
         preview: output.preview,
         preview_gate: PreviewGate::new(SHARE_PREVIEW_INTERVAL),
         ui_visible: output.ui_visible,
+        on_fps_adapted: output.on_fps_adapted,
     };
     let end = match share.run(stop) {
         Ok(None) => return,
@@ -658,6 +840,7 @@ struct Share {
     preview: FrameSlot,
     preview_gate: PreviewGate,
     ui_visible: Arc<AtomicBool>,
+    on_fps_adapted: Box<dyn FnMut(u32) + Send>,
 }
 
 impl Share {
@@ -671,11 +854,14 @@ impl Share {
             ..Stats::default()
         };
         let mut in_flight = InFlightTimestamps::default();
+        let mut governor = FpsGovernor::new(self.config.fps);
+        let mut submit_throttle = SubmitThrottle::new(self.config.fps, pacer.interval());
         let mut window_start = start;
         let mut last_submit: Option<Instant> = None;
         let mut force_key = true;
         let mut resize = ResizeWatch::default();
         while !stop.load(Ordering::SeqCst) {
+            let slot_time = pacer.slot_time();
             timer.sleep(pacer.until_next(Instant::now()));
             let Some(pipeline) = self.pipeline.as_mut() else {
                 return Err(GpuError::Unsupported("gpu share pipeline missing"));
@@ -703,6 +889,7 @@ impl Share {
                 self.pipeline = Some(Pipeline::new(&self.device, &self.context, &self.config)?);
                 force_key = true;
                 last_submit = None;
+                submit_throttle.reset();
                 in_flight.clear();
                 continue;
             }
@@ -718,7 +905,13 @@ impl Share {
             let outputs = if controls.active_sinks == 0 {
                 force_key = true;
                 pipeline.encoder.poll()?
-            } else if fresh || force_key || due {
+            } else if submit_throttle.should_submit(
+                governor.current_fps(),
+                slot_time,
+                fresh,
+                force_key,
+                due,
+            ) {
                 let texture = pipeline.converter.convert()?;
                 let timestamp = i64::try_from(start.elapsed().as_nanos() / 100).unwrap_or(i64::MAX);
                 let encode_start = Instant::now();
@@ -730,6 +923,7 @@ impl Share {
                     stats.busy += began.elapsed();
                     force_key = false;
                     last_submit = Some(Instant::now());
+                    submit_throttle.mark_submitted(slot_time);
                 } else {
                     stats.skipped += 1;
                 }
@@ -742,9 +936,19 @@ impl Share {
                 stats.encoded += 1;
                 let sent = Instant::now();
                 if let Some(submitted_at) = in_flight.take(output.time_us) {
-                    stats
-                        .encode_latency
-                        .record(sent.saturating_duration_since(submitted_at));
+                    let encode_time = sent.saturating_duration_since(submitted_at);
+                    stats.encode_latency.record(encode_time);
+                    let prev_fps = governor.current_fps();
+                    if let Some(next_fps) =
+                        governor.observe(encode_time.as_secs_f64() * 1000.0, sent)
+                    {
+                        tracing::info!(
+                            from_fps = prev_fps,
+                            to_fps = next_fps,
+                            "gpu share fps adapted"
+                        );
+                        (self.on_fps_adapted)(next_fps);
+                    }
                 }
                 if let Some(previous) = stats.last_output.replace(sent) {
                     stats.max_gap = stats.max_gap.max(sent - previous);
@@ -771,6 +975,7 @@ impl Share {
                     now.duration_since(window_start),
                     pipeline.encoder.name(),
                     pipeline.encoder.codec_label(),
+                    governor.current_fps(),
                 );
                 window_start = now;
             }
@@ -953,5 +1158,214 @@ mod tests {
         in_flight.push(6000, t2);
         assert_eq!(in_flight.take(0), Some(t1));
         assert_eq!(in_flight.take(0), Some(t2));
+    }
+
+    fn feed_stream(
+        governor: &mut FpsGovernor,
+        start: Instant,
+        duration: Duration,
+        step: Duration,
+        encode_ms: f64,
+    ) -> Vec<(Duration, u32)> {
+        let mut transitions = Vec::new();
+        let mut offset = Duration::ZERO;
+        while offset <= duration {
+            if let Some(fps) = governor.observe(encode_ms, start + offset) {
+                transitions.push((offset, fps));
+            }
+            offset += step;
+        }
+        transitions
+    }
+
+    #[test]
+    fn fps_governor_drops_after_sustained_high_p95_and_ignores_short_spikes() {
+        let t0 = Instant::now();
+        let mut gov = FpsGovernor::new(60);
+        let step60 = Duration::from_millis(16);
+
+        // Short 2s burst of 25 ms encodes followed by healthy 8 ms must not drop.
+        assert!(feed_stream(&mut gov, t0, Duration::from_secs(2), step60, 25.0).is_empty());
+        assert!(
+            feed_stream(
+                &mut gov,
+                t0 + Duration::from_secs(2) + step60,
+                Duration::from_secs(2),
+                step60,
+                8.0
+            )
+            .is_empty()
+        );
+        assert_eq!(gov.current_fps(), 60);
+
+        // Occasional single-frame spikes (1 in 60) leave p95 within budget and do not drop.
+        let t_outliers = t0 + Duration::from_secs(5);
+        for i in 0..300u64 {
+            let ms = if i % 60 == 0 { 45.0 } else { 8.0 };
+            assert_eq!(gov.observe(ms, t_outliers + step60 * i as u32), None);
+        }
+        assert_eq!(gov.current_fps(), 60);
+
+        // Sustained > 16.67 ms p95 for ~3s drops to 30 fps once.
+        let t_bad = t0 + Duration::from_secs(11);
+        let transitions = feed_stream(&mut gov, t_bad, Duration::from_secs(5), step60, 25.0);
+        assert_eq!(transitions.len(), 1);
+        assert_eq!(transitions[0].1, 30);
+        assert!(transitions[0].0 >= Duration::from_secs(3));
+        assert!(transitions[0].0 < Duration::from_secs(4));
+        assert_eq!(gov.current_fps(), 30);
+    }
+
+    #[test]
+    fn fps_governor_recovers_after_good_window_and_does_not_oscillate() {
+        let t0 = Instant::now();
+        let mut gov = FpsGovernor::new(60);
+        let step60 = Duration::from_millis(16);
+        let step30 = Duration::from_millis(33);
+
+        // Drop to 30 fps.
+        let down = feed_stream(&mut gov, t0, Duration::from_secs(4), step60, 25.0);
+        assert_eq!(down.last().map(|&(_, fps)| fps), Some(30));
+
+        // 12.0 ms is below 16.67 ms (60 fps budget) but above 10.0 ms (60% threshold): stay at 30 fps.
+        let t_band = t0 + Duration::from_secs(5);
+        assert!(feed_stream(&mut gov, t_band, Duration::from_secs(20), step30, 12.0).is_empty());
+        assert_eq!(gov.current_fps(), 30);
+
+        // 8s below 10.0 ms interrupted by one 14.0 ms window resets the recovery streak.
+        let t_partial = t0 + Duration::from_secs(26);
+        assert!(feed_stream(&mut gov, t_partial, Duration::from_secs(8), step30, 8.0).is_empty());
+        assert!(
+            feed_stream(
+                &mut gov,
+                t0 + Duration::from_secs(34) + step30,
+                Duration::from_millis(1500),
+                step30,
+                14.0
+            )
+            .is_empty()
+        );
+        assert!(
+            feed_stream(
+                &mut gov,
+                t0 + Duration::from_secs(36),
+                Duration::from_secs(8),
+                step30,
+                8.0
+            )
+            .is_empty()
+        );
+        assert_eq!(gov.current_fps(), 30);
+
+        // Full 10s below 10.0 ms recovers back to 60 fps.
+        let t_good = t0 + Duration::from_secs(45);
+        let up = feed_stream(&mut gov, t_good, Duration::from_secs(12), step30, 8.0);
+        assert_eq!(up.len(), 1);
+        assert_eq!(up[0].1, 60);
+        assert!(up[0].0 >= Duration::from_secs(10));
+        assert!(up[0].0 < Duration::from_secs(11));
+        assert_eq!(gov.current_fps(), 60);
+    }
+
+    #[test]
+    fn fps_governor_ignores_30fps_presets_and_idle_gaps() {
+        let t0 = Instant::now();
+        let mut gov30 = FpsGovernor::new(30);
+        assert!(
+            feed_stream(
+                &mut gov30,
+                t0,
+                Duration::from_secs(10),
+                Duration::from_millis(33),
+                40.0
+            )
+            .is_empty()
+        );
+        assert_eq!(gov30.current_fps(), 30);
+
+        // Idle gap (1 Hz keepalive for 3s) between two 2s high-latency bursts must not bridge them.
+        let mut gov60 = FpsGovernor::new(60);
+        let step60 = Duration::from_millis(16);
+        assert!(feed_stream(&mut gov60, t0, Duration::from_secs(2), step60, 25.0).is_empty());
+        for sec in 3..=5u64 {
+            assert_eq!(gov60.observe(25.0, t0 + Duration::from_secs(sec)), None);
+        }
+        assert!(
+            feed_stream(
+                &mut gov60,
+                t0 + Duration::from_secs(6),
+                Duration::from_secs(2),
+                step60,
+                25.0
+            )
+            .is_empty()
+        );
+        assert_eq!(gov60.current_fps(), 60);
+
+        // A genuinely slow frame taking 700 ms keeps the streak alive instead of counting as idle.
+        let t_stall = t0 + Duration::from_secs(10);
+        assert!(
+            feed_stream(
+                &mut gov60,
+                t_stall,
+                Duration::from_millis(2500),
+                step60,
+                25.0
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            gov60.observe(700.0, t_stall + Duration::from_millis(3200)),
+            Some(30)
+        );
+    }
+
+    #[test]
+    fn submit_throttle_skips_half_at_30fps_and_preserves_30fps_sources_and_keyframes() {
+        let t0 = Instant::now();
+        let interval = Duration::from_secs(1) / 60;
+        let mut throttle = SubmitThrottle::new(60, interval);
+
+        // At 60 fps target, every fresh frame submits.
+        for slot in 0..4u32 {
+            let st = t0 + interval * slot;
+            assert!(throttle.should_submit(60, st, true, false, false));
+            throttle.mark_submitted(st);
+        }
+
+        // Switching to 30 fps skips the immediate next 16.7 ms slot and submits at 33.3 ms.
+        throttle.reset();
+        let mut submitted_slots = Vec::new();
+        for slot in 0..6u32 {
+            let st = t0 + interval * slot;
+            if throttle.should_submit(30, st, true, false, false) {
+                throttle.mark_submitted(st);
+                submitted_slots.push(slot);
+            }
+        }
+        assert_eq!(submitted_slots, vec![0, 2, 4]);
+
+        // A 30 fps source arriving only on odd slots (1, 3, 5) still submits every frame.
+        throttle.reset();
+        let mut odd_submitted = Vec::new();
+        for slot in 0..6u32 {
+            let st = t0 + interval * slot;
+            let fresh = slot % 2 == 1;
+            if throttle.should_submit(30, st, fresh, false, false) {
+                throttle.mark_submitted(st);
+                odd_submitted.push(slot);
+            }
+        }
+        assert_eq!(odd_submitted, vec![1, 3, 5]);
+
+        // Force keyframe or keepalive bypasses skip; rejected encode does not advance throttle.
+        throttle.reset();
+        assert!(throttle.should_submit(30, t0, true, false, false));
+        throttle.mark_submitted(t0);
+        assert!(!throttle.should_submit(30, t0 + interval, true, false, false));
+        assert!(throttle.should_submit(30, t0 + interval, false, true, false));
+        // If encoder rejected slot 2 (mark_submitted not called), slot 3 can retry immediately.
+        assert!(throttle.should_submit(30, t0 + interval * 2, true, false, false));
+        assert!(throttle.should_submit(30, t0 + interval * 3, true, false, false));
     }
 }
