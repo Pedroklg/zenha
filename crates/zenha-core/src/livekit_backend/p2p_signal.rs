@@ -66,6 +66,14 @@ mod tests {
             P2pSignal::Bye {
                 session_id: "sess-01".to_owned(),
             },
+            P2pSignal::Pause {
+                session_id: "sess-01".to_owned(),
+                paused: true,
+            },
+            P2pSignal::Pause {
+                session_id: "sess-01".to_owned(),
+                paused: false,
+            },
         ];
 
         for signal in samples {

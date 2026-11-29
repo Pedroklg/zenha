@@ -510,9 +510,6 @@ impl MediaBackend for LiveKitBackend {
         if !visible {
             self.watch.pause_stream();
         }
-        if self.watch.watched_identity().is_none() {
-            return;
-        }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -524,16 +521,17 @@ impl MediaBackend for LiveKitBackend {
                 .lock()
                 .await
                 .as_ref()
-                .map(|conn| (conn.room.clone(), conn.events_tx.clone()));
-            let Some((room, events)) = current else {
-                return;
-            };
-            let Some(identity) = watch.watched_identity() else {
+                .map(|conn| (conn.room.clone(), conn.events_tx.clone(), conn.p2p.clone()));
+            let Some((room, events, p2p)) = current else {
                 return;
             };
             let visible = flags.ui_visible.0.load(Ordering::SeqCst);
-            // P2P keeps running while hidden; only the SFU subscription follows the window.
-            if visible && watch.uses_p2p() {
+            p2p.set_ui_visible(visible);
+            let Some(identity) = watch.watched_identity() else {
+                return;
+            };
+            // While P2P owns the stream, visibility pauses or resumes P2P instead of touching the SFU.
+            if watch.uses_p2p() {
                 return;
             }
             let track = room::set_screen_share_video_subscribed(&room, &identity, visible);

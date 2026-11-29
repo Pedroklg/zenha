@@ -499,6 +499,17 @@ mod tests {
             ),
             DataRoute::Ignore
         ));
+
+        // Unknown future signal types are ignored cleanly without breaking the session.
+        assert!(matches!(
+            route_data_packet(
+                DataPacketKind::Reliable,
+                Some(P2P_SIGNAL_TOPIC.to_owned()),
+                Some("peer-a".to_owned()),
+                br#"{"type":"future_signal","session_id":"sess-1"}"#.to_vec(),
+            ),
+            DataRoute::Ignore
+        ));
     }
 
     #[test]
