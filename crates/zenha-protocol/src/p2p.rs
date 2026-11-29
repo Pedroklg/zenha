@@ -40,6 +40,10 @@ pub enum P2pSignal {
     Bye {
         session_id: String,
     },
+    Pause {
+        session_id: String,
+        paused: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -63,14 +67,15 @@ impl P2pSignal {
             | Self::Answer { session_id, .. }
             | Self::Ice { session_id, .. }
             | Self::Fallback { session_id, .. }
-            | Self::Bye { session_id } => session_id,
+            | Self::Bye { session_id }
+            | Self::Pause { session_id, .. } => session_id,
         }
     }
 
     pub fn validate(&self) -> Result<(), P2pSignalError> {
         validate_session_id(self.session_id())?;
         match self {
-            Self::Request { .. } | Self::Bye { .. } => Ok(()),
+            Self::Request { .. } | Self::Bye { .. } | Self::Pause { .. } => Ok(()),
             Self::Reject { reason, .. } | Self::Fallback { reason, .. } => validate_reason(reason),
             Self::Offer { sdp, .. } | Self::Answer { sdp, .. } => {
                 if sdp.trim().is_empty() {
@@ -138,6 +143,31 @@ mod tests {
         assert_eq!(
             P2pSignal::Bye {
                 session_id: " s".to_owned()
+            }
+            .validate(),
+            Err(P2pSignalError::InvalidField("session_id"))
+        );
+    }
+
+    #[test]
+    fn pause_signal_round_trips_through_json_and_validates() {
+        for paused in [true, false] {
+            let signal = P2pSignal::Pause {
+                session_id: "sess-01".to_owned(),
+                paused,
+            };
+            let json = serde_json::to_string(&signal).unwrap();
+            assert!(json.contains(r#""type":"pause""#));
+            assert!(json.contains(&format!(r#""paused":{paused}"#)));
+            let parsed: P2pSignal = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed, signal);
+            assert_eq!(parsed.session_id(), "sess-01");
+            assert_eq!(parsed.validate(), Ok(()));
+        }
+        assert_eq!(
+            P2pSignal::Pause {
+                session_id: String::new(),
+                paused: true,
             }
             .validate(),
             Err(P2pSignalError::InvalidField("session_id"))

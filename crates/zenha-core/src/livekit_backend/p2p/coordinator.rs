@@ -52,6 +52,23 @@ impl P2pShareSource {
             P2pVideoSource::Raw(fan_out) => fan_out.remove(sink_id),
         }
     }
+
+    fn set_sink_active(&self, sink_id: &str, active: bool) {
+        match &self.video {
+            P2pVideoSource::Encoded(fan_out) => {
+                fan_out.set_active(sink_id, active);
+            }
+            P2pVideoSource::Raw(fan_out) => {
+                fan_out.set_active(sink_id, active);
+            }
+        }
+    }
+
+    fn request_keyframe(&self, sink_id: &str) {
+        if let P2pVideoSource::Encoded(fan_out) = &self.video {
+            fan_out.request_keyframe(sink_id);
+        }
+    }
 }
 
 enum Cmd {
@@ -66,6 +83,7 @@ enum Cmd {
         epoch: u64,
     },
     WatchStopped,
+    SetUiVisible(bool),
     ParticipantLeft(String),
     RemoteShareStopped(String),
 }
@@ -102,6 +120,10 @@ impl P2pCoordinatorHandle {
         self.send(Cmd::WatchStopped);
     }
 
+    pub(crate) fn set_ui_visible(&self, visible: bool) {
+        self.send(Cmd::SetUiVisible(visible));
+    }
+
     pub(crate) fn participant_left(&self, identity: String) {
         self.send(Cmd::ParticipantLeft(identity));
     }
@@ -134,12 +156,16 @@ pub(crate) fn spawn_p2p_coordinator(
         max_viewers = config.max_viewers,
         "p2p share configured"
     );
+    let mut state = P2pState::new(config.enabled, config.max_viewers);
+    if !flags.ui_visible.0.load(Ordering::SeqCst) {
+        let _ = state.set_ui_visible(false, Instant::now());
+    }
     let coordinator = Coordinator {
         room,
         events_tx,
         flags,
         watch,
-        state: P2pState::new(config.enabled, config.max_viewers),
+        state,
         source: None,
         senders: HashMap::new(),
         receiver: None,
@@ -165,6 +191,7 @@ struct Link {
 struct Sender {
     link: Link,
     health: Option<HealthMonitor>,
+    paused: bool,
 }
 
 struct Receiver {
@@ -238,6 +265,7 @@ impl Coordinator {
                 Instant::now(),
             ),
             Cmd::WatchStopped => self.state.watch_stopped(),
+            Cmd::SetUiVisible(visible) => self.state.set_ui_visible(visible, Instant::now()),
             Cmd::ParticipantLeft(identity) => self.state.participant_left(&identity),
             Cmd::RemoteShareStopped(identity) => self.state.remote_share_stopped(&identity),
         }
@@ -298,7 +326,11 @@ impl Coordinator {
                         .source
                         .as_ref()
                         .map_or(0, |source| source.preset.max_bitrate_bps());
-                    sender.health = Some(HealthMonitor::new(preset_bps, now));
+                    let mut health = HealthMonitor::new(preset_bps, now);
+                    if sender.paused {
+                        health.set_paused(true, now);
+                    }
+                    sender.health = Some(health);
                     log_outcome(P2pRole::Sender, &viewer, &session_id, None, None);
                 }
                 Vec::new()
@@ -397,6 +429,34 @@ impl Coordinator {
                 self.close_sender(&viewer, reason);
                 Vec::new()
             }
+            Action::SetSenderActive {
+                viewer,
+                active,
+                request_keyframe,
+            } => {
+                if let Some(sender) = self.senders.get_mut(&viewer) {
+                    let paused = !active;
+                    sender.paused = paused;
+                    if let Some(health) = sender.health.as_mut() {
+                        health.set_paused(paused, Instant::now());
+                    }
+                    if let Some(source) = &self.source {
+                        let id = sink_id(&sender.link.session_id);
+                        source.set_sink_active(&id, active);
+                        if request_keyframe {
+                            source.request_keyframe(&id);
+                        }
+                    }
+                    tracing::debug!(
+                        peer = %viewer,
+                        session_id = %sender.link.session_id,
+                        active,
+                        request_keyframe,
+                        "p2p sender active state changed"
+                    );
+                }
+                Vec::new()
+            }
             Action::OpenReceiver {
                 broadcaster,
                 session_id,
@@ -405,7 +465,7 @@ impl Coordinator {
                 if self.open_receiver(broadcaster, &session_id, &sdp).await {
                     Vec::new()
                 } else {
-                    self.state.receiver_failed(&session_id)
+                    self.state.receiver_failed(&session_id, Instant::now())
                 }
             }
             Action::ReceiverIce { candidate } => {
@@ -507,10 +567,14 @@ impl Coordinator {
             }
         };
         let link = self.link(session_id, peer, events);
-        if let Some(old) = self
-            .senders
-            .insert(viewer.to_owned(), Sender { link, health: None })
-        {
+        if let Some(old) = self.senders.insert(
+            viewer.to_owned(),
+            Sender {
+                link,
+                health: None,
+                paused: false,
+            },
+        ) {
             source.remove_sink(&sink_id(&old.link.session_id));
         }
         tracing::info!(peer = viewer, %session_id, "p2p offer sent");

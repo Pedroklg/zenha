@@ -29,20 +29,31 @@ const PUBLISH_TIMEOUT: Duration = Duration::from_secs(15);
 const UNPUBLISH_TIMEOUT: Duration = Duration::from_secs(5);
 const DYNACAST_POLL: Duration = Duration::from_millis(250);
 
+struct RawVideoSink {
+    id: String,
+    source: NativeVideoSource,
+    active: bool,
+}
+
 /// Copies the e2e test-pattern frames to the P2P senders, which encode them in `libwebrtc`.
 #[derive(Default)]
 pub(crate) struct RawVideoFanOut {
-    sinks: StdMutex<Vec<(String, NativeVideoSource)>>,
+    sinks: StdMutex<Vec<RawVideoSink>>,
 }
 
 impl RawVideoFanOut {
     pub(crate) fn add(&self, id: impl Into<String>, source: NativeVideoSource) {
         let id = id.into();
         let mut sinks = self.sinks.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, existing)) = sinks.iter_mut().find(|(sink_id, _)| *sink_id == id) {
-            *existing = source;
+        if let Some(existing) = sinks.iter_mut().find(|sink| sink.id == id) {
+            existing.source = source;
+            existing.active = true;
         } else {
-            sinks.push((id, source));
+            sinks.push(RawVideoSink {
+                id,
+                source,
+                active: true,
+            });
         }
     }
 
@@ -50,13 +61,22 @@ impl RawVideoFanOut {
         self.sinks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(sink_id, _)| sink_id != id);
+            .retain(|sink| sink.id != id);
+    }
+
+    pub(crate) fn set_active(&self, id: &str, active: bool) -> bool {
+        let mut sinks = self.sinks.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(sink) = sinks.iter_mut().find(|sink| sink.id == id) else {
+            return false;
+        };
+        sink.active = active;
+        true
     }
 
     fn send_frame(&self, frame: &RtcFrame<I420Buffer>) {
         let sinks = self.sinks.lock().unwrap_or_else(PoisonError::into_inner);
-        for (_, source) in sinks.iter() {
-            source.capture_frame(frame);
+        for sink in sinks.iter().filter(|sink| sink.active) {
+            sink.source.capture_frame(frame);
         }
     }
 }

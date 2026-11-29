@@ -19,6 +19,8 @@ const SECOND_VIEWER: &str = "viewer-2";
 const FRAME_WINDOW_MS: u64 = 3000;
 /// Covers ICE on loopback plus the viewer's 10 s NAT timeout.
 const OUTCOME_WITHIN: Duration = Duration::from_secs(15);
+/// Covers the 30 s post-fallback retry backoff plus ICE setup on loopback.
+const RESUME_WITHIN: Duration = Duration::from_secs(45);
 const LOG_POLL: Duration = Duration::from_millis(250);
 /// The sharer accepts one request per viewer every 5 s.
 const REQUEST_COOLDOWN: Duration = Duration::from_millis(5500);
@@ -66,7 +68,16 @@ fn wait_log<T>(
     what: &str,
     found: impl Fn(&[String]) -> Option<T>,
 ) -> anyhow::Result<T> {
-    let deadline = Instant::now() + OUTCOME_WITHIN;
+    wait_log_within(bot, OUTCOME_WITHIN, what, found)
+}
+
+fn wait_log_within<T>(
+    bot: &BotProcess,
+    within: Duration,
+    what: &str,
+    found: impl Fn(&[String]) -> Option<T>,
+) -> anyhow::Result<T> {
+    let deadline = Instant::now() + within;
     loop {
         if let Some(value) = found(&bot.log_tail(usize::MAX)) {
             return Ok(value);
@@ -75,7 +86,7 @@ fn wait_log<T>(
             bail!(
                 "{} did not log {what} within {:.0} s",
                 bot.name(),
-                OUTCOME_WITHIN.as_secs_f64()
+                within.as_secs_f64()
             );
         }
         std::thread::sleep(LOG_POLL);
@@ -323,6 +334,46 @@ pub(super) fn p2p_rewatch(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     watch(&viewer)?;
     wait_new_p2p(ctx, &viewer, &first.session_id)?;
     measure(ctx, &viewer)
+}
+
+pub(super) fn p2p_resume(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
+    let (sharer, viewer) = sharer_and_viewer(ctx, true, true)?;
+    watch(&viewer)?;
+    let first = expect_outcome(ctx, &viewer, 0, "p2p_active", "none")?;
+
+    let second = ctx.spawn_p2p(SECOND_VIEWER, false, true)?;
+    second.send(&BotCommand::SetMuted { muted: true })?;
+    let room = ctx.room();
+    ctx.join(&second, &room)?;
+    watch(&second)?;
+    expect_outcome(ctx, &second, 0, "sfu_fallback", "limit_exceeded")?;
+    expect_outcome(ctx, &viewer, 1, "sfu_fallback", "limit_exceeded")?;
+    wait_log(&sharer, "the drained sender closing", |log| {
+        sender_closes(log)
+            .into_iter()
+            .find(|(reason, active)| reason == "limit_exceeded" && active == "0")
+    })?;
+
+    stop_watching(&second)?;
+    let since = Instant::now();
+    let resumed = wait_log_within(
+        &viewer,
+        RESUME_WITHIN,
+        "p2p resume on a new session",
+        |log| {
+            outcomes(log)
+                .into_iter()
+                .find(|o| o.outcome == "p2p_active" && o.session_id != first.session_id)
+        },
+    )?;
+    ctx.measure_ms("time_to_p2p_resume", since);
+    ctx.rec.step(format!(
+        "{}: resumed p2p_active, session {}",
+        viewer.name(),
+        resumed.session_id
+    ));
+    measure(ctx, &viewer)?;
+    stop_watching(&viewer)
 }
 
 #[cfg(test)]

@@ -116,6 +116,16 @@ impl<S> VideoFanOut<S> {
         true
     }
 
+    /// Schedules a keyframe on the next encoder tick for `id`.
+    pub(crate) fn request_keyframe(&self, id: &str) -> bool {
+        let mut sinks = self.lock();
+        let Some(sink) = sinks.iter_mut().find(|sink| sink.id == id) else {
+            return false;
+        };
+        sink.needs_keyframe = true;
+        true
+    }
+
     pub(crate) fn has_active_sinks(&self) -> bool {
         self.lock().iter().any(|sink| sink.active)
     }
@@ -312,6 +322,11 @@ mod tests {
         assert!(!fan_out.poll_controls(8_000_000).force_keyframe);
 
         assert!(fan_out.set_active("peer:a", true));
+        assert!(fan_out.poll_controls(8_000_000).force_keyframe);
+        assert!(!fan_out.poll_controls(8_000_000).force_keyframe);
+
+        assert!(fan_out.request_keyframe("peer:a"));
+        assert!(!fan_out.request_keyframe("missing"));
         assert!(fan_out.poll_controls(8_000_000).force_keyframe);
         assert!(!fan_out.poll_controls(8_000_000).force_keyframe);
     }

@@ -43,18 +43,32 @@ impl Degradation {
 #[derive(Debug)]
 pub(super) struct HealthMonitor {
     floor_bps: f64,
-    connected_at: Instant,
+    warmup_since: Instant,
     degraded_since: Option<Instant>,
     last_discarded: Option<u32>,
+    paused: bool,
 }
 
 impl HealthMonitor {
     pub(super) fn new(preset_bitrate_bps: u64, connected_at: Instant) -> Self {
         Self {
             floor_bps: preset_bitrate_bps as f64 * BITRATE_FLOOR_RATIO,
-            connected_at,
+            warmup_since: connected_at,
             degraded_since: None,
             last_discarded: None,
+            paused: false,
+        }
+    }
+
+    pub(super) fn set_paused(&mut self, paused: bool, now: Instant) {
+        if self.paused == paused {
+            return;
+        }
+        self.paused = paused;
+        self.degraded_since = None;
+        if !paused {
+            self.warmup_since = now;
+            self.last_discarded = None;
         }
     }
 
@@ -64,11 +78,15 @@ impl HealthMonitor {
         stats: &P2pStatsSnapshot,
         now: Instant,
     ) -> Option<Degradation> {
+        if self.paused {
+            self.degraded_since = None;
+            return None;
+        }
         let discards_grew = self
             .last_discarded
             .is_some_and(|last| stats.packets_discarded_on_send > last);
         self.last_discarded = Some(stats.packets_discarded_on_send);
-        let cause = if now.saturating_duration_since(self.connected_at) < WARMUP {
+        let cause = if now.saturating_duration_since(self.warmup_since) < WARMUP {
             None
         } else {
             self.degradation(stats, discards_grew)
@@ -339,6 +357,30 @@ mod tests {
         };
         assert_eq!(static_screen.evaluate(&calm, at(t0, 4)), None);
         assert_eq!(static_screen.evaluate(&calm, at(t0, 20)), None);
+    }
+
+    #[test]
+    fn paused_monitor_ignores_degradation_and_restarts_warmup_on_resume() {
+        let t0 = Instant::now();
+        let mut monitor = HealthMonitor::new(PRESET_BPS, t0);
+        let low = P2pStatsSnapshot {
+            available_outgoing_bitrate_bps: Some(1_000_000.0),
+            ..healthy()
+        };
+        assert_eq!(monitor.evaluate(&low, at(t0, 4)), None);
+        monitor.set_paused(true, at(t0, 5));
+        for secs in 6..20 {
+            assert_eq!(monitor.evaluate(&low, at(t0, secs)), None, "t={secs}");
+        }
+        monitor.set_paused(false, at(t0, 20));
+        // Warmup (3 s) + hysteresis (5 s) must both elapse after resume before triggering.
+        for secs in 20..28 {
+            assert_eq!(monitor.evaluate(&low, at(t0, secs)), None, "t={secs}");
+        }
+        assert_eq!(
+            monitor.evaluate(&low, at(t0, 28)),
+            Some(Degradation::LowBitrate)
+        );
     }
 
     #[test]
