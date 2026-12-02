@@ -15,8 +15,8 @@ use crate::audio::share_audio::{
 use crate::livekit_backend::TaskGuard;
 
 const SHARE_AUDIO_TRACK_NAME: &str = "screen-audio";
-const SHARE_AUDIO_QUEUE_MS: u32 = 100;
-const SHARE_AUDIO_BACKLOG_FRAMES: usize = 20;
+const SHARE_AUDIO_QUEUE_MS: u32 = 30;
+const SHARE_AUDIO_BACKLOG_FRAMES: usize = 4;
 
 /// Sound published along with the local screen share.
 pub(in crate::livekit_backend) struct ShareAudio {

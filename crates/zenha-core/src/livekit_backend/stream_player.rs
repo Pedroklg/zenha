@@ -12,7 +12,7 @@ use crate::audio::audio_render::{OutputStream, RENDER_CHANNELS, RENDER_SAMPLE_RA
 use super::TaskGuard;
 
 const STREAM_PRIME_SAMPLES: usize = RENDER_SAMPLE_RATE as usize * RENDER_CHANNELS * 40 / 1000;
-const STREAM_MAX_SAMPLES: usize = RENDER_SAMPLE_RATE as usize * RENDER_CHANNELS * 200 / 1000;
+const STREAM_MAX_SAMPLES: usize = RENDER_SAMPLE_RATE as usize * RENDER_CHANNELS * 100 / 1000;
 
 pub(super) struct StreamPlayer {
     pub(super) track: RtcAudioTrack,

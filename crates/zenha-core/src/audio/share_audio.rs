@@ -20,7 +20,7 @@ pub(crate) const SHARE_AUDIO_CHANNELS: u32 = 2;
 const FRAME_SAMPLES: usize = 480 * SHARE_AUDIO_CHANNELS as usize;
 const BYTES_PER_SAMPLE: usize = 4;
 const FRAME_BYTES: usize = FRAME_SAMPLES * BYTES_PER_SAMPLE;
-const MAX_BACKLOG_BYTES: usize = FRAME_BYTES * 20;
+const MAX_BACKLOG_BYTES: usize = FRAME_BYTES * 6;
 // Events stop while nothing plays, so the wait doubles as the stop-flag poll.
 const EVENT_TIMEOUT_MS: u32 = 200;
 
