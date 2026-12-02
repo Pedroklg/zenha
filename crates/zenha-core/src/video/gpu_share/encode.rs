@@ -2,7 +2,7 @@ use std::mem::ManuallyDrop;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::LUID;
+use windows::Win32::Foundation::{LUID, S_OK};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::{DXGI_ADAPTER_DESC, IDXGIDevice};
 use windows::Win32::Media::MediaFoundation::{
@@ -300,6 +300,56 @@ fn set_codec(codec: &ICodecAPI, api: &GUID, value: VARIANT, what: &str) -> bool 
     }
 }
 
+fn apply_rate_control(codec: &ICodecAPI, bitrate: u32, warn_on_err: bool) {
+    let props = [
+        (
+            &CODECAPI_AVEncCommonRateControlMode,
+            VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
+            "rate control",
+        ),
+        (
+            &CODECAPI_AVEncCommonMeanBitRate,
+            VARIANT::from(bitrate),
+            "bitrate",
+        ),
+    ];
+    for (api, value, what) in props {
+        if warn_on_err {
+            set_codec(codec, api, value, what);
+        } else {
+            // SAFETY: `api` and `value` are live; some MFTs lock static properties at SetOutputType.
+            if let Err(err) = unsafe { codec.SetValue(api, &value) } {
+                tracing::debug!(
+                    %err,
+                    property = what,
+                    "post-type encoder codec property reapply failed"
+                );
+            }
+        }
+    }
+}
+
+fn get_codec_u32(codec: &ICodecAPI, api: &GUID, what: &str) -> Option<u32> {
+    // SAFETY: `api` is a live GUID; unsupported properties return an error.
+    match unsafe { codec.GetValue(api) } {
+        Ok(value) => match u32::try_from(&value) {
+            Ok(number) => Some(number),
+            Err(err) => {
+                tracing::debug!(
+                    %err,
+                    property = what,
+                    "encoder codec property had unexpected variant type"
+                );
+                None
+            }
+        },
+        Err(err) => {
+            tracing::debug!(%err, property = what, "encoder codec property read failed");
+            None
+        }
+    }
+}
+
 fn video_type(subtype: &GUID, size: (u32, u32), fps: u32) -> Result<IMFMediaType, GpuError> {
     // SAFETY: creates an empty media type.
     let media = unsafe { MFCreateMediaType() }.step("MFCreateMediaType")?;
@@ -532,6 +582,8 @@ pub(super) struct Encoder {
     codec: Option<ICodecAPI>,
     name: String,
     profile: H264Profile,
+    effective_rate_control: Option<u32>,
+    effective_mean_bitrate: Option<u32>,
     need_input: u32,
     provides_samples: bool,
     output_size: u32,
@@ -576,18 +628,7 @@ impl Encoder {
             .max(MIN_ENCODER_BITRATE_BPS);
         let codec: Option<ICodecAPI> = transform.cast().ok();
         if let Some(codec) = &codec {
-            set_codec(
-                codec,
-                &CODECAPI_AVEncCommonRateControlMode,
-                VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
-                "rate control",
-            );
-            set_codec(
-                codec,
-                &CODECAPI_AVEncCommonMeanBitRate,
-                VARIANT::from(bitrate),
-                "bitrate",
-            );
+            apply_rate_control(codec, bitrate, true);
             set_codec(
                 codec,
                 &CODECAPI_AVLowLatencyMode,
@@ -638,6 +679,27 @@ impl Encoder {
         let input = video_type(&MFVideoFormat_NV12, size, fps)?;
         // SAFETY: the media type is fully described above.
         unsafe { transform.SetInputType(0, &input, 0) }.step("SetInputType")?;
+
+        let mut effective_rate_control = None;
+        let mut effective_mean_bitrate = None;
+        if let Some(codec) = &codec {
+            // Some MFTs discard rate properties set before media type negotiation; reapply now.
+            apply_rate_control(codec, bitrate, false);
+            effective_rate_control =
+                get_codec_u32(codec, &CODECAPI_AVEncCommonRateControlMode, "rate control");
+            effective_mean_bitrate =
+                get_codec_u32(codec, &CODECAPI_AVEncCommonMeanBitRate, "bitrate");
+            // SAFETY: plain query on the live `ICodecAPI` interface with a static GUID.
+            let modifiable = unsafe { codec.IsModifiable(&CODECAPI_AVEncCommonMeanBitRate) };
+            if modifiable != S_OK {
+                tracing::warn!(
+                    encoder = %name,
+                    hresult = %modifiable,
+                    "encoder mean bitrate is not dynamically modifiable"
+                );
+            }
+        }
+
         // SAFETY: plain query on the configured transform.
         let info = unsafe { transform.GetOutputStreamInfo(0) }.step("GetOutputStreamInfo")?;
         let provides_samples = info.dwFlags
@@ -651,6 +713,8 @@ impl Encoder {
             codec,
             name,
             profile,
+            effective_rate_control,
+            effective_mean_bitrate,
             need_input: 0,
             provides_samples,
             output_size: info.cbSize.max(size.0 * size.1),
@@ -694,6 +758,15 @@ impl Encoder {
 
     pub(super) fn codec_label(&self) -> &'static str {
         self.profile.codec_label()
+    }
+
+    /// Raw `eAVEncCommonRateControlMode` read back from the encoder; 0 is CBR.
+    pub(super) fn effective_rate_control(&self) -> Option<u32> {
+        self.effective_rate_control
+    }
+
+    pub(super) fn effective_mean_bitrate(&self) -> Option<u32> {
+        self.effective_mean_bitrate
     }
 
     pub(super) fn set_bitrate(&mut self, bitrate_bps: u64) {
