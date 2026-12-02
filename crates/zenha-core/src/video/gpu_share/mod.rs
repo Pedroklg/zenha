@@ -63,6 +63,8 @@ const GOVERNOR_MIN_SAMPLES: usize = 3;
 const GOVERNOR_DOWN_STREAK: Duration = Duration::from_secs(3);
 const GOVERNOR_UP_STREAK: Duration = Duration::from_secs(10);
 const GOVERNOR_UP_BUDGET_RATIO: f64 = 0.60;
+const RATE_GUARD_TOLERANCE: f64 = 1.2;
+const RATE_GUARD_CAPACITY_SECS: f64 = 0.75;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum GpuError {
@@ -448,6 +450,8 @@ impl Pipeline {
             encoder = %encoder.name(),
             codec = encoder.codec_label(),
             requested_encoder = requested_encoder.as_str(),
+            rate_control = encoder.effective_rate_control(),
+            mean_bitrate = encoder.effective_mean_bitrate(),
             "gpu share pipeline ready"
         );
         Ok(Self {
@@ -718,11 +722,83 @@ impl SubmitThrottle {
     }
 }
 
+/// Token-bucket bitrate guard that skips non-essential submits when an encoder overshoots target.
+struct RateGuard {
+    target_bitrate_bps: u64,
+    tokens_bytes: f64,
+    last_refill: Option<Instant>,
+}
+
+impl RateGuard {
+    fn new(target_bitrate_bps: u64) -> Self {
+        let mut guard = Self {
+            target_bitrate_bps,
+            tokens_bytes: 0.0,
+            last_refill: None,
+        };
+        guard.tokens_bytes = guard.capacity_bytes();
+        guard
+    }
+
+    fn capacity_bytes(&self) -> f64 {
+        (self.target_bitrate_bps as f64 / 8.0) * RATE_GUARD_CAPACITY_SECS
+    }
+
+    fn fill_rate_bytes_per_sec(&self) -> f64 {
+        (self.target_bitrate_bps as f64 / 8.0) * RATE_GUARD_TOLERANCE
+    }
+
+    fn refill(&mut self, now: Instant) {
+        if self.target_bitrate_bps == 0 {
+            self.last_refill = Some(now);
+            return;
+        }
+        let cap = self.capacity_bytes();
+        if let Some(prev) = self.last_refill {
+            let dt = now.saturating_duration_since(prev).as_secs_f64();
+            if dt > 0.0 {
+                self.tokens_bytes =
+                    (self.tokens_bytes + dt * self.fill_rate_bytes_per_sec()).min(cap);
+            }
+        }
+        self.last_refill = Some(now);
+    }
+
+    /// Keeps the debt: the target drops exactly when the link is congested.
+    fn set_target(&mut self, target_bitrate_bps: u64) {
+        self.target_bitrate_bps = target_bitrate_bps;
+        self.tokens_bytes = self.tokens_bytes.min(self.capacity_bytes());
+    }
+
+    fn reset(&mut self) {
+        self.tokens_bytes = self.capacity_bytes();
+        self.last_refill = None;
+    }
+
+    fn allow_submit(&mut self, now: Instant, force_key: bool, due: bool) -> bool {
+        self.refill(now);
+        if force_key || due || self.target_bitrate_bps == 0 {
+            return true;
+        }
+        self.tokens_bytes >= 0.0
+    }
+
+    fn record_output(&mut self, bytes: usize, now: Instant) {
+        self.refill(now);
+        if self.target_bitrate_bps == 0 {
+            return;
+        }
+        let floor = -self.fill_rate_bytes_per_sec();
+        self.tokens_bytes = (self.tokens_bytes - bytes as f64).max(floor);
+    }
+}
+
 #[derive(Default)]
 struct Stats {
     captured: u64,
     submitted: u64,
     skipped: u64,
+    rate_skipped: u64,
     encoded: u64,
     keyframes: u64,
     bytes: u64,
@@ -746,6 +822,7 @@ impl Stats {
             captured = self.captured,
             submitted = self.submitted,
             skipped = self.skipped,
+            rate_skipped = self.rate_skipped,
             encoded = self.encoded,
             keyframes = self.keyframes,
             kbps = (self.bytes as f64 * 8.0 / secs / 1000.0).round(),
@@ -766,6 +843,7 @@ impl Stats {
         self.captured = 0;
         self.submitted = 0;
         self.skipped = 0;
+        self.rate_skipped = 0;
         self.encoded = 0;
         self.keyframes = 0;
         self.bytes = 0;
@@ -856,6 +934,8 @@ impl Share {
         let mut in_flight = InFlightTimestamps::default();
         let mut governor = FpsGovernor::new(self.config.fps);
         let mut submit_throttle = SubmitThrottle::new(self.config.fps, pacer.interval());
+        let mut rate_guard = RateGuard::new(self.config.bitrate_bps);
+        let mut rate_guard_logged = false;
         let mut window_start = start;
         let mut last_submit: Option<Instant> = None;
         let mut force_key = true;
@@ -875,6 +955,7 @@ impl Share {
             if let Some(target_bps) = controls.target_bitrate_bps {
                 stats.target_bitrate_bps = target_bps;
                 pipeline.encoder.set_bitrate(target_bps);
+                rate_guard.set_target(target_bps);
             }
             let captured = pipeline
                 .capture
@@ -890,6 +971,7 @@ impl Share {
                 force_key = true;
                 last_submit = None;
                 submit_throttle.reset();
+                rate_guard.reset();
                 in_flight.clear();
                 continue;
             }
@@ -904,6 +986,7 @@ impl Share {
             let began = Instant::now();
             let outputs = if controls.active_sinks == 0 {
                 force_key = true;
+                rate_guard.reset();
                 pipeline.encoder.poll()?
             } else if submit_throttle.should_submit(
                 governor.current_fps(),
@@ -912,22 +995,36 @@ impl Share {
                 force_key,
                 due,
             ) {
-                let texture = pipeline.converter.convert()?;
-                let timestamp = i64::try_from(start.elapsed().as_nanos() / 100).unwrap_or(i64::MAX);
-                let encode_start = Instant::now();
-                let (outputs, accepted) =
-                    pipeline.encoder.encode(&texture, timestamp, force_key)?;
-                if accepted {
-                    in_flight.push(timestamp / 10, encode_start);
-                    stats.submitted += 1;
-                    stats.busy += began.elapsed();
-                    force_key = false;
-                    last_submit = Some(Instant::now());
-                    submit_throttle.mark_submitted(slot_time);
+                if rate_guard.allow_submit(began, force_key, due) {
+                    let texture = pipeline.converter.convert()?;
+                    let timestamp =
+                        i64::try_from(start.elapsed().as_nanos() / 100).unwrap_or(i64::MAX);
+                    let encode_start = Instant::now();
+                    let (outputs, accepted) =
+                        pipeline.encoder.encode(&texture, timestamp, force_key)?;
+                    if accepted {
+                        in_flight.push(timestamp / 10, encode_start);
+                        stats.submitted += 1;
+                        stats.busy += began.elapsed();
+                        force_key = false;
+                        last_submit = Some(Instant::now());
+                        submit_throttle.mark_submitted(slot_time);
+                    } else {
+                        stats.skipped += 1;
+                    }
+                    outputs
                 } else {
-                    stats.skipped += 1;
+                    stats.rate_skipped += 1;
+                    if !rate_guard_logged {
+                        rate_guard_logged = true;
+                        tracing::info!(
+                            encoder = %pipeline.encoder.name(),
+                            target_kbps = (stats.target_bitrate_bps as f64 / 1000.0).round(),
+                            "gpu share rate guard active"
+                        );
+                    }
+                    pipeline.encoder.poll()?
                 }
-                outputs
             } else {
                 pipeline.encoder.poll()?
             };
@@ -955,6 +1052,9 @@ impl Share {
                 }
                 stats.keyframes += u64::from(output.keyframe);
                 stats.bytes += output.data.len() as u64;
+                if controls.active_sinks > 0 {
+                    rate_guard.record_output(output.data.len(), sent);
+                }
                 self.fan_out.send_frame(&EncodedVideoFrame {
                     codec: EncodedVideoCodec::H264,
                     payload: &output.data,
@@ -1367,5 +1467,123 @@ mod tests {
         // If encoder rejected slot 2 (mark_submitted not called), slot 3 can retry immediately.
         assert!(throttle.should_submit(30, t0 + interval * 2, true, false, false));
         assert!(throttle.should_submit(30, t0 + interval * 3, true, false, false));
+    }
+
+    #[test]
+    fn rate_guard_never_skips_when_encoder_stays_within_target() {
+        let t0 = Instant::now();
+        let target_bps = 4_000_000;
+        let step = Duration::from_secs(1) / 60;
+        let frame_bytes = (target_bps as usize / 8) / 60;
+        let mut guard = RateGuard::new(target_bps);
+
+        let mut skipped = 0u32;
+        for slot in 0..600u32 {
+            let now = t0 + step * slot;
+            if guard.allow_submit(now, false, false) {
+                let size = if slot % 2 == 0 {
+                    frame_bytes * 13 / 10
+                } else {
+                    frame_bytes * 7 / 10
+                };
+                guard.record_output(size, now + Duration::from_millis(3));
+            } else {
+                skipped += 1;
+            }
+        }
+        assert_eq!(skipped, 0);
+    }
+
+    #[test]
+    fn rate_guard_throttles_runaway_encoder_near_target_times_tolerance() {
+        let t0 = Instant::now();
+        let target_bps = 4_000_000;
+        let step = Duration::from_secs(1) / 60;
+        let runaway_frame_bytes = ((target_bps as usize / 8) * 3) / 60;
+        let mut guard = RateGuard::new(target_bps);
+
+        let mut steady_bytes = 0u64;
+        let mut skipped = 0u32;
+        let warmup_slots = 120u32;
+        let total_slots = 720u32;
+        for slot in 0..total_slots {
+            let now = t0 + step * slot;
+            if guard.allow_submit(now, false, false) {
+                guard.record_output(runaway_frame_bytes, now + Duration::from_millis(3));
+                if slot >= warmup_slots {
+                    steady_bytes += runaway_frame_bytes as u64;
+                }
+            } else {
+                skipped += 1;
+            }
+        }
+
+        assert!(skipped > 0);
+        let steady_secs = (step * (total_slots - warmup_slots)).as_secs_f64();
+        let actual_bps = (steady_bytes as f64 * 8.0) / steady_secs;
+        let expected_bps = target_bps as f64 * RATE_GUARD_TOLERANCE;
+        assert!(
+            (actual_bps - expected_bps).abs() <= expected_bps * 0.05,
+            "actual_bps={actual_bps:.0} expected_bps={expected_bps:.0}"
+        );
+    }
+
+    #[test]
+    fn rate_guard_allows_keyframes_and_keepalive_even_when_negative() {
+        let t0 = Instant::now();
+        let target_bps = 4_000_000;
+        let mut guard = RateGuard::new(target_bps);
+
+        guard.record_output(600_000, t0);
+        assert!(!guard.allow_submit(t0, false, false));
+        assert!(guard.allow_submit(t0, true, false));
+        assert!(guard.allow_submit(t0, false, true));
+        assert!(!guard.allow_submit(t0, false, false));
+    }
+
+    #[test]
+    fn rate_guard_keeps_debt_across_target_changes_until_reset() {
+        let t0 = Instant::now();
+        let mut guard = RateGuard::new(4_000_000);
+
+        guard.record_output(600_000, t0);
+        assert!(!guard.allow_submit(t0, false, false));
+        guard.set_target(4_001_000);
+        assert!(!guard.allow_submit(t0, false, false));
+        guard.set_target(2_000_000);
+        assert!(!guard.allow_submit(t0, false, false));
+        guard.set_target(8_000_000);
+        assert!(!guard.allow_submit(t0, false, false));
+        guard.reset();
+        assert!(guard.allow_submit(t0, false, false));
+    }
+
+    #[test]
+    fn rate_guard_absorbs_large_keyframe_spike_without_sustained_skipping() {
+        let t0 = Instant::now();
+        let target_bps = 4_000_000;
+        let step = Duration::from_secs(1) / 60;
+        let frame_bytes = (target_bps as usize / 8) / 60;
+        let mut guard = RateGuard::new(target_bps);
+
+        guard.record_output(300_000, t0);
+        assert!(guard.allow_submit(t0 + step, false, false));
+
+        guard.reset();
+        guard.record_output(450_000, t0);
+        let mut early_skips = 0u32;
+        let mut late_skips = 0u32;
+        for slot in 1..300u32 {
+            let now = t0 + step * slot;
+            if guard.allow_submit(now, false, false) {
+                guard.record_output(frame_bytes, now + Duration::from_millis(2));
+            } else if slot < 30 {
+                early_skips += 1;
+            } else {
+                late_skips += 1;
+            }
+        }
+        assert!(early_skips <= 15, "early_skips={early_skips}");
+        assert_eq!(late_skips, 0);
     }
 }
