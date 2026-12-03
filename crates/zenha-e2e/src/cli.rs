@@ -6,7 +6,9 @@ use zenha_core::VideoCodec;
 
 pub const USAGE: &str = "uso:
   zenha-e2e run [--filter nome[,nome...]] [--list] [--repo-root CAMINHO]
-  zenha-e2e bot --name NOME --token-url URL --invite CODIGO [--tone HZ] [--amplitude A] [--test-pattern] [--test-pattern-size LxA] [--video-codec vp9|h264|av1] [--p2p on|off]";
+  zenha-e2e bot --name NOME --token-url URL --invite CODIGO [--tone HZ] [--amplitude A] [--test-pattern] [--test-pattern-size LxA] [--video-codec vp9|h264|av1] [--p2p on|off]
+
+Sem --filter, cenários marcados como [opt-in] em --list ficam de fora; use --filter para rodá-los.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RunArgs {

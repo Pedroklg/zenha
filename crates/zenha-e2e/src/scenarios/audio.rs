@@ -89,23 +89,8 @@ pub(super) fn audio_taps(log: &[String], identity: &str, kind: &str) -> Vec<(f64
         .collect()
 }
 
-/// The listener's microphone is replaced by its own sound at half level, 60 ms late, like
-/// headphones leaking into the microphone; the canceller must remove almost all of it.
-/// The tone is 440 Hz because a pure 1290 Hz tone defeats the canceller even offline.
-pub(super) fn echo_cancel(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
-    const ECHO_TONE_HZ: f64 = 440.0;
-    const LISTEN_FOR: Duration = Duration::from_secs(14);
-    const MIN_REDUCTION_DB: f64 = 20.0;
-    let room = ctx.room();
-    let invite = ctx.setup.invite.clone();
-    let tone = ctx.spawn(TONE_BOT, Some(ECHO_TONE_HZ), false, &invite, None)?;
-    ctx.join(&tone, &room)?;
-    let listener = ctx.spawn_listener_with(LISTENER_BOT, Some(0.5))?;
-    ctx.join(&listener, &room)?;
-    std::thread::sleep(LISTEN_FOR);
-    let reports: Vec<(f64, f64)> = listener
-        .log_tail(usize::MAX)
-        .iter()
+fn echo_reports(log: &[String]) -> Vec<(f64, f64)> {
+    log.iter()
         .filter(|line| line.contains("echo test"))
         .filter_map(|line| {
             let field = |name: &str| -> Option<f64> {
@@ -117,8 +102,42 @@ pub(super) fn echo_cancel(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
             };
             Some((field("before_rms=")?, field("reduction_db=")?))
         })
-        .collect();
-    let Some(recent) = reports.len().checked_sub(3).map(|start| &reports[start..]) else {
+        .collect()
+}
+
+/// The listener's microphone is replaced by its own sound at half level, 60 ms late, like
+/// headphones leaking into the microphone; the canceller must remove almost all of it.
+/// The tone is 440 Hz because a pure 1290 Hz tone defeats the canceller even offline.
+pub(super) fn echo_cancel(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
+    const ECHO_TONE_HZ: f64 = 440.0;
+    const ECHO_TIMEOUT: Duration = Duration::from_secs(16);
+    const MIN_BEFORE_RMS: f64 = 20.0;
+    const MIN_REDUCTION_DB: f64 = 20.0;
+    const REQUIRED_REPORTS: usize = 3;
+    let room = ctx.room();
+    let invite = ctx.setup.invite.clone();
+    let tone = ctx.spawn(TONE_BOT, Some(ECHO_TONE_HZ), false, &invite, None)?;
+    ctx.join(&tone, &room)?;
+    let listener = ctx.spawn_listener_with(LISTENER_BOT, Some(0.5))?;
+    ctx.join(&listener, &room)?;
+    // Wait until three consecutive 2 s echo reports show convergence (6 s of steady cancellation).
+    let _ = poll_log(&listener, ECHO_TIMEOUT, |log| {
+        let reports = echo_reports(log);
+        let recent = reports
+            .len()
+            .checked_sub(REQUIRED_REPORTS)
+            .map(|start| &reports[start..])?;
+        recent
+            .iter()
+            .all(|(before, reduction)| *before >= MIN_BEFORE_RMS && *reduction >= MIN_REDUCTION_DB)
+            .then_some(())
+    });
+    let reports = echo_reports(&listener.log_tail(usize::MAX));
+    let Some(recent) = reports
+        .len()
+        .checked_sub(REQUIRED_REPORTS)
+        .map(|start| &reports[start..])
+    else {
         bail!("the listener logged only {} echo reports", reports.len());
     };
     for (index, (before, reduction)) in recent.iter().enumerate() {
@@ -126,7 +145,7 @@ pub(super) fn echo_cancel(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
             .number(&format!("echo_{index}_before_rms"), *before, "");
         ctx.rec
             .number(&format!("echo_{index}_reduction"), *reduction, "dB");
-        if *before < 20.0 {
+        if *before < MIN_BEFORE_RMS {
             bail!("the simulated echo is too quiet to measure (rms {before:.1})");
         }
         if *reduction < MIN_REDUCTION_DB {
@@ -136,8 +155,16 @@ pub(super) fn echo_cancel(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The speaker's enhanced pipeline is fed the diagnostic tone after the noise suppressor, so
+/// a clean tone at the far end proves the path works and the raw microphone is not mixed in.
+/// Switching modes must publish the new track before dropping the old one, and the listener's
+/// audio must survive the last remote voice leaving and coming back.
 pub(super) fn enhanced_mic(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     const SPEAKER_BOT: &str = "speaker";
+    const SUBSCRIBED: &str = "remote audio track subscribed";
+    const UNSUBSCRIBED: &str = "remote audio track unsubscribed";
+    const TAP_ENDED: &str = "received audio tap ended";
+    const ADM_FAILURES: [&str; 2] = ["when using the built-in AEC", "ended prematurely"];
     let room = ctx.room();
     let baseline = ctx.baseline()?;
     let speaker = ctx.spawn_listener(SPEAKER_BOT)?;
@@ -156,20 +183,54 @@ pub(super) fn enhanced_mic(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     let since = ctx.join(&listener, &room)?;
     let present = ctx.wait_tone_present("enhanced", &baseline, since, TONE_WITHIN)?;
 
+    let switch_mode = |mode: NoiseKind| -> anyhow::Result<(usize, usize)> {
+        let mark = listener.log_tail(usize::MAX).len();
+        speaker.send(&BotCommand::SetNoiseSuppression { mode })?;
+        let _ = poll_log(&listener, EVENT_TIMEOUT, |lines| {
+            let fresh = lines.get(mark..).unwrap_or_default();
+            let has_sub = fresh.iter().any(|line| line.contains(SUBSCRIBED));
+            let has_unsub = fresh.iter().any(|line| line.contains(UNSUBSCRIBED));
+            (has_sub && has_unsub).then_some(())
+        });
+        let lines = listener.log_tail(usize::MAX);
+        let fresh = lines.get(mark..).unwrap_or_default();
+        let first = |needle: &str| fresh.iter().position(|line| line.contains(needle));
+        match (first(SUBSCRIBED), first(UNSUBSCRIBED)) {
+            (Some(new), Some(old)) if new < old => Ok((mark, mark + old + 1)),
+            (new, old) => bail!(
+                "switch to {mode:?}: the listener was left without the speaker's voice (subscribed at {new:?}, unsubscribed at {old:?})"
+            ),
+        }
+    };
+
     let since = Instant::now();
-    speaker.send(&BotCommand::SetNoiseSuppression {
-        mode: NoiseKind::Standard,
-    })?;
+    switch_mode(NoiseKind::Standard)?;
     ctx.wait_tone_absent("standard", &baseline, &present, since, ABSENT_WITHIN)?;
 
     let since = Instant::now();
-    speaker.send(&BotCommand::SetNoiseSuppression {
-        mode: NoiseKind::Enhanced,
-    })?;
-    ctx.wait_tone_present("enhanced_again", &baseline, since, TONE_WITHIN)?;
+    let (switch_mark, unsub_end) = switch_mode(NoiseKind::Enhanced)?;
+    let present = ctx.wait_tone_present("enhanced_again", &baseline, since, TONE_WITHIN)?;
 
-    std::thread::sleep(Duration::from_secs(4));
-    let taps = audio_taps(&listener.log_tail(usize::MAX), SPEAKER_BOT, "voice");
+    let taps_after = |lines: &[String]| -> Vec<(f64, f64)> {
+        let tap_start = lines
+            .get(switch_mark..)
+            .unwrap_or_default()
+            .iter()
+            .position(|line| {
+                line.contains(TAP_ENDED) && line.contains(&format!("identity={SPEAKER_BOT}"))
+            })
+            .map_or(unsub_end, |pos| (switch_mark + pos + 1).max(unsub_end));
+        audio_taps(
+            lines.get(tap_start..).unwrap_or_default(),
+            SPEAKER_BOT,
+            "voice",
+        )
+    };
+    let _ = poll_log(&listener, EVENT_TIMEOUT, |lines| {
+        let taps = taps_after(lines);
+        (taps.len() >= 3).then_some(())
+    });
+    let taps = taps_after(&listener.log_tail(usize::MAX));
     let Some(recent) = taps.len().checked_sub(3).map(|start| &taps[start..]) else {
         bail!("the listener logged only {} audio taps", taps.len());
     };
@@ -183,54 +244,37 @@ pub(super) fn enhanced_mic(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
             );
         }
     }
-    Ok(())
-}
 
-/// In a room of two, a microphone switch must publish the new track before dropping the old
-/// one, and the listener's audio must survive the last remote voice leaving and coming back.
-pub(super) fn mic_switch(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
-    const SPEAKER_BOT: &str = "speaker";
-    const SETTLE: Duration = Duration::from_secs(6);
-    const SUBSCRIBED: &str = "remote audio track subscribed";
-    const UNSUBSCRIBED: &str = "remote audio track unsubscribed";
-    const ADM_FAILURES: [&str; 2] = ["when using the built-in AEC", "ended prematurely"];
-    let room = ctx.room();
-    let baseline = ctx.baseline()?;
-    let speaker = ctx.spawn_listener(SPEAKER_BOT)?;
-    speaker.send(&BotCommand::SetNoiseSuppression {
-        mode: NoiseKind::Enhanced,
-    })?;
-    speaker.send(&BotCommand::SetNoiseGate { db: Some(-40) })?;
-    ctx.join(&speaker, &room)?;
-    let listener = ctx.spawn_listener(LISTENER_BOT)?;
-    listener.send(&BotCommand::SetNoiseSuppression {
-        mode: NoiseKind::Standard,
-    })?;
-    listener.send(&BotCommand::SetMuted { muted: true })?;
-    let since = ctx.join(&listener, &room)?;
-    ctx.wait_tone_present("before", &baseline, since, TONE_WITHIN)?;
-
-    for mode in [NoiseKind::Standard, NoiseKind::Enhanced] {
-        let mark = listener.log_tail(usize::MAX).len();
-        speaker.send(&BotCommand::SetNoiseSuppression { mode })?;
-        std::thread::sleep(SETTLE);
-        let lines = listener.log_tail(usize::MAX);
-        let fresh = lines.get(mark..).unwrap_or_default();
-        let first = |needle: &str| fresh.iter().position(|line| line.contains(needle));
-        match (first(SUBSCRIBED), first(UNSUBSCRIBED)) {
-            (Some(new), Some(old)) if new < old => {}
-            (new, old) => bail!(
-                "switch to {mode:?}: the listener was left without the speaker's voice (subscribed at {new:?}, unsubscribed at {old:?})"
-            ),
-        }
-    }
-    ctx.wait_tone_present("after", &baseline, Instant::now(), TONE_WITHIN)?;
-
+    let listener_mark = listener.mark();
+    let listener_log_mark = listener.log_tail(usize::MAX).len();
+    let left_at = Instant::now();
     let mark = speaker.send(&BotCommand::Leave)?;
     speaker.wait(mark, EVENT_TIMEOUT, "the speaker to leave", |e| {
         matches!(e, BotEvent::Left)
     })?;
-    std::thread::sleep(SETTLE);
+    listener.wait(
+        listener_mark,
+        EVENT_TIMEOUT,
+        "the listener to see the speaker leave",
+        |e| matches!(e, BotEvent::ParticipantLeft { identity } if identity == SPEAKER_BOT),
+    )?;
+    wait_log(
+        &listener,
+        EVENT_TIMEOUT,
+        "the speaker's audio track to unsubscribe",
+        |lines| {
+            lines
+                .get(listener_log_mark..)
+                .unwrap_or_default()
+                .iter()
+                .any(|line| line.contains(UNSUBSCRIBED))
+                .then_some(())
+        },
+    )?;
+    ctx.wait_tone_absent("left", &baseline, &present, left_at, ABSENT_WITHIN)?;
+    // Alone in the room, a capture tied to the playout dies within a moment; give it time to log.
+    std::thread::sleep(Duration::from_secs(2));
+
     let since = ctx.join(&speaker, &room)?;
     ctx.wait_tone_present("rejoined", &baseline, since, TONE_WITHIN)?;
     let failures: Vec<_> = listener
@@ -272,96 +316,165 @@ pub(super) fn mute(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Checks per-participant volume scaling (100%, 50%, 200%, 0%) and verifies that a 20%
+/// setting sticks across deafen, remote mute, rejoin and another participant joining.
 pub(super) fn participant_volume(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
-    const SETTLE: Duration = Duration::from_millis(1500);
-    const WINDOW: Duration = Duration::from_millis(1000);
-    let AudibleRoom { listener, .. } = audible_room(ctx)?;
+    const STICKY_PERCENT: u16 = 20;
+    const SUBSCRIBED: &str = "remote audio track subscribed";
+    let AudibleRoom {
+        baseline,
+        listener,
+        tone,
+        ..
+    } = audible_room(ctx)?;
+    let room = ctx.room();
 
-    let level = |ctx: &mut Ctx<'_>, percent: u16| -> anyhow::Result<f64> {
-        listener.send(&BotCommand::SetParticipantVolume {
-            identity: TONE_BOT.to_owned(),
-            percent,
-        })?;
-        std::thread::sleep(SETTLE);
-        let m = ctx.probe.measure_tone(TONE_HZ, WINDOW)?;
-        ctx.rec
-            .number(&format!("volume_{percent}_tone_rms"), m.tone_rms, "");
-        Ok(m.tone_rms)
-    };
-
-    let full = level(ctx, 100)?;
-    if full < MIN_TONE_RMS {
-        bail!("volume 100 plays no tone (tone_rms {full:.5})");
+    listener.send(&BotCommand::SetParticipantVolume {
+        identity: TONE_BOT.to_owned(),
+        percent: 100,
+    })?;
+    let (ok, m) = ctx.poll_tone(TONE_HZ, ABSENT_WITHIN, 2, |m| m.tone_rms >= MIN_TONE_RMS)?;
+    ctx.rec.number("volume_100_tone_rms", m.tone_rms, "");
+    if !ok {
+        bail!("volume 100 plays no tone (tone_rms {:.5})", m.tone_rms);
     }
-    let half = level(ctx, 50)? / full;
-    if !(0.35..=0.70).contains(&half) {
+    let full = m.tone_rms;
+
+    listener.send(&BotCommand::SetParticipantVolume {
+        identity: TONE_BOT.to_owned(),
+        percent: 50,
+    })?;
+    let (ok, m) = ctx.poll_tone(TONE_HZ, ABSENT_WITHIN, 2, |m| {
+        (0.35..=0.70).contains(&(m.tone_rms / full))
+    })?;
+    ctx.rec.number("volume_50_tone_rms", m.tone_rms, "");
+    let half = m.tone_rms / full;
+    if !ok {
         bail!("volume 50 should play at half the level, got {half:.2}");
     }
-    let double = level(ctx, 200)? / full;
-    if !(1.5..=2.6).contains(&double) {
+
+    listener.send(&BotCommand::SetParticipantVolume {
+        identity: TONE_BOT.to_owned(),
+        percent: 200,
+    })?;
+    let (ok, m) = ctx.poll_tone(TONE_HZ, ABSENT_WITHIN, 2, |m| {
+        (1.5..=2.6).contains(&(m.tone_rms / full))
+    })?;
+    ctx.rec.number("volume_200_tone_rms", m.tone_rms, "");
+    let double = m.tone_rms / full;
+    if !ok {
         bail!("volume 200 should play at twice the level, got {double:.2}");
     }
-    let silent = level(ctx, 0)?;
-    if silent > MIN_TONE_RMS {
-        bail!("volume 0 still plays the tone (tone_rms {silent:.5})");
-    }
-    Ok(())
-}
 
-/// A participant turned down to 20% must stay there whatever happens around the track.
-pub(super) fn volume_sticks(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
-    const PERCENT: u16 = 20;
-    const SETTLE: Duration = Duration::from_millis(2000);
-    const PAUSE: Duration = Duration::from_millis(1000);
-    const WINDOW: Duration = Duration::from_millis(1000);
-    let AudibleRoom { listener, tone, .. } = audible_room(ctx)?;
-    let room = ctx.room();
-    let measure = |ctx: &mut Ctx<'_>, label: &str| -> anyhow::Result<f64> {
-        std::thread::sleep(SETTLE);
-        let m = ctx.probe.measure_tone(TONE_HZ, WINDOW)?;
-        ctx.rec.number(&format!("{label}_tone_rms"), m.tone_rms, "");
-        Ok(m.tone_rms)
-    };
-    let full = measure(ctx, "full")?;
-    if full < MIN_TONE_RMS {
-        bail!("the tone is not playing (tone_rms {full:.5})");
+    listener.send(&BotCommand::SetParticipantVolume {
+        identity: TONE_BOT.to_owned(),
+        percent: 0,
+    })?;
+    let (ok, m) = ctx.poll_tone(TONE_HZ, ABSENT_WITHIN, 1, |m| m.tone_rms <= MIN_TONE_RMS)?;
+    ctx.rec.number("volume_0_tone_rms", m.tone_rms, "");
+    if !ok {
+        bail!("volume 0 still plays the tone (tone_rms {:.5})", m.tone_rms);
     }
-    let check = |ctx: &mut Ctx<'_>, label: &str| -> anyhow::Result<()> {
-        let ratio = measure(ctx, label)? / full;
+
+    let check_sticky = |ctx: &mut Ctx<'_>, label: &str, within: Duration| -> anyhow::Result<()> {
+        let (ok, m) = ctx.poll_tone(TONE_HZ, within, 2, |m| {
+            (0.1..=0.35).contains(&(m.tone_rms / full))
+        })?;
+        let ratio = m.tone_rms / full;
+        ctx.rec.number(&format!("{label}_tone_rms"), m.tone_rms, "");
         ctx.rec.number(&format!("{label}_ratio"), ratio, "");
-        if !(0.1..=0.35).contains(&ratio) {
+        if !ok {
             bail!("after {label} the participant plays at {ratio:.2} of full, expected about 0.2");
         }
         Ok(())
     };
+    let wait_silent = |ctx: &Ctx<'_>, what: &str| -> anyhow::Result<()> {
+        let limit = (0.08 * full).max(1.5 * baseline.tone_rms).max(MIN_TONE_RMS);
+        let (ok, m) = ctx.poll_tone(TONE_HZ, ABSENT_WITHIN, 1, |m| m.tone_rms <= limit)?;
+        if !ok {
+            bail!(
+                "the tone stayed audible during {what} (tone_rms {:.5}, limit {limit:.5})",
+                m.tone_rms
+            );
+        }
+        Ok(())
+    };
+
     listener.send(&BotCommand::SetParticipantVolume {
         identity: TONE_BOT.to_owned(),
-        percent: PERCENT,
+        percent: STICKY_PERCENT,
     })?;
-    check(ctx, "set")?;
+    check_sticky(ctx, "set", ABSENT_WITHIN)?;
 
     listener.send(&BotCommand::SetDeafened { deafened: true })?;
-    std::thread::sleep(PAUSE);
+    wait_silent(ctx, "deafen")?;
     listener.send(&BotCommand::SetDeafened { deafened: false })?;
-    check(ctx, "undeafen")?;
+    check_sticky(ctx, "undeafen", TONE_WITHIN)?;
 
+    let mark = listener.mark();
     tone.send(&BotCommand::SetMuted { muted: true })?;
-    std::thread::sleep(PAUSE);
+    listener.wait(mark, EVENT_TIMEOUT, "the remote mute event", |e| {
+        matches!(e, BotEvent::ParticipantMuteChanged { identity, muted: true } if identity == TONE_BOT)
+    })?;
+    wait_silent(ctx, "remote mute")?;
+    let mark = listener.mark();
     tone.send(&BotCommand::SetMuted { muted: false })?;
-    check(ctx, "remote_unmute")?;
+    listener.wait(mark, EVENT_TIMEOUT, "the remote unmute event", |e| {
+        matches!(e, BotEvent::ParticipantMuteChanged { identity, muted: false } if identity == TONE_BOT)
+    })?;
+    check_sticky(ctx, "remote_unmute", TONE_WITHIN)?;
 
+    let listener_mark = listener.mark();
     let mark = tone.send(&BotCommand::Leave)?;
     tone.wait(mark, EVENT_TIMEOUT, "the tone bot to leave", |e| {
         matches!(e, BotEvent::Left)
     })?;
+    listener.wait(
+        listener_mark,
+        EVENT_TIMEOUT,
+        "the listener to see the tone bot leave",
+        |e| matches!(e, BotEvent::ParticipantLeft { identity } if identity == TONE_BOT),
+    )?;
+    let listener_log_mark = listener.log_tail(usize::MAX).len();
     ctx.join(&tone, &room)?;
-    check(ctx, "rejoin")?;
+    wait_log(
+        &listener,
+        EVENT_TIMEOUT,
+        "the rejoined tone track to subscribe",
+        |lines| {
+            lines
+                .get(listener_log_mark..)
+                .unwrap_or_default()
+                .iter()
+                .any(|line| {
+                    line.contains(SUBSCRIBED) && line.contains(&format!("identity={TONE_BOT}"))
+                })
+                .then_some(())
+        },
+    )?;
+    check_sticky(ctx, "rejoin", TONE_WITHIN)?;
 
+    let listener_mark = listener.mark();
+    let listener_log_mark = listener.log_tail(usize::MAX).len();
     let newcomer = ctx.spawn_listener("newcomer")?;
     newcomer.send(&BotCommand::SetMuted { muted: true })?;
     newcomer.send(&BotCommand::SetDeafened { deafened: true })?;
     ctx.join(&newcomer, &room)?;
-    check(ctx, "newcomer")?;
+    listener.wait(
+        listener_mark,
+        EVENT_TIMEOUT,
+        "the listener to see the newcomer",
+        |e| matches!(e, BotEvent::ParticipantJoined { participant } if participant.identity == "newcomer"),
+    )?;
+    let _ = poll_log(&listener, Duration::from_secs(2), |lines| {
+        lines
+            .get(listener_log_mark..)
+            .unwrap_or_default()
+            .iter()
+            .any(|line| line.contains(SUBSCRIBED) && line.contains("identity=newcomer"))
+            .then_some(())
+    });
+    check_sticky(ctx, "newcomer", ABSENT_WITHIN)?;
     Ok(())
 }
 
@@ -388,7 +501,6 @@ pub(super) fn cue(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     const DEAFENED_HZ: f64 = 440.0;
     const WINDOW: Duration = Duration::from_millis(1000);
     const CUE_LEAD: Duration = Duration::from_millis(300);
-    const AFTER_WAIT: Duration = Duration::from_millis(500);
 
     ctx.require_probe()?;
     let room = ctx.room();
@@ -429,14 +541,29 @@ pub(super) fn cue(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
         }
     }
 
-    std::thread::sleep(AFTER_WAIT);
-    let after = ctx.probe.measure_tone(MUTED_HZ, WINDOW)?;
+    let (ok, after) = ctx.poll_tone(MUTED_HZ, ABSENT_WITHIN, 1, |m| m.tone_rms < MIN_TONE_RMS)?;
     ctx.rec.number("after_tone_rms", after.tone_rms, "");
-    if after.tone_rms >= MIN_TONE_RMS {
+    if !ok {
         bail!(
             "the cue is still audible after stopping (tone_rms {:.5})",
             after.tone_rms
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn echo_reports_parses_before_rms_and_reduction_db() {
+        let log = [
+            "2026-12-01T10:00:00Z INFO zenha_core: unrelated line",
+            "2026-12-01T10:00:02Z INFO zenha_core: echo test before_rms=\"350.2\" after_rms=\"12.1\" reduction_db=\"29.2\" queued=2880",
+            "2026-12-01T10:00:04Z INFO zenha_core: echo test before_rms=340.0 after_rms=10.0 reduction_db=30.6 queued=2880",
+        ]
+        .map(str::to_owned);
+        assert_eq!(echo_reports(&log), vec![(350.2, 29.2), (340.0, 30.6)]);
+    }
 }

@@ -21,7 +21,6 @@ const FRAME_WINDOW_MS: u64 = 3000;
 const OUTCOME_WITHIN: Duration = Duration::from_secs(15);
 /// Covers the 30 s post-fallback retry backoff plus ICE setup on loopback.
 const RESUME_WITHIN: Duration = Duration::from_secs(45);
-const LOG_POLL: Duration = Duration::from_millis(250);
 /// The sharer accepts one request per viewer every 5 s.
 const REQUEST_COOLDOWN: Duration = Duration::from_millis(5500);
 
@@ -68,29 +67,7 @@ fn wait_log<T>(
     what: &str,
     found: impl Fn(&[String]) -> Option<T>,
 ) -> anyhow::Result<T> {
-    wait_log_within(bot, OUTCOME_WITHIN, what, found)
-}
-
-fn wait_log_within<T>(
-    bot: &BotProcess,
-    within: Duration,
-    what: &str,
-    found: impl Fn(&[String]) -> Option<T>,
-) -> anyhow::Result<T> {
-    let deadline = Instant::now() + within;
-    loop {
-        if let Some(value) = found(&bot.log_tail(usize::MAX)) {
-            return Ok(value);
-        }
-        if Instant::now() >= deadline {
-            bail!(
-                "{} did not log {what} within {:.0} s",
-                bot.name(),
-                within.as_secs_f64()
-            );
-        }
-        std::thread::sleep(LOG_POLL);
-    }
+    super::ctx::wait_log(bot, OUTCOME_WITHIN, what, found)
 }
 
 /// Waits for the `nth` receiver outcome (0-based) and returns it.
@@ -356,7 +333,7 @@ pub(super) fn p2p_resume(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
 
     stop_watching(&second)?;
     let since = Instant::now();
-    let resumed = wait_log_within(
+    let resumed = super::ctx::wait_log(
         &viewer,
         RESUME_WITHIN,
         "p2p resume on a new session",
