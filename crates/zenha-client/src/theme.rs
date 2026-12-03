@@ -130,7 +130,7 @@ fn install_style(ctx: &egui::Context) {
         visuals.hyperlink_color = ACCENT;
         visuals.faint_bg_color = PANEL_DARK;
         visuals.extreme_bg_color = BG;
-        visuals.code_bg_color = CONTROL;
+        visuals.code.bg_color = CONTROL;
         visuals.warn_fg_color = ACCENT;
         visuals.error_fg_color = ERROR;
         visuals.window_fill = PANEL;

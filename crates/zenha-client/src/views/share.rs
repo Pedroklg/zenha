@@ -334,7 +334,7 @@ fn target_tile(
                 ui.painter()
                     .rect_filled(thumb_rect, CornerRadius::same(4), theme::VIDEO_BG);
                 if let Some(texture) = cache.textures.get(&target.id) {
-                    let size = texture.size_vec2();
+                    let size = texture.resolution_vec2();
                     let (w, h) = aspect_fit(
                         (thumb_rect.width(), thumb_rect.height()),
                         (size.x as usize, size.y as usize),

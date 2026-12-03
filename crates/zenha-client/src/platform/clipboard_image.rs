@@ -60,7 +60,7 @@ pub fn save_pasted_image(
     image: &ColorImage,
     dir: &Path,
 ) -> Result<SavedPastedImage, PasteImageError> {
-    let [width, height] = image.size;
+    let [width, height] = image.resolution();
     let rgba = color_image_to_rgba(image)?;
     let png = encode_rgba_to_png(width, height, &rgba, MAX_FILE_BYTES)?;
     let size = u64::try_from(png.len()).map_err(|_| PasteImageError::PrepareFailed)?;
@@ -149,21 +149,22 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 fn color_image_to_rgba(image: &ColorImage) -> Result<Vec<u8>, PasteImageError> {
-    let [width, height] = image.size;
-    if width == 0 || height == 0 || image.pixels.is_empty() {
+    let [width, height] = image.resolution();
+    let pixels = image.pixels();
+    if width == 0 || height == 0 || pixels.is_empty() {
         return Err(PasteImageError::Empty);
     }
     let Some(expected_pixels) = width.checked_mul(height) else {
         return Err(PasteImageError::PrepareFailed);
     };
-    if image.pixels.len() != expected_pixels {
+    if pixels.len() != expected_pixels {
         return Err(PasteImageError::PrepareFailed);
     }
     let Some(byte_len) = expected_pixels.checked_mul(4) else {
         return Err(PasteImageError::PrepareFailed);
     };
     let mut rgba = Vec::with_capacity(byte_len);
-    for pixel in &image.pixels {
+    for pixel in pixels {
         rgba.extend_from_slice(&pixel.to_srgba_unmultiplied());
     }
     Ok(rgba)

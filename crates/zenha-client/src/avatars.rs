@@ -200,7 +200,7 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         let good = temp_png("good.png", &png);
-        assert_eq!(decode(&good).unwrap().size, [4, 4]);
+        assert_eq!(decode(&good).unwrap().resolution(), [4, 4]);
         let bad = temp_png("bad.png", b"not an image");
         assert!(decode(&bad).is_err());
         assert!(decode(&bad.with_file_name("missing.png")).is_err());

@@ -59,7 +59,7 @@ pub fn viewer(
 
             match image_cache.texture(ctx, &viewer.id, &viewer.path) {
                 ThumbState::Ready(texture) => {
-                    let size = texture.size_vec2();
+                    let size = texture.resolution_vec2();
                     let (width, height) = fit_within(size.x, size.y, max_width, max_height);
                     ui.vertical_centered(|ui| {
                         ui.add(
@@ -391,7 +391,7 @@ fn file_entry(
                     };
                     match thumb {
                         ThumbState::Ready(texture) => {
-                            let size = texture.size_vec2();
+                            let size = texture.resolution_vec2();
                             let max_w = THUMB_MAX.0.min(ui.available_width());
                             let (width, height) = fit_within(size.x, size.y, max_w, THUMB_MAX.1);
                             let response = ui
@@ -459,7 +459,7 @@ fn pending_paste_card(
                 ui.spacing_mut().item_spacing.x = 10.0;
                 match images.texture(ui.ctx(), &thumb_id, &pending.path) {
                     ThumbState::Ready(texture) => {
-                        let size = texture.size_vec2();
+                        let size = texture.resolution_vec2();
                         let (width, height) =
                             fit_within(size.x, size.y, PASTE_THUMB_MAX.0, PASTE_THUMB_MAX.1);
                         ui.add(
