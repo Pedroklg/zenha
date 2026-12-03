@@ -13,14 +13,15 @@ use crate::controller::BotProcess;
 use crate::protocol::{BotCommand, BotEvent};
 
 const SMALL_FILE_BYTES: u64 = 200 * 1024;
+const BIG_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const BIG_FILE_TIMEOUT: Duration = Duration::from_secs(180);
 const NO_TRANSFER_WINDOW: Duration = Duration::from_secs(2);
 const FILE_BLOCK: usize = 64 * 1024;
 
 pub(super) fn chat(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     let room = ctx.room();
-    let alice = ctx.spawn_tone("alice", false)?;
-    let bob = ctx.spawn_tone("bob", false)?;
+    let alice = ctx.spawn_silent("alice")?;
+    let bob = ctx.spawn_silent("bob")?;
     ctx.join(&alice, &room)?;
     ctx.join(&bob, &room)?;
     alice.wait(0, EVENT_TIMEOUT, "alice to see bob", |e| {
@@ -195,8 +196,8 @@ pub(super) fn files(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
 
 fn files_in(ctx: &mut Ctx<'_>, dir: &Path) -> anyhow::Result<()> {
     let room = ctx.room();
-    let alice = ctx.spawn_tone("alice", false)?;
-    let bob = ctx.spawn_tone("bob", false)?;
+    let alice = ctx.spawn_silent("alice")?;
+    let bob = ctx.spawn_silent("bob")?;
     ctx.join(&alice, &room)?;
     ctx.join(&bob, &room)?;
     alice.wait(0, EVENT_TIMEOUT, "alice to see bob", |e| {
@@ -208,8 +209,11 @@ fn files_in(ctx: &mut Ctx<'_>, dir: &Path) -> anyhow::Result<()> {
     let big = dir.join("grande.bin");
     let over = dir.join("demais.bin");
     fill_pseudorandom(&small, SMALL_FILE_BYTES, 0x9E37_79B9_7F4A_7C15)?;
-    fill_pseudorandom(&big, MAX_FILE_BYTES, 0xD1B5_4A32_D192_ED03)?;
-    fill_pseudorandom(&over, MAX_FILE_BYTES + 1, 0x2545_F491_4F6C_DD1D)?;
+    fill_pseudorandom(&big, BIG_FILE_BYTES, 0xD1B5_4A32_D192_ED03)?;
+    File::create(&over)
+        .context("creating the oversized test file")?
+        .set_len(MAX_FILE_BYTES + 1)
+        .context("sizing the oversized test file")?;
     ctx.rec.step("test files created");
 
     let sent = Instant::now();
@@ -227,7 +231,7 @@ fn files_in(ctx: &mut Ctx<'_>, dir: &Path) -> anyhow::Result<()> {
     ctx.rec.number("big_file_seconds", seconds, "s");
     ctx.rec.number(
         "big_file_rate",
-        MAX_FILE_BYTES as f64 / 1_048_576.0 / seconds.max(f64::EPSILON),
+        BIG_FILE_BYTES as f64 / 1_048_576.0 / seconds.max(f64::EPSILON),
         "MB/s",
     );
 

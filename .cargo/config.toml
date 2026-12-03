@@ -7,4 +7,6 @@ client = "run --package zenha-client"
 server = "run --package zenha-server"
 
 [target.x86_64-pc-windows-msvc]
+# rust-lld links the libwebrtc binaries about 5x faster than link.exe.
+linker = "rust-lld"
 rustflags = ["-C", "target-feature=+crt-static"]

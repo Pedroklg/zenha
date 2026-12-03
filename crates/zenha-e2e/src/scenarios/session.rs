@@ -6,7 +6,6 @@ use anyhow::bail;
 
 use super::ctx::*;
 use super::room_name;
-use crate::detect::TONE_HZ;
 use crate::proc::{http_request, require_status};
 use crate::protocol::{BotCommand, BotEvent};
 
@@ -29,10 +28,10 @@ pub(super) fn token(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
         .number("http_status_wrong_invite", f64::from(wrong.status), "");
 
     let room = ctx.room();
-    let alice = ctx.spawn_tone("alice", false)?;
+    let alice = ctx.spawn_silent("alice")?;
     ctx.join(&alice, &room)?;
 
-    let mallory = ctx.spawn("mallory", Some(TONE_HZ), false, "convite-errado", None)?;
+    let mallory = ctx.spawn_silent_with_invite("mallory", "convite-errado")?;
     let mark = mallory.send(&BotCommand::Join { room })?;
     let (_, failed) = mallory.wait(mark, JOIN_TIMEOUT, "the invite rejection", |e| {
         matches!(e, BotEvent::Failed { .. })
@@ -48,8 +47,8 @@ pub(super) fn token(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
 
 pub(super) fn presence(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     let room = ctx.room();
-    let alice = ctx.spawn_tone("alice", false)?;
-    let bob = ctx.spawn_tone("bob", false)?;
+    let alice = ctx.spawn_silent("alice")?;
+    let bob = ctx.spawn_silent("bob")?;
     ctx.join(&alice, &room)?;
 
     let alice_mark = alice.mark();

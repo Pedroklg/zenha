@@ -22,7 +22,6 @@ const MIN_DECODE_FPS: f64 = 1.0;
 pub(super) fn share_audio(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     const STREAM_HZ: f64 = 880.0;
     const STREAM_AMPLITUDE: f64 = 0.05;
-    const SETTLE: Duration = Duration::from_millis(1500);
     const WINDOW: Duration = Duration::from_millis(1000);
     ctx.require_probe()?;
     let side_tone = SideTone::start(&ctx.setup.exe, STREAM_HZ, STREAM_AMPLITUDE)?;
@@ -57,7 +56,10 @@ pub(super) fn share_audio(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
         |e| matches!(e, BotEvent::WatchingStarted { identity } if identity == TONE_BOT),
     )?;
 
-    std::thread::sleep(Duration::from_secs(4));
+    let _ = poll_log(&listener, EVENT_TIMEOUT, |lines| {
+        let (rms, hz) = audio_taps(lines, TONE_BOT, "stream").last().copied()?;
+        ((hz - STREAM_HZ).abs() <= 25.0 && rms >= 0.005).then_some(())
+    });
     let taps = audio_taps(&listener.log_tail(usize::MAX), TONE_BOT, "stream");
     let Some((rms, hz)) = taps.last().copied() else {
         bail!("the listener received no stream audio");
@@ -78,11 +80,12 @@ pub(super) fn share_audio(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     }
 
     listener.send(&BotCommand::SetStreamVolume { percent: 100 })?;
-    std::thread::sleep(SETTLE);
-    let full = ctx.probe.measure_tone(STREAM_HZ, WINDOW)?;
+    let (ok, full) = ctx.poll_tone(STREAM_HZ, ABSENT_WITHIN, 2, |m| {
+        m.tone_rms >= 0.005 && m.tone_ratio >= 0.5
+    })?;
     ctx.rec.number("volume_100_tone_rms", full.tone_rms, "");
     ctx.rec.number("volume_100_tone_ratio", full.tone_ratio, "");
-    if full.tone_rms < 0.005 || full.tone_ratio < 0.5 {
+    if !ok {
         bail!(
             "stream volume 100 does not play a clean stream (tone_rms {:.5}, tone_ratio {:.2})",
             full.tone_rms,
@@ -91,11 +94,12 @@ pub(super) fn share_audio(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     }
 
     listener.send(&BotCommand::SetStreamVolume { percent: 50 })?;
-    std::thread::sleep(SETTLE);
-    let half = ctx.probe.measure_tone(STREAM_HZ, WINDOW)?;
+    let (ok, half) = ctx.poll_tone(STREAM_HZ, ABSENT_WITHIN, 2, |m| {
+        (0.15..=0.40).contains(&(m.tone_rms / full.tone_rms))
+    })?;
     ctx.rec.number("volume_50_tone_rms", half.tone_rms, "");
     let ratio = half.tone_rms / full.tone_rms;
-    if !(0.15..=0.40).contains(&ratio) {
+    if !ok {
         bail!("stream volume 50 should play at a quarter of the level, got {ratio:.2}");
     }
 
@@ -103,10 +107,10 @@ pub(super) fn share_audio(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     listener.wait(stop_mark, EVENT_TIMEOUT, "watching to stop", |e| {
         matches!(e, BotEvent::WatchingStopped)
     })?;
-    std::thread::sleep(SETTLE);
-    let stopped = ctx.probe.measure_tone(STREAM_HZ, WINDOW)?;
+    let (ok, stopped) =
+        ctx.poll_tone(STREAM_HZ, ABSENT_WITHIN, 1, |m| m.tone_rms <= MIN_TONE_RMS)?;
     ctx.rec.number("after_stop_tone_rms", stopped.tone_rms, "");
-    if stopped.tone_rms > MIN_TONE_RMS {
+    if !ok {
         bail!("the stream keeps playing after watching stopped");
     }
     Ok(())

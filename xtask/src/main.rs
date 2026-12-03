@@ -4,6 +4,7 @@ mod icon;
 mod review_checks;
 
 use std::env;
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 const STEPS: &[(&str, &[&str])] = &[
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
 }
 
 fn ci() -> ExitCode {
+    let tested_tree = clean_tree();
     eprintln!("==> boundaries");
     if !review_checks::boundaries() {
         return ExitCode::FAILURE;
@@ -55,7 +57,46 @@ fn ci() -> ExitCode {
             }
         }
     }
-    deny(&cargo)
+    let result = deny(&cargo);
+    if result == ExitCode::SUCCESS
+        && let Some(tree) = tested_tree
+        && clean_tree().as_ref() == Some(&tree)
+    {
+        write_ci_stamp(&tree);
+    }
+    result
+}
+
+/// Tree hash of HEAD when the working copy has no tracked changes.
+fn clean_tree() -> Option<String> {
+    let status = git(&["status", "--porcelain", "--untracked-files=no"])?;
+    if !status.is_empty() {
+        return None;
+    }
+    git(&["rev-parse", "HEAD^{tree}"])
+}
+
+fn git(args: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(args).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Lets `scripts/release.ps1` skip `cargo ci` for a tree that already passed it.
+fn write_ci_stamp(tree: &str) {
+    let target = env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("target")
+        },
+        PathBuf::from,
+    );
+    if let Err(err) = std::fs::write(target.join("ci-pass"), tree) {
+        eprintln!("could not write the ci stamp: {err}");
+    }
 }
 
 fn deny(cargo: &str) -> ExitCode {

@@ -6,13 +6,14 @@ use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
 
 use crate::cli::RunArgs;
 use crate::detect::{TONE_AMPLITUDE, TONE_HZ};
-use crate::probe::AudioProbe;
+use crate::probe::{AudioProbe, UnavailableProbe};
 use crate::proc::{ManagedProcess, free_port, http_request, port_open, wait_until};
 use crate::report::{Environment, Report, now_utc};
 use crate::scenario::{Recorder, ScenarioResult, Status};
@@ -27,7 +28,13 @@ const TOKEN_SERVER_START_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn select(filters: &[String]) -> Vec<&'static ScenarioDef> {
     ALL.iter()
-        .filter(|def| filters.is_empty() || filters.iter().any(|f| def.name.contains(f.as_str())))
+        .filter(|def| {
+            if filters.is_empty() {
+                !def.opt_in
+            } else {
+                filters.iter().any(|f| def.name.contains(f.as_str()))
+            }
+        })
         .collect()
 }
 
@@ -193,34 +200,125 @@ fn describe_outcome(result: &ScenarioResult) -> String {
     }
 }
 
+fn run_one(
+    def: &ScenarioDef,
+    setup: &Setup,
+    probe: &dyn AudioProbe,
+    env: &mut Environment,
+) -> ScenarioResult {
+    if def.needs_media && !cfg!(windows) {
+        Recorder::new(def.name, def.title)
+            .skipped("needs the LiveKit server and the Windows audio probe")
+    } else {
+        let mut ctx = Ctx::new(def, setup, probe, env);
+        let outcome = catch_unwind(AssertUnwindSafe(|| (def.run)(&mut ctx)))
+            .unwrap_or_else(|_| Err(anyhow!("the scenario panicked")));
+        ctx.finish(outcome)
+    }
+}
+
+fn report_progress(done: &AtomicUsize, total: usize, result: &ScenarioResult) {
+    let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
+    println!(
+        "[{finished}/{total}] {} ... {}",
+        result.name,
+        describe_outcome(result)
+    );
+}
+
+fn run_grouped<T: Sync, R: Send>(
+    items: &[&T],
+    is_parallel: impl Fn(&T) -> bool,
+    run_parallel: impl Fn(&T) -> R + Sync,
+    mut run_sequential: impl FnMut(&T) -> R,
+    on_worker_panic: impl Fn(&T) -> R,
+) -> Vec<R> {
+    let mut parallel = Vec::new();
+    let mut sequential = Vec::new();
+    for (index, &item) in items.iter().enumerate() {
+        if is_parallel(item) {
+            parallel.push((index, item));
+        } else {
+            sequential.push((index, item));
+        }
+    }
+    let mut combined: Vec<(usize, R)> = if parallel.is_empty() || sequential.is_empty() {
+        let mut out = Vec::with_capacity(items.len());
+        for (index, item) in parallel {
+            out.push((index, run_parallel(item)));
+        }
+        for (index, item) in sequential {
+            out.push((index, run_sequential(item)));
+        }
+        out
+    } else {
+        let parallel_ref = &parallel;
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let mut out = Vec::with_capacity(parallel_ref.len());
+                for &(index, item) in parallel_ref {
+                    out.push((index, run_parallel(item)));
+                }
+                out
+            });
+            let mut out = Vec::with_capacity(items.len());
+            for (index, item) in sequential {
+                out.push((index, run_sequential(item)));
+            }
+            match worker.join() {
+                Ok(done) => out.extend(done),
+                Err(_) => {
+                    for &(index, item) in parallel_ref {
+                        out.push((index, on_worker_panic(item)));
+                    }
+                }
+            }
+            out
+        })
+    };
+    combined.sort_by_key(|(index, _)| *index);
+    combined.into_iter().map(|(_, result)| result).collect()
+}
+
 fn run_scenarios(
     selected: &[&ScenarioDef],
     setup: &Setup,
     probe: &dyn AudioProbe,
     env: &mut Environment,
 ) -> Vec<ScenarioResult> {
-    let mut results = Vec::new();
-    for (index, def) in selected.iter().enumerate() {
-        println!("[{}/{}] {} ...", index + 1, selected.len(), def.name);
-        let result = if def.needs_media && !cfg!(windows) {
-            Recorder::new(def.name, def.title)
-                .skipped("needs the LiveKit server and the Windows audio probe")
-        } else {
-            let mut ctx = Ctx::new(def, setup, probe, env);
-            let outcome = catch_unwind(AssertUnwindSafe(|| (def.run)(&mut ctx)))
-                .unwrap_or_else(|_| Err(anyhow!("the scenario panicked")));
-            ctx.finish(outcome)
-        };
-        println!("    {}", describe_outcome(&result));
-        results.push(result);
-    }
-    results
+    let total = selected.len();
+    let done = AtomicUsize::new(0);
+    let no_probe = UnavailableProbe;
+    run_grouped(
+        selected,
+        |def| def.parallel,
+        |def| {
+            let mut local_env = Environment::default();
+            let result = run_one(def, setup, &no_probe, &mut local_env);
+            report_progress(&done, total, &result);
+            result
+        },
+        |def| {
+            let result = run_one(def, setup, probe, env);
+            report_progress(&done, total, &result);
+            result
+        },
+        |def| {
+            let result = Recorder::new(def.name, def.title).finish(
+                Err(anyhow!("the parallel runner thread panicked")),
+                Vec::new(),
+            );
+            report_progress(&done, total, &result);
+            result
+        },
+    )
 }
 
 pub fn run(args: &RunArgs) -> anyhow::Result<i32> {
     if args.list {
         for def in ALL {
-            println!("{:<26} {}", def.name, def.title);
+            let tag = if def.opt_in { " [opt-in]" } else { "" };
+            println!("{:<26} {}{tag}", def.name, def.title);
         }
         return Ok(0);
     }
@@ -303,11 +401,24 @@ pub fn run(args: &RunArgs) -> anyhow::Result<i32> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
 
     #[test]
-    fn no_filter_selects_everything_and_filters_match_by_substring() {
-        assert_eq!(select(&[]).len(), ALL.len());
+    fn no_filter_skips_opt_in_and_filters_match_by_substring() {
+        let default = select(&[]);
+        assert_eq!(default.len(), ALL.iter().filter(|d| !d.opt_in).count());
+        assert!(!default.iter().any(|d| d.name == "av1-decode"));
+
+        let opt_in: Vec<_> = select(&["av1-decode".to_owned()])
+            .iter()
+            .map(|d| d.name)
+            .collect();
+        assert_eq!(opt_in, ["av1-decode"]);
+        let by_prefix: Vec<_> = select(&["av1".to_owned()]).iter().map(|d| d.name).collect();
+        assert_eq!(by_prefix, ["av1-decode"]);
+
         let playout: Vec<_> = select(&["playout".to_owned()])
             .iter()
             .map(|d| d.name)
@@ -322,5 +433,69 @@ mod tests {
         );
         assert_eq!(select(&["chat".to_owned(), "mute".to_owned()]).len(), 2);
         assert!(select(&["nope".to_owned()]).is_empty());
+    }
+
+    #[test]
+    fn parallel_group_runs_concurrently_with_sequential_and_keeps_order() {
+        struct Item {
+            name: &'static str,
+            parallel: bool,
+        }
+        let items = [
+            Item {
+                name: "p0",
+                parallel: true,
+            },
+            Item {
+                name: "s1",
+                parallel: false,
+            },
+            Item {
+                name: "p2",
+                parallel: true,
+            },
+            Item {
+                name: "s3",
+                parallel: false,
+            },
+        ];
+        let refs: Vec<&Item> = items.iter().collect();
+        let (p_tx, p_rx) = mpsc::channel();
+        let (s_tx, s_rx) = mpsc::channel();
+        let p_rx = std::sync::Mutex::new(p_rx);
+        let s_rx = std::sync::Mutex::new(s_rx);
+
+        let results = run_grouped(
+            &refs,
+            |item| item.parallel,
+            |item| {
+                if item.name == "p0" {
+                    let _ = p_tx.send(());
+                    assert!(
+                        s_rx.lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(2))
+                            .is_ok(),
+                        "sequential group did not run concurrently with parallel group"
+                    );
+                }
+                item.name
+            },
+            |item| {
+                if item.name == "s1" {
+                    let _ = s_tx.send(());
+                    assert!(
+                        p_rx.lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(2))
+                            .is_ok(),
+                        "parallel group did not run concurrently with sequential group"
+                    );
+                }
+                item.name
+            },
+            |item| item.name,
+        );
+        assert_eq!(results, ["p0", "s1", "p2", "s3"]);
     }
 }

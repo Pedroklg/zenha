@@ -16,6 +16,9 @@ $tag = "v$Version"
 if ((git rev-parse --abbrev-ref HEAD) -ne 'main') { throw 'Rode a partir da branch main' }
 if (git status --porcelain --untracked-files=no) { throw 'Ha mudancas nao commitadas' }
 
+# The version bump below changes only version strings, so a tree that passed cargo ci before it is still good.
+$testedTree = (git rev-parse 'HEAD^{tree}').Trim()
+
 $meta = (cargo metadata --no-deps --format-version 1) -join "`n" | ConvertFrom-Json
 $current = ($meta.packages | Where-Object { $_.name -eq 'zenha-client' }).version
 if ($current -ne $Version) {
@@ -43,7 +46,12 @@ git ls-remote --exit-code --tags origin "refs/tags/$tag" | Out-Null
 if ($LASTEXITCODE -eq 0) { throw "A tag $tag ja existe" }
 $global:LASTEXITCODE = 0
 
-Invoke-Step 'cargo ci' { cargo ci }
+$stamp = Join-Path $root 'target\ci-pass'
+if ((Test-Path $stamp) -and ((Get-Content -Raw $stamp).Trim() -eq $testedTree)) {
+    Write-Host "==> cargo ci (pulado: a arvore $testedTree ja passou)"
+} else {
+    Invoke-Step 'cargo ci' { cargo ci }
+}
 
 $env:ZENHA_DEFAULT_SERVER = (gh variable get ZENHA_DEFAULT_SERVER).Trim()
 $env:ZENHA_RELEASES_REPO = (gh repo view --json nameWithOwner --jq .nameWithOwner).Trim()

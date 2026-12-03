@@ -20,12 +20,46 @@ use crate::scenario::{BotLog, Recorder, ScenarioResult};
 pub(super) const JOIN_TIMEOUT: Duration = Duration::from_secs(25);
 pub(super) const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 const BASELINE_WINDOW: Duration = Duration::from_millis(1000);
-const POLL_WINDOW: Duration = Duration::from_millis(500);
+pub(super) const POLL_WINDOW: Duration = Duration::from_millis(500);
+const LOG_POLL: Duration = Duration::from_millis(200);
 pub(super) const TONE_WITHIN: Duration = Duration::from_secs(13);
 pub(super) const ABSENT_WITHIN: Duration = Duration::from_secs(8);
 const LOG_TAIL_LINES: usize = 30;
+const SILENT_AMPLITUDE: f64 = 0.0001;
 pub(super) const TONE_BOT: &str = "tone";
 pub(super) const LISTENER_BOT: &str = "listener";
+
+pub(super) fn poll_log<T>(
+    bot: &BotProcess,
+    within: Duration,
+    found: impl Fn(&[String]) -> Option<T>,
+) -> Option<T> {
+    let deadline = Instant::now() + within;
+    loop {
+        if let Some(value) = found(&bot.log_tail(usize::MAX)) {
+            return Some(value);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(LOG_POLL);
+    }
+}
+
+pub(super) fn wait_log<T>(
+    bot: &BotProcess,
+    within: Duration,
+    what: &str,
+    found: impl Fn(&[String]) -> Option<T>,
+) -> anyhow::Result<T> {
+    poll_log(bot, within, found).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{} did not log {what} within {:.0} s",
+            bot.name(),
+            within.as_secs_f64()
+        )
+    })
+}
 
 pub struct Setup {
     pub exe: PathBuf,
@@ -163,6 +197,34 @@ impl<'a> Ctx<'a> {
     ) -> anyhow::Result<Arc<BotProcess>> {
         let invite = self.setup.invite.clone();
         self.spawn(name, Some(TONE_HZ), pattern, &invite, None)
+    }
+
+    /// Bot for parallel network-only scenarios: uses synthetic audio at negligible amplitude
+    /// and starts muted and deafened so it cannot leak sound into concurrent audio probes.
+    pub(super) fn spawn_silent(&mut self, name: &str) -> anyhow::Result<Arc<BotProcess>> {
+        let invite = self.setup.invite.clone();
+        self.spawn_silent_with_invite(name, &invite)
+    }
+
+    pub(super) fn spawn_silent_with_invite(
+        &mut self,
+        name: &str,
+        invite: &str,
+    ) -> anyhow::Result<Arc<BotProcess>> {
+        let bot = self.spawn_with(BotSpec {
+            name: name.to_owned(),
+            token_url: self.setup.token_url(),
+            invite: invite.to_owned(),
+            tone: Some((TONE_HZ, SILENT_AMPLITUDE)),
+            test_pattern: false,
+            test_pattern_size: None,
+            video_codec: VideoCodec::default(),
+            echo_test: None,
+            p2p: false,
+        })?;
+        bot.send(&BotCommand::SetMuted { muted: true })?;
+        bot.send(&BotCommand::SetDeafened { deafened: true })?;
+        Ok(bot)
     }
 
     pub(super) fn spawn_listener(&mut self, name: &str) -> anyhow::Result<Arc<BotProcess>> {
@@ -371,5 +433,117 @@ impl<'a> Ctx<'a> {
                 );
             }
         }
+    }
+
+    /// Polls `hz` in `POLL_WINDOW` chunks until `matches` holds `confirm` times in a row,
+    /// or `within` elapses. Returns `(matched, last_measurement)`.
+    pub(super) fn poll_tone(
+        &self,
+        hz: f64,
+        within: Duration,
+        confirm: u32,
+        matches: impl Fn(&ToneMeasurement) -> bool,
+    ) -> anyhow::Result<(bool, ToneMeasurement)> {
+        poll_tone_with(self.probe, hz, POLL_WINDOW, within, confirm, matches)
+    }
+}
+
+fn poll_tone_with(
+    probe: &dyn AudioProbe,
+    hz: f64,
+    window: Duration,
+    within: Duration,
+    confirm: u32,
+    matches: impl Fn(&ToneMeasurement) -> bool,
+) -> anyhow::Result<(bool, ToneMeasurement)> {
+    let started = Instant::now();
+    let needed = confirm.max(1);
+    let mut streak = 0u32;
+    loop {
+        let m = probe.measure_tone(hz, window)?;
+        if matches(&m) {
+            streak += 1;
+            if streak >= needed {
+                return Ok((true, m));
+            }
+        } else {
+            streak = 0;
+        }
+        if started.elapsed() >= within {
+            return Ok((false, m));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    struct ScriptedProbe {
+        readings: Mutex<VecDeque<ToneMeasurement>>,
+    }
+
+    impl ScriptedProbe {
+        fn new(rms_values: &[f64]) -> Self {
+            let readings = rms_values
+                .iter()
+                .map(|&rms| ToneMeasurement {
+                    hz: TONE_HZ,
+                    sample_rate: 48_000,
+                    samples: 24_000,
+                    total_rms: rms,
+                    tone_rms: rms,
+                    tone_ratio: if rms > 0.0 { 1.0 } else { 0.0 },
+                    peak: rms * 1.4,
+                    coverage: 1.0,
+                })
+                .collect();
+            Self {
+                readings: Mutex::new(readings),
+            }
+        }
+    }
+
+    impl AudioProbe for ScriptedProbe {
+        fn measure_tone(&self, hz: f64, _duration: Duration) -> anyhow::Result<ToneMeasurement> {
+            let mut guard = self.readings.lock().unwrap();
+            Ok(guard
+                .pop_front()
+                .unwrap_or_else(|| ToneMeasurement::silent(hz, 48_000)))
+        }
+
+        fn render_devices(&self) -> anyhow::Result<Vec<RenderDevice>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn poll_tone_requires_consecutive_matches_and_ignores_transient_pass() {
+        let probe = ScriptedProbe::new(&[0.005, 0.021, 0.004, 0.0042]);
+        let (ok, last) = poll_tone_with(
+            &probe,
+            TONE_HZ,
+            Duration::ZERO,
+            Duration::from_secs(5),
+            2,
+            |m| (0.002..=0.007).contains(&m.tone_rms),
+        )
+        .unwrap();
+        assert!(ok);
+        assert!((last.tone_rms - 0.0042).abs() < 1e-9);
+    }
+
+    #[test]
+    fn poll_tone_returns_false_with_last_reading_on_timeout() {
+        let probe = ScriptedProbe::new(&[0.005, 0.021]);
+        let (ok, last) = poll_tone_with(&probe, TONE_HZ, Duration::ZERO, Duration::ZERO, 2, |m| {
+            (0.002..=0.007).contains(&m.tone_rms)
+        })
+        .unwrap();
+        assert!(!ok);
+        assert!((last.tone_rms - 0.005).abs() < 1e-9);
     }
 }
