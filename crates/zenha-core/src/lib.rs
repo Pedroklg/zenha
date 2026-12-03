@@ -29,9 +29,9 @@ pub use audio::cue::{Cue, cue_samples};
 pub use audio::noise::{DENOISE_FRAME, Denoiser, GateReading, NoiseGate, RnnoiseDenoiser};
 pub use backend::no_media::NoMediaBackend;
 pub use backend::options::{
-    LiveKitBackendOptions, MicrophoneSource, TEST_PATTERN_SIZE, TEST_PATTERN_TARGET_ID,
-    TEST_PATTERN_TARGET_NAME, TONE_FRAME_SAMPLES, TONE_SAMPLE_RATE, ToneGenerator, VideoCodec,
-    test_pattern_target,
+    LiveKitBackendOptions, MicrophoneSource, P2pTiming, ShareAudioSource, TEST_PATTERN_SIZE,
+    TEST_PATTERN_TARGET_ID, TEST_PATTERN_TARGET_NAME, TONE_FRAME_SAMPLES, TONE_SAMPLE_RATE,
+    ToneGenerator, VideoCodec, test_pattern_target,
 };
 pub use backend::{BackendEvent, ConnectedRoom, MediaBackend};
 pub use chat::{CHAT_DELETE_TOPIC, CHAT_TOPIC};

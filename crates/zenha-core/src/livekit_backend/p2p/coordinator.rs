@@ -154,9 +154,12 @@ pub(crate) fn spawn_p2p_coordinator(
     tracing::info!(
         enabled = config.enabled,
         max_viewers = config.max_viewers,
+        request_cooldown_ms = config.timing.request_cooldown.as_millis(),
+        retry_backoff_initial_ms = config.timing.retry_backoff_initial.as_millis(),
+        retry_backoff_max_ms = config.timing.retry_backoff_max.as_millis(),
         "p2p share configured"
     );
-    let mut state = P2pState::new(config.enabled, config.max_viewers);
+    let mut state = P2pState::with_timing(config.enabled, config.max_viewers, config.timing);
     if !flags.ui_visible.0.load(Ordering::SeqCst) {
         let _ = state.set_ui_visible(false, Instant::now());
     }

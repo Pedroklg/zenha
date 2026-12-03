@@ -26,6 +26,8 @@ pub fn options_for(args: &BotArgs) -> LiveKitBackendOptions {
         test_pattern_size: args.test_pattern_size,
         video_codec: args.video_codec,
         p2p_enabled: args.p2p,
+        p2p_timing: args.p2p_timing,
+        share_audio: args.share_audio,
     }
 }
 
@@ -92,7 +94,9 @@ pub fn bot_main(args: &BotArgs) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use zenha_core::VideoCodec;
+    use std::time::Duration;
+
+    use zenha_core::{P2pTiming, ShareAudioSource, VideoCodec};
 
     use super::*;
 
@@ -107,6 +111,8 @@ mod tests {
             test_pattern_size: None,
             video_codec: VideoCodec::default(),
             p2p: None,
+            p2p_timing: None,
+            share_audio: ShareAudioSource::default(),
             allow_non_windows: false,
         }
     }
@@ -115,10 +121,17 @@ mod tests {
     fn options_follow_the_arguments() {
         let device = options_for(&args(None, false));
         assert_eq!(device, LiveKitBackendOptions::default());
+        let timing = P2pTiming {
+            request_cooldown: Duration::from_secs(1),
+            retry_backoff_initial: Duration::from_secs(3),
+            retry_backoff_max: Duration::from_secs(12),
+        };
         let mut custom = args(Some(1290.0), true);
         custom.test_pattern_size = Some((1920, 1080));
         custom.video_codec = VideoCodec::Av1;
         custom.p2p = Some(true);
+        custom.p2p_timing = Some(timing);
+        custom.share_audio = ShareAudioSource::Process(4242);
         let tone = options_for(&custom);
         assert_eq!(
             tone.microphone,
@@ -131,6 +144,8 @@ mod tests {
         assert_eq!(tone.test_pattern_size, Some((1920, 1080)));
         assert_eq!(tone.video_codec, VideoCodec::Av1);
         assert_eq!(tone.p2p_enabled, Some(true));
+        assert_eq!(tone.p2p_timing, Some(timing));
+        assert_eq!(tone.share_audio, ShareAudioSource::Process(4242));
         assert_eq!(describe(&tone), "tone 1290 Hz at 0.03");
     }
 

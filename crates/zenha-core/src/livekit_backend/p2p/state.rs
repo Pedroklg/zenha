@@ -8,17 +8,21 @@ use std::time::{Duration, Instant};
 use zenha_protocol::{MAX_P2P_SESSION_ID_LEN, P2pSignal};
 
 use super::{IceCandidateData, P2pFallbackReason as Reason, P2pPeerState};
+use crate::backend::options::P2pTiming;
 use crate::livekit_backend::video::WatchMode;
 
-pub(super) const REQUEST_COOLDOWN: Duration = Duration::from_secs(5);
+#[cfg(test)]
+pub(super) const REQUEST_COOLDOWN: Duration = P2pTiming::DEFAULT.request_cooldown;
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const DISCONNECTED_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const FRAME_STALL_TIMEOUT: Duration = Duration::from_millis(1500);
 pub(super) const DOWNGRADE_GRACE: Duration = Duration::from_secs(2);
 /// A request can reach the sharer before it knows the viewer joined; the SDK then drops the sender.
 pub(super) const REQUEST_RETRY: Duration = Duration::from_secs(1);
-pub(super) const RETRY_BACKOFF_INITIAL: Duration = Duration::from_secs(30);
-pub(super) const RETRY_BACKOFF_MAX: Duration = Duration::from_secs(300);
+#[cfg(test)]
+pub(super) const RETRY_BACKOFF_INITIAL: Duration = P2pTiming::DEFAULT.retry_backoff_initial;
+#[cfg(test)]
+pub(super) const RETRY_BACKOFF_MAX: Duration = P2pTiming::DEFAULT.retry_backoff_max;
 pub(super) const BANDWIDTH_COOLDOWN: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,8 +133,8 @@ struct Watching {
 }
 
 impl Watching {
-    fn schedule_retry(&mut self, now: Instant) -> Instant {
-        let delay = retry_backoff(self.backoff_failures);
+    fn schedule_retry(&mut self, now: Instant, timing: P2pTiming) -> Instant {
+        let delay = retry_backoff(self.backoff_failures, timing);
         self.backoff_failures = self.backoff_failures.saturating_add(1);
         now + delay
     }
@@ -177,6 +181,7 @@ impl Watching {
 pub(super) struct P2pState {
     enabled: bool,
     max_viewers: usize,
+    timing: P2pTiming,
     ui_visible: bool,
     last_request: HashMap<String, Instant>,
     share: Option<Share>,
@@ -184,10 +189,16 @@ pub(super) struct P2pState {
 }
 
 impl P2pState {
+    #[cfg(test)]
     pub(super) fn new(enabled: bool, max_viewers: usize) -> Self {
+        Self::with_timing(enabled, max_viewers, P2pTiming::default())
+    }
+
+    pub(super) fn with_timing(enabled: bool, max_viewers: usize, timing: P2pTiming) -> Self {
         Self {
             enabled,
             max_viewers,
+            timing,
             ui_visible: true,
             last_request: HashMap::new(),
             share: None,
@@ -522,6 +533,7 @@ impl P2pState {
                 }
             }
         }
+        let timing = self.timing;
         let Some(watching) = self.watching.as_mut() else {
             return actions;
         };
@@ -591,7 +603,7 @@ impl P2pState {
             Phase::Downgrading { until, retry }
                 if watch_mode != Some(WatchMode::DowngradingToSfu) || now >= until =>
             {
-                let retry_at = retry.then(|| watching.schedule_retry(now));
+                let retry_at = retry.then(|| watching.schedule_retry(now, timing));
                 watching.phase = Phase::Sfu { retry_at };
                 actions.push(Action::CloseReceiver {
                     broadcaster: watching.broadcaster.clone(),
@@ -649,7 +661,7 @@ impl P2pState {
         let throttled = self
             .last_request
             .get(viewer)
-            .is_some_and(|at| now.saturating_duration_since(*at) < REQUEST_COOLDOWN);
+            .is_some_and(|at| now.saturating_duration_since(*at) < self.timing.request_cooldown);
         if throttled {
             actions.push(reject(viewer, session_id, Reason::RateLimited));
             return actions;
@@ -773,13 +785,14 @@ impl P2pState {
 
     /// Gives up on P2P for this watch; `notify` asks the sharer to close its side too.
     fn viewer_fallback(&mut self, reason: String, notify: bool, now: Instant) -> Vec<Action> {
+        let timing = self.timing;
         let Some(watching) = self.watching.as_mut() else {
             return Vec::new();
         };
         if matches!(watching.phase, Phase::Sfu { .. }) {
             return Vec::new();
         }
-        let retry_at = is_retryable_reason(&reason).then(|| watching.schedule_retry(now));
+        let retry_at = is_retryable_reason(&reason).then(|| watching.schedule_retry(now, timing));
         watching.phase = Phase::Sfu { retry_at };
         let mut actions = Vec::new();
         if notify {
@@ -896,11 +909,12 @@ fn is_retryable_reason(reason: &str) -> bool {
     )
 }
 
-fn retry_backoff(failures: u32) -> Duration {
+fn retry_backoff(failures: u32, timing: P2pTiming) -> Duration {
     let shift = failures.min(10);
-    RETRY_BACKOFF_INITIAL
+    timing
+        .retry_backoff_initial
         .saturating_mul(1u32 << shift)
-        .min(RETRY_BACKOFF_MAX)
+        .min(timing.retry_backoff_max)
 }
 
 fn latest_instant(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
@@ -1851,5 +1865,68 @@ mod tests {
                 send(SHARER, pause("s1-r1", true)),
             ]
         );
+    }
+
+    #[test]
+    fn custom_timing_shortens_cooldown_and_retry_backoff() {
+        let timing = P2pTiming {
+            request_cooldown: Duration::from_secs(1),
+            retry_backoff_initial: Duration::from_secs(3),
+            retry_backoff_max: Duration::from_secs(10),
+        };
+        let t0 = Instant::now();
+        let mut sharer = P2pState::with_timing(true, 1, timing);
+        sharer.share_started(EPOCH, true);
+        assert_eq!(
+            sharer.signal(ALICE, request("a1"), t0),
+            vec![open(ALICE, "a1")]
+        );
+        assert_eq!(
+            sharer.signal(ALICE, request("a2"), t0 + Duration::from_millis(999)),
+            vec![
+                close_sender(ALICE, Reason::ViewerLeft),
+                rejected(ALICE, "a2", Reason::RateLimited),
+            ]
+        );
+        assert_eq!(
+            sharer.signal(ALICE, request("a3"), t0 + Duration::from_secs(1)),
+            vec![open(ALICE, "a3")]
+        );
+
+        let mut now = t0;
+        let mut viewer = P2pState::with_timing(true, 1, timing);
+        viewer.watch_started(SHARER, EPOCH, "v1".to_owned(), now);
+        viewer.signal(SHARER, rejected_signal("v1", "limit_exceeded"), now);
+
+        for (idx, delay) in [
+            Duration::from_secs(3),
+            Duration::from_secs(6),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let attempt = idx + 1;
+            let expected_id = format!("v1-r{attempt}");
+            assert!(
+                viewer
+                    .tick(
+                        now + delay - Duration::from_millis(1),
+                        Some(WatchMode::Sfu),
+                        None
+                    )
+                    .is_empty()
+            );
+            now += delay;
+            assert_eq!(
+                viewer.tick(now, Some(WatchMode::Sfu), None),
+                vec![send(SHARER, request(&expected_id))]
+            );
+            assert_eq!(
+                viewer.signal(SHARER, rejected_signal(&expected_id, "limit_exceeded"), now),
+                vec![close_receiver(Some(Reason::LimitExceeded))]
+            );
+        }
     }
 }

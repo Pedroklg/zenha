@@ -22,7 +22,7 @@ use crate::livekit_backend::{LiveKitBackend, TaskGuard};
 use devices::{apply_input, apply_output, input_devices, output_devices, processing_for};
 pub(super) use devices::{apply_selection, engine_output_opens, open_audio, stop_engine_output};
 pub(super) use microphone::{LocalSpeaker, publish_selected_microphone, publish_tone};
-pub(super) use share::{ShareAudio, publish_share_audio, stop_share_audio};
+pub(super) use share::{ShareAudio, publish_share_audio, share_audio_scope, stop_share_audio};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Selection {

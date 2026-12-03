@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use zenha_core::VideoCodec;
+use zenha_core::{P2pTiming, ShareAudioSource, VideoCodec};
 
 use super::{ScenarioDef, room_name, second_room_name};
 use crate::controller::{BotProcess, BotSpec};
@@ -167,6 +167,8 @@ impl<'a> Ctx<'a> {
             video_codec: VideoCodec::default(),
             echo_test,
             p2p: false,
+            p2p_timing: None,
+            share_audio: ShareAudioSource::Off,
         })
     }
 
@@ -176,6 +178,7 @@ impl<'a> Ctx<'a> {
         name: &str,
         pattern: bool,
         p2p: bool,
+        p2p_timing: Option<P2pTiming>,
     ) -> anyhow::Result<Arc<BotProcess>> {
         self.spawn_with(BotSpec {
             name: name.to_owned(),
@@ -187,6 +190,8 @@ impl<'a> Ctx<'a> {
             video_codec: VideoCodec::default(),
             echo_test: None,
             p2p,
+            p2p_timing,
+            share_audio: ShareAudioSource::Off,
         })
     }
 
@@ -221,6 +226,8 @@ impl<'a> Ctx<'a> {
             video_codec: VideoCodec::default(),
             echo_test: None,
             p2p: false,
+            p2p_timing: None,
+            share_audio: ShareAudioSource::Off,
         })?;
         bot.send(&BotCommand::SetMuted { muted: true })?;
         bot.send(&BotCommand::SetDeafened { deafened: true })?;

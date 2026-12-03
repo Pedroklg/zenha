@@ -4,22 +4,19 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
-use zenha_core::VideoCodec;
+use zenha_core::{P2pTiming, ShareAudioSource, VideoCodec};
 
 use crate::protocol::{BotCommand, BotEvent, Stamped, decode_event};
 use crate::scenario::tail_lines;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Process whose sound the bots share with their screen; 0 leaves the product default.
-pub static SHARE_AUDIO_PID: AtomicU32 = AtomicU32::new(0);
 
 /// Child process playing the side tone; killed when dropped.
 pub struct SideTone {
@@ -55,7 +52,6 @@ impl SideTone {
             let _ = child.wait();
             bail!("the side tone did not start: {}", reason.trim());
         }
-        SHARE_AUDIO_PID.store(child.id(), Ordering::SeqCst);
         Ok(Self { child })
     }
 
@@ -66,7 +62,6 @@ impl SideTone {
 
 impl Drop for SideTone {
     fn drop(&mut self) {
-        SHARE_AUDIO_PID.store(0, Ordering::SeqCst);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -85,6 +80,8 @@ pub struct BotSpec {
     pub echo_test: Option<f32>,
     /// Off keeps the older scenarios on the SFU path they were written for.
     pub p2p: bool,
+    pub p2p_timing: Option<P2pTiming>,
+    pub share_audio: ShareAudioSource,
 }
 
 #[derive(Default)]
@@ -106,6 +103,56 @@ pub struct BotProcess {
     log_path: PathBuf,
 }
 
+fn bot_cli_args(spec: &BotSpec) -> Vec<String> {
+    let mut args = vec![
+        "bot".to_owned(),
+        "--name".to_owned(),
+        spec.name.clone(),
+        "--token-url".to_owned(),
+        spec.token_url.clone(),
+        "--invite".to_owned(),
+        spec.invite.clone(),
+    ];
+    if let Some((hz, amplitude)) = spec.tone {
+        args.extend([
+            "--tone".to_owned(),
+            hz.to_string(),
+            "--amplitude".to_owned(),
+            amplitude.to_string(),
+        ]);
+    }
+    if spec.test_pattern {
+        args.push("--test-pattern".to_owned());
+    }
+    if let Some((width, height)) = spec.test_pattern_size {
+        args.extend([
+            "--test-pattern-size".to_owned(),
+            format!("{width}x{height}"),
+        ]);
+    }
+    args.extend([
+        "--video-codec".to_owned(),
+        spec.video_codec.as_str().to_owned(),
+        "--p2p".to_owned(),
+        if spec.p2p { "on" } else { "off" }.to_owned(),
+    ]);
+    if let Some(timing) = spec.p2p_timing {
+        args.extend([
+            "--p2p-cooldown-ms".to_owned(),
+            timing.request_cooldown.as_millis().to_string(),
+            "--p2p-retry-initial-ms".to_owned(),
+            timing.retry_backoff_initial.as_millis().to_string(),
+            "--p2p-retry-max-ms".to_owned(),
+            timing.retry_backoff_max.as_millis().to_string(),
+        ]);
+    }
+    args.extend(["--share-audio".to_owned(), spec.share_audio.to_string()]);
+    if cfg!(not(windows)) {
+        args.push("--allow-non-windows".to_owned());
+    }
+    args
+}
+
 impl BotProcess {
     /// Starts the bot and waits for its `ready` event.
     pub fn spawn(
@@ -118,38 +165,14 @@ impl BotProcess {
             .with_context(|| format!("creating the bot log {}", log_path.display()))?;
         let mut command = Command::new(exe);
         command
-            .arg("bot")
-            .args(["--name", &spec.name])
-            .args(["--token-url", &spec.token_url])
-            .args(["--invite", &spec.invite])
+            .args(bot_cli_args(spec))
             .current_dir(work_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(log));
-        if let Some((hz, amplitude)) = spec.tone {
-            command
-                .args(["--tone", &hz.to_string()])
-                .args(["--amplitude", &amplitude.to_string()]);
-        }
-        if spec.test_pattern {
-            command.arg("--test-pattern");
-        }
-        if let Some((width, height)) = spec.test_pattern_size {
-            command.args(["--test-pattern-size", &format!("{width}x{height}")]);
-        }
-        command.args(["--video-codec", spec.video_codec.as_str()]);
-        command.args(["--p2p", if spec.p2p { "on" } else { "off" }]);
-        if cfg!(not(windows)) {
-            command.arg("--allow-non-windows");
-        }
         command.env("ZENHA_AUDIO_TAP", "1");
         if let Some(gain) = spec.echo_test {
             command.env("ZENHA_ECHO_TEST", gain.to_string());
-        }
-        // A bot that shares its screen sends the sound of the side-tone process, nothing else.
-        let share_audio = SHARE_AUDIO_PID.load(Ordering::SeqCst);
-        if share_audio != 0 {
-            command.env("ZENHA_SHARE_AUDIO_PID", share_audio.to_string());
         }
         // Only matters for a bot switched to the enhanced microphone.
         command.env(
@@ -334,5 +357,55 @@ impl Drop for BotProcess {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zenha_core::MicrophoneSource;
+
+    use super::*;
+    use crate::bot_main::options_for;
+    use crate::cli::{self, Cli};
+
+    #[test]
+    fn bot_spec_cli_args_round_trip_p2p_timing_and_share_audio() {
+        let timing = P2pTiming {
+            request_cooldown: Duration::from_secs(1),
+            retry_backoff_initial: Duration::from_secs(3),
+            retry_backoff_max: Duration::from_secs(12),
+        };
+        let spec = BotSpec {
+            name: "sharer".to_owned(),
+            token_url: "http://127.0.0.1:3000".to_owned(),
+            invite: "abc".to_owned(),
+            tone: Some((1290.0, 0.03)),
+            test_pattern: true,
+            test_pattern_size: Some((1280, 720)),
+            video_codec: VideoCodec::H264,
+            echo_test: None,
+            p2p: true,
+            p2p_timing: Some(timing),
+            share_audio: ShareAudioSource::Process(4242),
+        };
+        let args = bot_cli_args(&spec);
+        let Cli::Bot(parsed) = cli::parse(&args).expect("bot cli args parse") else {
+            panic!("expected Cli::Bot");
+        };
+        let options = options_for(&parsed);
+        assert!(options.validate().is_ok());
+        assert_eq!(
+            options.microphone,
+            MicrophoneSource::Tone {
+                hz: 1290.0,
+                amplitude: 0.03
+            }
+        );
+        assert!(options.test_pattern_target);
+        assert_eq!(options.test_pattern_size, Some((1280, 720)));
+        assert_eq!(options.video_codec, VideoCodec::H264);
+        assert_eq!(options.p2p_enabled, Some(true));
+        assert_eq!(options.p2p_timing, Some(timing));
+        assert_eq!(options.share_audio, ShareAudioSource::Process(4242));
     }
 }

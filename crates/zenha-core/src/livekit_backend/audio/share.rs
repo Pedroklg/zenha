@@ -12,11 +12,25 @@ use tokio::sync::mpsc;
 use crate::audio::share_audio::{
     AudioScope, SHARE_AUDIO_CHANNELS, SHARE_AUDIO_SAMPLE_RATE, ShareAudioCapture,
 };
+use crate::backend::options::ShareAudioSource;
 use crate::livekit_backend::TaskGuard;
+use crate::video::CaptureTarget;
 
 const SHARE_AUDIO_TRACK_NAME: &str = "screen-audio";
 const SHARE_AUDIO_QUEUE_MS: u32 = 30;
 const SHARE_AUDIO_BACKLOG_FRAMES: usize = 4;
+
+/// Chooses which audio to publish along with `target`.
+pub(in crate::livekit_backend) fn share_audio_scope(
+    target: &CaptureTarget,
+    source: ShareAudioSource,
+) -> Option<AudioScope> {
+    match source {
+        ShareAudioSource::Target => AudioScope::for_target(target),
+        ShareAudioSource::Process(pid) => Some(AudioScope::Process(pid)),
+        ShareAudioSource::Off => None,
+    }
+}
 
 /// Sound published along with the local screen share.
 pub(in crate::livekit_backend) struct ShareAudio {
@@ -95,5 +109,25 @@ pub(in crate::livekit_backend) async fn stop_share_audio(audio: ShareAudio) {
         .clone();
     if let Err(err) = room.local_participant().unpublish_track(&sid).await {
         tracing::warn!(%err, "unpublishing the share audio failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::options::test_pattern_target;
+
+    #[test]
+    fn share_audio_scope_respects_source_override() {
+        let target = test_pattern_target();
+        assert_eq!(
+            share_audio_scope(&target, ShareAudioSource::Target),
+            AudioScope::for_target(&target)
+        );
+        assert_eq!(
+            share_audio_scope(&target, ShareAudioSource::Process(4242)),
+            Some(AudioScope::Process(4242))
+        );
+        assert_eq!(share_audio_scope(&target, ShareAudioSource::Off), None);
     }
 }
