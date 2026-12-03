@@ -1122,7 +1122,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 [[package]]
 name = "device-info"
 version = "0.1.1"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "core-foundation 0.10.1",
  "jni 0.21.1",
@@ -1172,7 +1172,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2562,7 +2562,7 @@ dependencies = [
 [[package]]
 name = "libwebrtc"
 version = "0.4.2"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "cxx",
  "jni 0.21.1",
@@ -2623,8 +2623,8 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "livekit"
-version = "0.12.0"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+version = "0.12.2"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "bmrng",
  "bytes",
@@ -2651,16 +2651,16 @@ dependencies = [
 
 [[package]]
 name = "livekit-common"
-version = "0.2.0"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+version = "0.2.1"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "livekit-protocol",
 ]
 
 [[package]]
 name = "livekit-data-stream"
-version = "0.3.0"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+version = "0.3.1"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "async-compression",
  "bmrng",
@@ -2682,8 +2682,8 @@ dependencies = [
 
 [[package]]
 name = "livekit-datatrack"
-version = "0.3.0"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+version = "0.3.1"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2701,7 +2701,7 @@ dependencies = [
 [[package]]
 name = "livekit-net"
 version = "0.2.0"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "async-trait",
  "base64 0.21.7",
@@ -2718,8 +2718,8 @@ dependencies = [
 
 [[package]]
 name = "livekit-protocol"
-version = "0.9.0"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+version = "0.10.0"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "pbjson",
  "pbjson-types",
@@ -2729,16 +2729,16 @@ dependencies = [
 
 [[package]]
 name = "livekit-region"
-version = "0.1.1"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+version = "0.1.2"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "livekit-rpc"
-version = "0.4.0"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+version = "0.4.1"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "livekit-common",
  "livekit-data-stream",
@@ -2753,8 +2753,8 @@ dependencies = [
 
 [[package]]
 name = "livekit-signaling"
-version = "0.3.0"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+version = "0.4.0"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "base64 0.21.7",
  "device-info",
@@ -3510,7 +3510,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.45.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4376,9 +4376,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "once_cell",
  "ring",
@@ -5141,6 +5141,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "pin-project-lite",
  "tokio",
 ]
@@ -5809,7 +5810,7 @@ dependencies = [
 [[package]]
 name = "webrtc-sys"
 version = "0.3.55"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "cc",
  "cxx",
@@ -5823,7 +5824,7 @@ dependencies = [
 [[package]]
 name = "webrtc-sys-build"
 version = "0.3.21"
-source = "git+https://github.com/Pedroklg/rust-sdks?rev=ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3#ebcb5eeeedc9b6b64a4eaa47f4496c15e71928a3"
+source = "git+https://github.com/Pedroklg/rust-sdks?rev=154f952787ce033d7b452958c7f7fef9350d60a9#154f952787ce033d7b452958c7f7fef9350d60a9"
 dependencies = [
  "anyhow",
  "fs2",
