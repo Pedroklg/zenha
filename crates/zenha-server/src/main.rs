@@ -74,6 +74,10 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("binding {}", config.bind_addr))?;
 
+    #[expect(
+        deprecated,
+        reason = "aws-lc aborts on a bad OPENSSL_ia32cap; ring has no post-quantum key exchange yet"
+    )]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let directory =
