@@ -186,6 +186,67 @@ pub(super) fn enhanced_mic(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// In a room of two, a microphone switch must publish the new track before dropping the old
+/// one, and the listener's audio must survive the last remote voice leaving and coming back.
+pub(super) fn mic_switch(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
+    const SPEAKER_BOT: &str = "speaker";
+    const SETTLE: Duration = Duration::from_secs(6);
+    const SUBSCRIBED: &str = "remote audio track subscribed";
+    const UNSUBSCRIBED: &str = "remote audio track unsubscribed";
+    const ADM_FAILURES: [&str; 2] = ["when using the built-in AEC", "ended prematurely"];
+    let room = ctx.room();
+    let baseline = ctx.baseline()?;
+    let speaker = ctx.spawn_listener(SPEAKER_BOT)?;
+    speaker.send(&BotCommand::SetNoiseSuppression {
+        mode: NoiseKind::Enhanced,
+    })?;
+    speaker.send(&BotCommand::SetNoiseGate { db: Some(-40) })?;
+    ctx.join(&speaker, &room)?;
+    let listener = ctx.spawn_listener(LISTENER_BOT)?;
+    listener.send(&BotCommand::SetNoiseSuppression {
+        mode: NoiseKind::Standard,
+    })?;
+    listener.send(&BotCommand::SetMuted { muted: true })?;
+    let since = ctx.join(&listener, &room)?;
+    ctx.wait_tone_present("before", &baseline, since, TONE_WITHIN)?;
+
+    for mode in [NoiseKind::Standard, NoiseKind::Enhanced] {
+        let mark = listener.log_tail(usize::MAX).len();
+        speaker.send(&BotCommand::SetNoiseSuppression { mode })?;
+        std::thread::sleep(SETTLE);
+        let lines = listener.log_tail(usize::MAX);
+        let fresh = lines.get(mark..).unwrap_or_default();
+        let first = |needle: &str| fresh.iter().position(|line| line.contains(needle));
+        match (first(SUBSCRIBED), first(UNSUBSCRIBED)) {
+            (Some(new), Some(old)) if new < old => {}
+            (new, old) => bail!(
+                "switch to {mode:?}: the listener was left without the speaker's voice (subscribed at {new:?}, unsubscribed at {old:?})"
+            ),
+        }
+    }
+    ctx.wait_tone_present("after", &baseline, Instant::now(), TONE_WITHIN)?;
+
+    let mark = speaker.send(&BotCommand::Leave)?;
+    speaker.wait(mark, EVENT_TIMEOUT, "the speaker to leave", |e| {
+        matches!(e, BotEvent::Left)
+    })?;
+    std::thread::sleep(SETTLE);
+    let since = ctx.join(&speaker, &room)?;
+    ctx.wait_tone_present("rejoined", &baseline, since, TONE_WITHIN)?;
+    let failures: Vec<_> = listener
+        .log_tail(usize::MAX)
+        .into_iter()
+        .filter(|line| ADM_FAILURES.iter().any(|needle| line.contains(needle)))
+        .collect();
+    if let Some(first) = failures.first() {
+        bail!(
+            "the listener's audio device logged {} failure(s), first: {first}",
+            failures.len()
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn mute(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     let AudibleRoom {
         baseline,

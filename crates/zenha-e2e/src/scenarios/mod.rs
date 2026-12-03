@@ -54,6 +54,12 @@ pub const ALL: &[ScenarioDef] = &[
         run: audio::enhanced_mic,
     },
     ScenarioDef {
+        name: "mic-switch",
+        title: "Trocar de microfone não deixa o outro sem voz nem derruba a captura dele",
+        needs_media: true,
+        run: audio::mic_switch,
+    },
+    ScenarioDef {
         name: "echo-cancel",
         title: "Cancelamento de eco tira do microfone o som que o próprio app toca",
         needs_media: true,
@@ -211,6 +217,7 @@ mod tests {
                 "playout-tone-first",
                 "playout-explicit-device",
                 "enhanced-mic",
+                "mic-switch",
                 "echo-cancel",
                 "mute",
                 "deafen",
