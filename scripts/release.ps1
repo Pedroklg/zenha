@@ -65,3 +65,5 @@ Invoke-Step 'push' { git push origin main }
 $sha = (git rev-parse HEAD).Trim()
 # The tag pushed by gh with the user's token starts server-image, and deploy runs after it.
 Invoke-Step 'release' { gh release create $tag $setup $zip --target $sha --title "Zenha $tag" --generate-notes --latest }
+
+& (Join-Path $PSScriptRoot 'clean-target.ps1')
