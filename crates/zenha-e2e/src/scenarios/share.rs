@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use zenha_core::{SharePreset, TEST_PATTERN_SIZE, VideoCodec, fit_within};
+use zenha_core::{ShareAudioSource, SharePreset, TEST_PATTERN_SIZE, VideoCodec, fit_within};
 
 use super::audio::audio_taps;
 use super::ctx::*;
@@ -28,7 +28,19 @@ pub(super) fn share_audio(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     ctx.rec
         .number("side_tone_pid", f64::from(side_tone.pid()), "");
     let room = ctx.room();
-    let sharer = ctx.spawn_tone(TONE_BOT, true)?;
+    let sharer = ctx.spawn_with(BotSpec {
+        name: TONE_BOT.to_owned(),
+        token_url: ctx.setup.token_url(),
+        invite: ctx.setup.invite.clone(),
+        tone: Some((TONE_HZ, TONE_AMPLITUDE)),
+        test_pattern: true,
+        test_pattern_size: None,
+        video_codec: VideoCodec::default(),
+        echo_test: None,
+        p2p: false,
+        p2p_timing: None,
+        share_audio: ShareAudioSource::Process(side_tone.pid()),
+    })?;
     sharer.send(&BotCommand::SetMuted { muted: true })?;
     ctx.join(&sharer, &room)?;
     let listener = ctx.spawn_listener(LISTENER_BOT)?;
@@ -271,6 +283,8 @@ fn measure_codec_decode(
         video_codec: codec,
         echo_test: None,
         p2p: false,
+        p2p_timing: None,
+        share_audio: ShareAudioSource::Off,
     })?;
     sharer.send(&BotCommand::SetMuted { muted: true })?;
     ctx.join(&sharer, room)?;
@@ -285,6 +299,8 @@ fn measure_codec_decode(
         video_codec: VideoCodec::Vp9,
         echo_test: None,
         p2p: false,
+        p2p_timing: None,
+        share_audio: ShareAudioSource::Off,
     })?;
     watcher.send(&BotCommand::SetMuted { muted: true })?;
     watcher.send(&BotCommand::SetDeafened { deafened: true })?;

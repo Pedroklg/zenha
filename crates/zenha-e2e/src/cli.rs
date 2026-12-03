@@ -1,12 +1,13 @@
 //! Command-line arguments, with no external dependencies.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use zenha_core::VideoCodec;
+use zenha_core::{P2pTiming, ShareAudioSource, VideoCodec};
 
 pub const USAGE: &str = "uso:
   zenha-e2e run [--filter nome[,nome...]] [--list] [--repo-root CAMINHO]
-  zenha-e2e bot --name NOME --token-url URL --invite CODIGO [--tone HZ] [--amplitude A] [--test-pattern] [--test-pattern-size LxA] [--video-codec vp9|h264|av1] [--p2p on|off]
+  zenha-e2e bot --name NOME --token-url URL --invite CODIGO [--tone HZ] [--amplitude A] [--test-pattern] [--test-pattern-size LxA] [--video-codec vp9|h264|av1] [--p2p on|off] [--p2p-cooldown-ms MS] [--p2p-retry-initial-ms MS] [--p2p-retry-max-ms MS] [--share-audio target|off|PID]
 
 Sem --filter, cenários marcados como [opt-in] em --list ficam de fora; use --filter para rodá-los.";
 
@@ -30,6 +31,8 @@ pub struct BotArgs {
     pub video_codec: VideoCodec,
     /// `None` leaves the P2P share to `ZENHA_P2P`, like the client.
     pub p2p: Option<bool>,
+    pub p2p_timing: Option<P2pTiming>,
+    pub share_audio: ShareAudioSource,
     pub allow_non_windows: bool,
 }
 
@@ -54,6 +57,12 @@ fn value<'a>(args: &mut impl Iterator<Item = &'a String>, flag: &str) -> Result<
 fn number(text: &str, flag: &str) -> Result<f64, String> {
     text.parse()
         .map_err(|_| format!("{flag}: {text:?} is not a number"))
+}
+
+fn millis(text: &str, flag: &str) -> Result<Duration, String> {
+    text.parse::<u64>()
+        .map(Duration::from_millis)
+        .map_err(|_| format!("{flag}: {text:?} is not a millisecond count"))
 }
 
 pub fn parse(args: &[String]) -> Result<Cli, String> {
@@ -126,6 +135,8 @@ fn parse_bot<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         test_pattern_size: None,
         video_codec: VideoCodec::default(),
         p2p: None,
+        p2p_timing: None,
+        share_audio: ShareAudioSource::default(),
         allow_non_windows: false,
     };
     while let Some(flag) = iter.next() {
@@ -152,6 +163,34 @@ fn parse_bot<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                     "off" => Some(false),
                     other => return Err(format!("--p2p: {other:?} must be on or off")),
                 };
+            }
+            "--p2p-cooldown-ms" => {
+                let ms = millis(&value(&mut iter, "--p2p-cooldown-ms")?, "--p2p-cooldown-ms")?;
+                bot.p2p_timing
+                    .get_or_insert_with(P2pTiming::default)
+                    .request_cooldown = ms;
+            }
+            "--p2p-retry-initial-ms" => {
+                let ms = millis(
+                    &value(&mut iter, "--p2p-retry-initial-ms")?,
+                    "--p2p-retry-initial-ms",
+                )?;
+                bot.p2p_timing
+                    .get_or_insert_with(P2pTiming::default)
+                    .retry_backoff_initial = ms;
+            }
+            "--p2p-retry-max-ms" => {
+                let ms = millis(
+                    &value(&mut iter, "--p2p-retry-max-ms")?,
+                    "--p2p-retry-max-ms",
+                )?;
+                bot.p2p_timing
+                    .get_or_insert_with(P2pTiming::default)
+                    .retry_backoff_max = ms;
+            }
+            "--share-audio" => {
+                let raw = value(&mut iter, "--share-audio")?;
+                bot.share_audio = raw.parse().map_err(|err| format!("--share-audio: {err}"))?;
             }
             "--allow-non-windows" => bot.allow_non_windows = true,
             other => return Err(format!("unknown option {other:?} for bot")),
@@ -298,6 +337,83 @@ mod tests {
                 "c",
                 "--test-pattern-size",
                 "1920"
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn bot_parses_p2p_timing_and_share_audio_flags() {
+        let ok = parse(&args(&[
+            "bot",
+            "--name",
+            "t",
+            "--token-url",
+            "http://x",
+            "--invite",
+            "c",
+            "--p2p-cooldown-ms",
+            "1000",
+            "--p2p-retry-initial-ms",
+            "3000",
+            "--p2p-retry-max-ms",
+            "12000",
+            "--share-audio",
+            "4242",
+        ]));
+        match ok {
+            Ok(Cli::Bot(bot)) => {
+                assert_eq!(
+                    bot.p2p_timing,
+                    Some(P2pTiming {
+                        request_cooldown: Duration::from_secs(1),
+                        retry_backoff_initial: Duration::from_secs(3),
+                        retry_backoff_max: Duration::from_secs(12),
+                    })
+                );
+                assert_eq!(bot.share_audio, ShareAudioSource::Process(4242));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            parse(&args(&[
+                "bot",
+                "--name",
+                "t",
+                "--token-url",
+                "http://x",
+                "--invite",
+                "c",
+                "--share-audio",
+                "off",
+            ])),
+            Ok(Cli::Bot(bot)) if bot.share_audio == ShareAudioSource::Off
+        ));
+        assert!(
+            parse(&args(&[
+                "bot",
+                "--name",
+                "t",
+                "--token-url",
+                "http://x",
+                "--invite",
+                "c",
+                "--share-audio",
+                "0",
+            ]))
+            .is_err()
+        );
+        assert!(
+            parse(&args(&[
+                "bot",
+                "--name",
+                "t",
+                "--token-url",
+                "http://x",
+                "--invite",
+                "c",
+                "--p2p-cooldown-ms",
+                "abc",
             ]))
             .is_err()
         );

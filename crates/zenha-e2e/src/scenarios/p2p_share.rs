@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
+use zenha_core::P2pTiming;
 
 use super::ctx::*;
 use super::share::check_frames;
@@ -17,12 +18,20 @@ const SHARER: &str = "sharer";
 const VIEWER: &str = "viewer";
 const SECOND_VIEWER: &str = "viewer-2";
 const FRAME_WINDOW_MS: u64 = 3000;
+const P2P_COOLDOWN: Duration = Duration::from_secs(1);
+const P2P_RETRY_INITIAL: Duration = Duration::from_secs(3);
+const P2P_RETRY_MAX: Duration = Duration::from_secs(12);
+const P2P_TIMING: P2pTiming = P2pTiming {
+    request_cooldown: P2P_COOLDOWN,
+    retry_backoff_initial: P2P_RETRY_INITIAL,
+    retry_backoff_max: P2P_RETRY_MAX,
+};
 /// Covers ICE on loopback plus the viewer's 10 s NAT timeout.
 const OUTCOME_WITHIN: Duration = Duration::from_secs(15);
-/// Covers the 30 s post-fallback retry backoff plus ICE setup on loopback.
-const RESUME_WITHIN: Duration = Duration::from_secs(45);
-/// The sharer accepts one request per viewer every 5 s.
-const REQUEST_COOLDOWN: Duration = Duration::from_millis(5500);
+/// Covers the 3 s post-fallback retry backoff plus ICE setup on loopback.
+const RESUME_WITHIN: Duration = Duration::from_secs(18);
+/// Slightly longer than `P2P_COOLDOWN` so the sharer accepts a new request.
+const REQUEST_COOLDOWN: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Outcome {
@@ -176,10 +185,10 @@ fn sharer_and_viewer(
     viewer_p2p: bool,
 ) -> anyhow::Result<(Arc<BotProcess>, Arc<BotProcess>)> {
     let room = ctx.room();
-    let sharer = ctx.spawn_p2p(SHARER, true, sharer_p2p)?;
+    let sharer = ctx.spawn_p2p(SHARER, true, sharer_p2p, Some(P2P_TIMING))?;
     sharer.send(&BotCommand::SetMuted { muted: true })?;
     ctx.join(&sharer, &room)?;
-    let viewer = ctx.spawn_p2p(VIEWER, false, viewer_p2p)?;
+    let viewer = ctx.spawn_p2p(VIEWER, false, viewer_p2p, Some(P2P_TIMING))?;
     viewer.send(&BotCommand::SetMuted { muted: true })?;
     ctx.join(&viewer, &room)?;
     start_share(&sharer, &[&viewer])?;
@@ -204,7 +213,7 @@ pub(super) fn p2p_viewer_limit(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     watch(&viewer)?;
     expect_outcome(ctx, &viewer, 0, "p2p_active", "none")?;
 
-    let second = ctx.spawn_p2p(SECOND_VIEWER, false, true)?;
+    let second = ctx.spawn_p2p(SECOND_VIEWER, false, true, Some(P2P_TIMING))?;
     second.send(&BotCommand::SetMuted { muted: true })?;
     let room = ctx.room();
     ctx.join(&second, &room)?;
@@ -271,7 +280,7 @@ pub(super) fn p2p_disabled(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     ctx.rec.step("viewer with p2p off stayed on the sfu");
     stop_watching(&viewer)?;
 
-    let viewer_on = ctx.spawn_p2p(SECOND_VIEWER, false, true)?;
+    let viewer_on = ctx.spawn_p2p(SECOND_VIEWER, false, true, Some(P2P_TIMING))?;
     let room = ctx.room();
     ctx.join(&viewer_on, &room)?;
     let mark = sharer.send(&BotCommand::StopShare)?;
@@ -279,7 +288,7 @@ pub(super) fn p2p_disabled(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
         matches!(e, BotEvent::ScreenShareStopped)
     })?;
     sharer.quit();
-    let sharer_off = ctx.spawn_p2p("sharer-off", true, false)?;
+    let sharer_off = ctx.spawn_p2p("sharer-off", true, false, Some(P2P_TIMING))?;
     ctx.join(&sharer_off, &room)?;
     let viewer_mark = viewer_on.mark();
     let mark = sharer_off.send(&BotCommand::StartShare { preset: None })?;
@@ -318,7 +327,7 @@ pub(super) fn p2p_resume(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     watch(&viewer)?;
     let first = expect_outcome(ctx, &viewer, 0, "p2p_active", "none")?;
 
-    let second = ctx.spawn_p2p(SECOND_VIEWER, false, true)?;
+    let second = ctx.spawn_p2p(SECOND_VIEWER, false, true, Some(P2P_TIMING))?;
     second.send(&BotCommand::SetMuted { muted: true })?;
     let room = ctx.room();
     ctx.join(&second, &room)?;

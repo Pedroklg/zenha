@@ -18,7 +18,6 @@ use zenha_protocol::{
 };
 
 use crate::api::{Participant, SessionError};
-use crate::audio::share_audio::AudioScope;
 use crate::backend::options::{
     MicrophoneSource, TEST_PATTERN_SIZE, TEST_PATTERN_TARGET_ID, test_pattern_target,
 };
@@ -31,8 +30,8 @@ use crate::video::{CaptureTarget, FrameSlot, SharePreset, VideoFrame};
 use super::LiveKitBackend;
 use super::audio::{
     LocalSpeaker, Microphone, apply_selection, engine_output_opens, open_audio,
-    publish_selected_microphone, publish_share_audio, publish_tone, stop_engine_output,
-    stop_share_audio,
+    publish_selected_microphone, publish_share_audio, publish_tone, share_audio_scope,
+    stop_engine_output, stop_share_audio,
 };
 use super::events::pump_events;
 use super::p2p::{
@@ -365,7 +364,7 @@ impl LiveKitBackend {
             p2p.share_started(share_epoch, p2p_source);
         }
         // The picture is what was asked for; the sound is best effort.
-        if let Some(scope) = AudioScope::for_target(&target) {
+        if let Some(scope) = share_audio_scope(&target, self.options.share_audio) {
             let audio = publish_share_audio(room, scope).await;
             if let Some(audio) = &audio {
                 self.flags.share_sids.set_audio(&audio.sid);

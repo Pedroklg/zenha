@@ -21,7 +21,7 @@ use livekit::webrtc::video_source::VideoResolution;
 use livekit::webrtc::video_track::RtcVideoTrack;
 use zenha_protocol::P2pSignal;
 
-use crate::backend::options::LiveKitBackendOptions;
+use crate::backend::options::{LiveKitBackendOptions, P2pTiming};
 
 pub(crate) use self::coordinator::{
     P2pCoordinatorHandle, P2pShareSource, P2pVideoSource, spawn_p2p_coordinator,
@@ -46,6 +46,7 @@ pub(crate) struct P2pConfig {
     pub(crate) enabled: bool,
     pub(crate) max_viewers: usize,
     pub(crate) stats_log: Option<PathBuf>,
+    pub(crate) timing: P2pTiming,
 }
 
 impl P2pConfig {
@@ -53,6 +54,7 @@ impl P2pConfig {
         let var = |name| std::env::var(name).ok();
         Self::resolve(
             options.p2p_enabled,
+            options.p2p_timing,
             var(ENV_ENABLED).as_deref(),
             var(ENV_MAX_VIEWERS).as_deref(),
             var(ENV_STATS_LOG).as_deref(),
@@ -61,6 +63,7 @@ impl P2pConfig {
 
     fn resolve(
         forced: Option<bool>,
+        timing: Option<P2pTiming>,
         enabled: Option<&str>,
         max_viewers: Option<&str>,
         stats_log: Option<&str>,
@@ -72,6 +75,7 @@ impl P2pConfig {
                 .map(str::trim)
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
+            timing: timing.unwrap_or_default(),
         }
     }
 }
@@ -642,22 +646,32 @@ mod tests {
         assert!(!parse_enabled(Some("false")));
 
         assert_eq!(
-            P2pConfig::resolve(None, None, None, None),
+            P2pConfig::resolve(None, None, None, None, None),
             P2pConfig {
                 enabled: true,
                 max_viewers: DEFAULT_MAX_VIEWERS,
                 stats_log: None,
+                timing: P2pTiming::default(),
             }
         );
-        assert!(!P2pConfig::resolve(None, Some("0"), None, None).enabled);
-        assert!(P2pConfig::resolve(Some(true), Some("0"), None, None).enabled);
-        assert!(!P2pConfig::resolve(Some(false), Some("1"), None, None).enabled);
+        assert!(!P2pConfig::resolve(None, None, Some("0"), None, None).enabled);
+        assert!(P2pConfig::resolve(Some(true), None, Some("0"), None, None).enabled);
+        assert!(!P2pConfig::resolve(Some(false), None, Some("1"), None, None).enabled);
+        let custom_timing = P2pTiming {
+            request_cooldown: Duration::from_secs(1),
+            retry_backoff_initial: Duration::from_secs(3),
+            retry_backoff_max: Duration::from_secs(12),
+        };
         assert_eq!(
-            P2pConfig::resolve(None, None, None, Some(" C:/tmp/p2p.csv ")).stats_log,
+            P2pConfig::resolve(None, Some(custom_timing), None, None, None).timing,
+            custom_timing
+        );
+        assert_eq!(
+            P2pConfig::resolve(None, None, None, None, Some(" C:/tmp/p2p.csv ")).stats_log,
             Some(PathBuf::from("C:/tmp/p2p.csv"))
         );
         assert_eq!(
-            P2pConfig::resolve(None, None, None, Some("  ")).stats_log,
+            P2pConfig::resolve(None, None, None, None, Some("  ")).stats_log,
             None
         );
     }

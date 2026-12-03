@@ -3,6 +3,7 @@
 use std::f64::consts::TAU;
 use std::fmt;
 use std::str::FromStr;
+use std::time::Duration;
 
 use crate::api::SessionError;
 use crate::video::{CaptureKind, CaptureTarget};
@@ -66,6 +67,75 @@ impl FromStr for VideoCodec {
     }
 }
 
+/// Timing parameters for the P2P share state machine. Defaults match the client constants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct P2pTiming {
+    pub request_cooldown: Duration,
+    pub retry_backoff_initial: Duration,
+    pub retry_backoff_max: Duration,
+}
+
+impl P2pTiming {
+    pub const DEFAULT: Self = Self {
+        request_cooldown: Duration::from_secs(5),
+        retry_backoff_initial: Duration::from_secs(30),
+        retry_backoff_max: Duration::from_secs(300),
+    };
+}
+
+impl Default for P2pTiming {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Where the audio published along with a local screen share comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShareAudioSource {
+    /// Captures the target's sound (`AllButSelf` for screens, owning process for windows).
+    #[default]
+    Target,
+    /// Captures only the given process tree.
+    Process(u32),
+    /// Disables screen-share audio capture and publication.
+    Off,
+}
+
+impl fmt::Display for ShareAudioSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Target => f.write_str("target"),
+            Self::Process(pid) => write!(f, "{pid}"),
+            Self::Off => f.write_str("off"),
+        }
+    }
+}
+
+impl FromStr for ShareAudioSource {
+    type Err = SessionError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let trimmed = value.trim();
+        if trimmed.eq_ignore_ascii_case("target") {
+            return Ok(Self::Target);
+        }
+        if trimmed.eq_ignore_ascii_case("off") {
+            return Ok(Self::Off);
+        }
+        let pid = trimmed.parse::<u32>().map_err(|_| {
+            SessionError::InvalidInput(format!(
+                "unsupported share audio source {trimmed:?}; expected target, off or a nonzero process id"
+            ))
+        })?;
+        if pid == 0 {
+            return Err(SessionError::InvalidInput(
+                "share audio process id must be nonzero".to_owned(),
+            ));
+        }
+        Ok(Self::Process(pid))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LiveKitBackendOptions {
     pub microphone: MicrophoneSource,
@@ -77,6 +147,10 @@ pub struct LiveKitBackendOptions {
     pub video_codec: VideoCodec,
     /// Forces the P2P share on or off; `None` reads `ZENHA_P2P` (on unless it is `0`).
     pub p2p_enabled: Option<bool>,
+    /// Overrides P2P cooldown and retry backoff; `None` uses [`P2pTiming::DEFAULT`].
+    pub p2p_timing: Option<P2pTiming>,
+    /// Overrides where screen-share audio is captured from; defaults to [`ShareAudioSource::Target`].
+    pub share_audio: ShareAudioSource,
 }
 
 impl LiveKitBackendOptions {
@@ -100,6 +174,23 @@ impl LiveKitBackendOptions {
             return Err(SessionError::InvalidInput(format!(
                 "test pattern size {width}x{height} must have even dimensions of at least 16"
             )));
+        }
+        if let Some(timing) = self.p2p_timing {
+            if timing.retry_backoff_initial.is_zero() {
+                return Err(SessionError::InvalidInput(
+                    "p2p retry_backoff_initial must be greater than zero".to_owned(),
+                ));
+            }
+            if timing.retry_backoff_max < timing.retry_backoff_initial {
+                return Err(SessionError::InvalidInput(
+                    "p2p retry_backoff_max must be at least retry_backoff_initial".to_owned(),
+                ));
+            }
+        }
+        if matches!(self.share_audio, ShareAudioSource::Process(0)) {
+            return Err(SessionError::InvalidInput(
+                "share audio process id must be nonzero".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -158,6 +249,8 @@ mod tests {
         assert_eq!(options.test_pattern_size, None);
         assert_eq!(options.video_codec, VideoCodec::Vp9);
         assert_eq!(options.p2p_enabled, None);
+        assert_eq!(options.p2p_timing, None);
+        assert_eq!(options.share_audio, ShareAudioSource::Target);
         assert!(!options.is_tone());
         assert!(options.validate().is_ok());
     }
@@ -245,5 +338,71 @@ mod tests {
         for bad in [(0, 1080), (1920, 0), (14, 16), (1921, 1080), (1920, 1081)] {
             assert!(with_size(bad).validate().is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn p2p_timing_defaults_and_validation() {
+        let timing = P2pTiming::default();
+        assert_eq!(timing.request_cooldown, Duration::from_secs(5));
+        assert_eq!(timing.retry_backoff_initial, Duration::from_secs(30));
+        assert_eq!(timing.retry_backoff_max, Duration::from_secs(300));
+
+        let with_timing = |p2p_timing| LiveKitBackendOptions {
+            p2p_timing: Some(p2p_timing),
+            ..LiveKitBackendOptions::default()
+        };
+        assert!(
+            with_timing(P2pTiming {
+                request_cooldown: Duration::ZERO,
+                retry_backoff_initial: Duration::from_secs(3),
+                retry_backoff_max: Duration::from_secs(12),
+            })
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            with_timing(P2pTiming {
+                request_cooldown: Duration::from_secs(1),
+                retry_backoff_initial: Duration::ZERO,
+                retry_backoff_max: Duration::from_secs(10),
+            })
+            .validate()
+            .is_err()
+        );
+        assert!(
+            with_timing(P2pTiming {
+                request_cooldown: Duration::from_secs(1),
+                retry_backoff_initial: Duration::from_secs(10),
+                retry_backoff_max: Duration::from_secs(5),
+            })
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn share_audio_source_parses_formats_and_validates() {
+        assert_eq!(ShareAudioSource::default(), ShareAudioSource::Target);
+        for (raw, expected) in [
+            ("target", ShareAudioSource::Target),
+            (" TARGET ", ShareAudioSource::Target),
+            ("off", ShareAudioSource::Off),
+            ("OFF", ShareAudioSource::Off),
+            ("4242", ShareAudioSource::Process(4242)),
+        ] {
+            assert_eq!(raw.parse::<ShareAudioSource>(), Ok(expected), "{raw}");
+            assert_eq!(
+                expected.to_string().parse::<ShareAudioSource>(),
+                Ok(expected)
+            );
+        }
+        for bad in ["", "0", "-1", "all"] {
+            assert!(bad.parse::<ShareAudioSource>().is_err(), "{bad:?}");
+        }
+        let bad_pid = LiveKitBackendOptions {
+            share_audio: ShareAudioSource::Process(0),
+            ..LiveKitBackendOptions::default()
+        };
+        assert!(bad_pid.validate().is_err());
     }
 }
