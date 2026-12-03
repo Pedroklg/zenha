@@ -30,11 +30,11 @@ Plano e tasks: `docs/plan.md`. Arquitetura: `docs/architecture.md`. Decisões: `
 
 ## Versões de referência (crates.io, 2026-11-23)
 
-`livekit` 0.12.0, `livekit-api` 0.11.0, `libwebrtc` 0.4.2, `eframe` 0.37.0, `wasapi` 0.27.0, `global-hotkey` 0.10.0, `windows-capture` 2.0.1.
+`livekit` 0.12.0, `livekit-api` 0.11.0, `libwebrtc` 0.4.2, `eframe` 0.38.0, `wasapi` 0.27.0, `global-hotkey` 0.10.0, `windows-capture` 2.0.1.
 
 O SDK do LiveKit muda a API quase toda semana. Antes de usar uma função dele, confira a assinatura no código da versão fixada (`~/.cargo/registry/src/`) ou nos exemplos do repositório `livekit/rust-sdks`; não confie na memória.
 
-`eframe` 0.37: `impl eframe::App` exige `fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)`, não mais `update`.
+`eframe` 0.38 (como na 0.37): `impl eframe::App` exige `fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)`, não mais `update`.
 
 ## Arquivos proibidos
 

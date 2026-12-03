@@ -427,7 +427,7 @@ mod tests {
             let decoded = decode_viewer_image(&path, VIEWER_MAX_TEXTURE_SIDE);
             let _ = std::fs::remove_file(&path);
             let decoded = decoded.expect("decode");
-            assert_eq!(decoded.size, [width as usize, height as usize]);
+            assert_eq!(decoded.resolution(), [width as usize, height as usize]);
         }
     }
 
@@ -439,7 +439,7 @@ mod tests {
         let decoded = decode_viewer_image(&path, 80);
         let _ = std::fs::remove_file(&path);
         let decoded = decoded.expect("decode");
-        assert_eq!(decoded.size, [80, 40]);
+        assert_eq!(decoded.resolution(), [80, 40]);
     }
 
     #[test]

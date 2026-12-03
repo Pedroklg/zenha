@@ -21,8 +21,8 @@ axum = "0.8"
 cc = "1.11"
 directories = "6.0"
 dotenvy = "0.15"
-eframe = "0.37"
-egui_kittest = { version = "0.37", features = ["eframe"] }
+eframe = "0.38"
+egui_kittest = { version = "0.38", features = ["eframe"] }
 futures-util = { version = "0.3", default-features = false }
 http-body-util = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
