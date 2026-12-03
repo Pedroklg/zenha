@@ -7,12 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use wasapi::{
-    DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat, deinitialize, initialize_mta,
-};
-
 use crate::audio::default_device::device_or_default;
 use crate::audio::reopen::{DEVICE_BACKOFF, run_reopening};
+use crate::audio::wasapi_sys::{
+    ComGuard, DeviceEnumerator, Direction, SampleType, StreamMode, WasapiError, WaveFormat,
+};
 
 pub(crate) const RENDER_SAMPLE_RATE: u32 = 48_000;
 pub(crate) const RENDER_CHANNELS: usize = 2;
@@ -197,14 +196,13 @@ impl OutputStream {
         let thread = thread::Builder::new()
             .name("audio-render".to_owned())
             .spawn(move || {
-                if initialize_mta().is_err() {
+                let Ok(_com) = ComGuard::enter_mta() else {
                     tracing::warn!("audio output: could not initialise COM");
                     return;
-                }
+                };
                 run_reopening("audio output", &flag, DEVICE_BACKOFF, || {
                     render(device_id.as_deref(), &flag, &mut fill)
                 });
-                deinitialize();
             })
             .map_err(|err| tracing::warn!(%err, "could not start the audio output thread"))
             .ok();
@@ -225,38 +223,36 @@ fn render(
     device_id: Option<&str>,
     stop: &AtomicBool,
     fill: &mut impl FnMut(&mut [f32]),
-) -> Result<(), wasapi::WasapiError> {
+) -> Result<(), WasapiError> {
     let enumerator = DeviceEnumerator::new()?;
     let device = device_or_default(&enumerator, device_id, Direction::Render)?;
     tracing::info!(
-        device = %device.get_friendlyname().unwrap_or_default(),
+        device = %device.friendly_name().unwrap_or_default(),
         "audio output started"
     );
-    let mut client = device.get_iaudioclient()?;
+    let mut client = device.audio_client()?;
     let format = WaveFormat::new(
         32,
         32,
         SampleType::Float,
-        RENDER_SAMPLE_RATE as usize,
+        RENDER_SAMPLE_RATE,
         RENDER_CHANNELS,
-        None,
     );
-    client.initialize_client(
+    client.initialize(
         &format,
         Direction::Render,
         StreamMode::EventsShared {
             autoconvert: true,
             buffer_duration_hns: BUFFER_DURATION_HNS,
         },
-        None,
     )?;
-    let event = client.set_get_eventhandle()?;
-    let writer = client.get_audiorenderclient()?;
+    let event = client.set_event_handle()?;
+    let writer = client.render_client()?;
 
     let mut samples: Vec<f32> = Vec::new();
     let mut bytes: Vec<u8> = Vec::new();
-    let mut write_available = || -> Result<(), wasapi::WasapiError> {
-        let frames = client.get_available_space_in_frames()? as usize;
+    let mut write_available = || -> Result<(), WasapiError> {
+        let frames = client.available_frames()? as usize;
         if frames > 0 {
             samples.clear();
             samples.resize(frames * RENDER_CHANNELS, 0.0);
@@ -265,22 +261,22 @@ fn render(
             for sample in &samples {
                 bytes.extend_from_slice(&sample.clamp(-1.0, 1.0).to_le_bytes());
             }
-            writer.write_to_device(&bytes, None)?;
+            writer.write_bytes(&bytes)?;
         }
         Ok(())
     };
     // Fill the initial buffer before starting the stream so playback begins with audio.
     write_available()?;
-    client.start_stream()?;
+    client.start()?;
 
     while !stop.load(Ordering::SeqCst) {
-        let _ = event.wait_for_event(EVENT_TIMEOUT_MS);
+        let _ = event.wait(EVENT_TIMEOUT_MS);
         if stop.load(Ordering::SeqCst) {
             break;
         }
         write_available()?;
     }
-    client.stop_stream()
+    client.stop()
 }
 
 #[cfg(test)]

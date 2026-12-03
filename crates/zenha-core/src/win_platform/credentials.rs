@@ -12,7 +12,7 @@ use windows::Win32::Security::Credentials::{
     CRED_MAX_USERNAME_LENGTH, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW,
     CredDeleteW, CredFree, CredReadW, CredWriteW,
 };
-use windows::core::{HRESULT, PCWSTR, PWSTR};
+use windows::core::{PCWSTR, PWSTR};
 
 use super::to_wide_null;
 
@@ -106,7 +106,7 @@ fn read_target(target_name: &str) -> Result<Option<String>, String> {
     };
 
     if let Err(err) = read {
-        if err.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) {
+        if err.code() == ERROR_NOT_FOUND.to_hresult() {
             return Ok(None);
         }
         return Err(err.to_string());
@@ -146,7 +146,7 @@ fn delete_target(target_name: &str) -> Result<bool, String> {
     // SAFETY: `target_wide` is null-terminated UTF-16 valid for the duration of `CredDeleteW`.
     match unsafe { CredDeleteW(PCWSTR(target_wide.as_ptr()), CRED_TYPE_GENERIC, None) } {
         Ok(()) => Ok(true),
-        Err(err) if err.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) => Ok(false),
+        Err(err) if err.code() == ERROR_NOT_FOUND.to_hresult() => Ok(false),
         Err(err) => Err(err.to_string()),
     }
 }

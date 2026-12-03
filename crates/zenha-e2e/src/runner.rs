@@ -19,7 +19,7 @@ use crate::report::{Environment, Report, now_utc};
 use crate::scenario::{Recorder, ScenarioResult, Status};
 use crate::scenarios::{ALL, Ctx, ScenarioDef, Setup, all_room_names};
 
-pub const SDK_VERSIONS: &str = "livekit 0.10.1, libwebrtc 0.4.0, wasapi 0.27.0";
+pub const SDK_VERSIONS: &str = "livekit 0.10.1, libwebrtc 0.4.0, windows 0.101.0";
 const LIVEKIT_ADDR: ([u8; 4], u16) = ([127, 0, 0, 1], 7880);
 const LIVEKIT_KEY: &str = "devkey";
 const LIVEKIT_SECRET: &str = "secret";

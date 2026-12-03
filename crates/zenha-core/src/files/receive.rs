@@ -227,7 +227,6 @@ fn process_is_alive(pid: u32) -> bool {
     use windows::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows::core::HRESULT;
 
     // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` is a read-only handle lookup
     // by PID; any returned handle is closed before returning.
@@ -245,7 +244,7 @@ fn process_is_alive(pid: u32) -> bool {
         Err(err) => {
             // `ERROR_INVALID_PARAMETER` means no process with this PID exists;
             // `ERROR_ACCESS_DENIED` (or any other error) errs on the side of keeping it.
-            err.code() != HRESULT::from_win32(ERROR_INVALID_PARAMETER.0)
+            err.code() != ERROR_INVALID_PARAMETER.to_hresult()
         }
     }
 }

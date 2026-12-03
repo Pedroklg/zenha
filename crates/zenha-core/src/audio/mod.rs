@@ -6,6 +6,8 @@ pub(crate) mod cue;
 #[cfg(windows)]
 pub(crate) mod default_device;
 #[cfg(windows)]
+pub mod loopback;
+#[cfg(windows)]
 pub(crate) mod mic_capture;
 pub(crate) mod noise;
 pub(crate) mod participant_volume;
@@ -13,3 +15,5 @@ pub(crate) mod participant_volume;
 pub(crate) mod reopen;
 #[cfg(windows)]
 pub(crate) mod share_audio;
+#[cfg(windows)]
+pub(crate) mod wasapi_sys;

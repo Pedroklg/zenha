@@ -141,9 +141,7 @@ impl ScreenCapture {
         let session = pool.CreateCaptureSession(&item).step("capture session")?;
         let _ = session.SetIsBorderRequired(false);
         let _ = session.SetIsCursorCaptureEnabled(true);
-        let _ = session.SetMinUpdateInterval(TimeSpan {
-            Duration: min_update_interval(fps),
-        });
+        let _ = session.SetMinUpdateInterval(TimeSpan::from_ticks(min_update_interval(fps)));
         session.StartCapture().step("start capture")?;
         Ok(Self {
             pool,
