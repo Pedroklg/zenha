@@ -226,12 +226,18 @@ pub(super) fn enhanced_mic(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
             "voice",
         )
     };
+    // The new track's first tap starts before its audio settles, so it needs one more.
     let _ = poll_log(&listener, EVENT_TIMEOUT, |lines| {
         let taps = taps_after(lines);
-        (taps.len() >= 3).then_some(())
+        (taps.len() >= 4).then_some(())
     });
     let taps = taps_after(&listener.log_tail(usize::MAX));
-    let Some(recent) = taps.len().checked_sub(3).map(|start| &taps[start..]) else {
+    let Some(recent) = taps
+        .len()
+        .checked_sub(3)
+        .filter(|&start| start >= 1)
+        .map(|start| &taps[start..])
+    else {
         bail!("the listener logged only {} audio taps", taps.len());
     };
     let expected_rms = TONE_AMPLITUDE / std::f64::consts::SQRT_2;
