@@ -99,14 +99,14 @@ impl LiveKitBackend {
         }
         connection.mic = Microphone::None;
         let local = connection.room.local_participant();
-        for (sid, publication) in local.track_publications() {
-            if publication.source() != TrackSource::Microphone {
-                continue;
-            }
-            if let Err(err) = local.unpublish_track(&sid).await {
-                tracing::warn!(%err, "could not unpublish the microphone");
-            }
-        }
+        // The old track goes only after the new one is up: a listener left with no remote voice
+        // stops its playout, and with the Windows echo canceller on that also kills its capture.
+        let previous: Vec<_> = local
+            .track_publications()
+            .into_iter()
+            .filter(|(_, publication)| publication.source() == TrackSource::Microphone)
+            .map(|(sid, _)| sid)
+            .collect();
         if let Err(err) = audio.configure_audio_processing(processing_for(selection.noise)) {
             tracing::warn!(%err, "could not configure audio processing");
         }
@@ -126,6 +126,11 @@ impl LiveKitBackend {
             &self.flags,
         )
         .await;
+        for sid in previous {
+            if let Err(err) = local.unpublish_track(&sid).await {
+                tracing::warn!(%err, "could not unpublish the microphone");
+            }
+        }
         if self.flags.microphone_muted.load(Ordering::SeqCst) {
             apply_microphone_mute(&connection.room, true);
         }
