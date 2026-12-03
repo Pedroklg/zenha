@@ -4,7 +4,7 @@
 //! No LiveKit SDK type appears in this crate's public API.
 
 mod api;
-mod audio;
+pub mod audio;
 mod backend;
 mod chat;
 mod clock;

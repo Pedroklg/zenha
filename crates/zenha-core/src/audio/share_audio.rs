@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
-use wasapi::{
-    AudioClient, Direction, SampleType, StreamMode, WaveFormat, deinitialize, initialize_mta,
-};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
+use crate::audio::wasapi_sys::{
+    AudioClient, ComGuard, Direction, SampleType, StreamMode, WasapiError, WaveFormat,
+};
 use crate::backend::support::{drain_f32_le_to_i16, parse_target_id};
 use crate::video::{CaptureKind, CaptureTarget};
 
@@ -84,15 +84,14 @@ impl ShareAudioCapture {
         let thread = thread::Builder::new()
             .name("share-audio".to_owned())
             .spawn(move || {
-                if initialize_mta().is_err() {
+                let Ok(_com) = ComGuard::enter_mta() else {
                     tracing::warn!("share audio: could not initialise COM");
                     return;
-                }
+                };
                 match capture(scope, &flag, &mut sink) {
                     Ok(()) => tracing::info!("share audio capture stopped"),
                     Err(err) => tracing::warn!(%err, "share audio capture failed"),
                 }
-                deinitialize();
             })
             .map_err(|err| tracing::warn!(%err, "could not start the share audio thread"))
             .ok();
@@ -113,43 +112,38 @@ fn capture(
     scope: AudioScope,
     stop: &AtomicBool,
     sink: &mut impl FnMut(&[i16]),
-) -> Result<(), wasapi::WasapiError> {
+) -> Result<(), WasapiError> {
     let (process, include_tree) = match scope {
         AudioScope::Process(process) => (process, true),
         AudioScope::AllButSelf => (std::process::id(), false),
     };
-    let mut client = AudioClient::new_application_loopback_client(process, include_tree)?;
+    let mut client = AudioClient::new_application_loopback(process, include_tree)?;
     let format = WaveFormat::new(
         32,
         32,
         SampleType::Float,
-        SHARE_AUDIO_SAMPLE_RATE as usize,
+        SHARE_AUDIO_SAMPLE_RATE,
         SHARE_AUDIO_CHANNELS as usize,
-        None,
     );
-    client.initialize_client(
+    client.initialize(
         &format,
         Direction::Capture,
         StreamMode::EventsShared {
             autoconvert: true,
             buffer_duration_hns: 0,
         },
-        None,
     )?;
-    let event = client.set_get_eventhandle()?;
-    let reader = client.get_audiocaptureclient()?;
-    client.start_stream()?;
+    let event = client.set_event_handle()?;
+    let reader = client.capture_client()?;
+    client.start()?;
     tracing::info!(?scope, "share audio capture started");
 
     let mut bytes: VecDeque<u8> = VecDeque::new();
     let mut scratch: Vec<u8> = Vec::new();
     let mut frame = [0i16; FRAME_SAMPLES];
     while !stop.load(Ordering::SeqCst) {
-        while let Some(frames) = reader.get_next_packet_size()? {
-            if frames == 0 {
-                break;
-            }
-            reader.read_from_device_to_deque(&mut bytes)?;
+        while reader.next_packet_frames()? > 0 {
+            reader.read_to_deque(&mut bytes)?;
         }
         if bytes.len() > MAX_BACKLOG_BYTES {
             let excess = (bytes.len() - MAX_BACKLOG_BYTES).div_ceil(FRAME_BYTES) * FRAME_BYTES;
@@ -158,7 +152,7 @@ fn capture(
         while drain_f32_le_to_i16(&mut bytes, &mut frame, &mut scratch) {
             sink(&frame);
         }
-        let _ = event.wait_for_event(EVENT_TIMEOUT_MS);
+        let _ = event.wait(EVENT_TIMEOUT_MS);
     }
-    client.stop_stream()
+    client.stop()
 }

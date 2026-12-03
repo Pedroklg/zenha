@@ -30,7 +30,6 @@ cc.workspace = true
 futures-util.workspace = true
 livekit.workspace = true
 rustls.workspace = true
-wasapi.workspace = true
 windows.workspace = true
 windows-core.workspace = true
 
