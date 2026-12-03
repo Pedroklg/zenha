@@ -69,11 +69,37 @@ struct SyncRequest {
     reply: SyncSender<Result<(), String>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TriggerDiagnostic {
+    trigger: HotkeyTrigger,
+    pressed: bool,
+    modifiers: HotkeyModifiers,
+    recognized_ids: Vec<u32>,
+    ignored_repeat_ids: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TriggerOutcome {
+    events: Vec<WinHotkeyEvent>,
+    diagnostic: TriggerDiagnostic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WakeSignal {
+    Trigger {
+        wake: bool,
+        diagnostic: TriggerDiagnostic,
+    },
+    BindingsReleased {
+        released_ids: Vec<u32>,
+    },
+}
+
 struct HookRuntime {
     bindings: Vec<(u32, HotkeySpec)>,
     pressed_ids: HashSet<u32>,
     tx: Sender<WinHotkeyEvent>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    wake_tx: Sender<WakeSignal>,
     kb_hook: Option<HHOOK>,
     mouse_hook: Option<HHOOK>,
 }
@@ -199,31 +225,48 @@ pub struct WinHotkeys {
     pending: Arc<Mutex<Option<SyncRequest>>>,
     events: Receiver<WinHotkeyEvent>,
     thread: Option<JoinHandle<()>>,
+    wake_thread: Option<JoinHandle<()>>,
 }
 
 impl WinHotkeys {
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
         let (event_tx, events) = mpsc::channel();
+        let (wake_tx, wake_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<u32>(1);
         let pending: Arc<Mutex<Option<SyncRequest>>> = Arc::new(Mutex::new(None));
         let thread_pending = Arc::clone(&pending);
 
-        let thread = thread::Builder::new()
+        let wake_thread = thread::Builder::new()
+            .name("zenha-hotkey-wake".to_owned())
+            .spawn(move || {
+                run_wake_thread(wake_rx, wake);
+            })
+            .map_err(|err| format!("failed to spawn hotkey wake thread: {err}"))?;
+
+        let thread = match thread::Builder::new()
             .name("zenha-win-hotkeys".to_owned())
             .spawn(move || {
-                run_hotkey_thread(thread_pending, event_tx, wake, ready_tx);
-            })
-            .map_err(|err| format!("failed to spawn hotkey thread: {err}"))?;
+                run_hotkey_thread(thread_pending, event_tx, wake_tx, ready_tx);
+            }) {
+            Ok(thread) => thread,
+            Err(err) => {
+                let _ = wake_thread.join();
+                return Err(format!("failed to spawn hotkey thread: {err}"));
+            }
+        };
 
-        let thread_id = ready_rx
-            .recv()
-            .map_err(|_| "hotkey thread terminated before initialization".to_owned())?;
+        let Ok(thread_id) = ready_rx.recv() else {
+            let _ = thread.join();
+            let _ = wake_thread.join();
+            return Err("hotkey thread terminated before initialization".to_owned());
+        };
 
         Ok(Self {
             thread_id,
             pending,
             events,
             thread: Some(thread),
+            wake_thread: Some(wake_thread),
         })
     }
 
@@ -270,13 +313,46 @@ impl Drop for WinHotkeys {
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
+        // Joining the hotkey thread drops `HookRuntime` and its `wake_tx`, closing the wake channel.
+        if let Some(handle) = self.wake_thread.take() {
+            let _ = handle.join();
+        }
     }
+}
+
+fn run_wake_thread(rx: Receiver<WakeSignal>, wake: Arc<dyn Fn() + Send + Sync>) {
+    while let Ok(signal) = rx.recv() {
+        let should_wake = match signal {
+            WakeSignal::Trigger { wake, diagnostic } => {
+                log_trigger_diagnostic(&diagnostic);
+                wake
+            }
+            WakeSignal::BindingsReleased { released_ids } => {
+                tracing::debug!(?released_ids, "released held hotkeys after binding update");
+                true
+            }
+        };
+        if should_wake {
+            wake();
+        }
+    }
+}
+
+fn log_trigger_diagnostic(diag: &TriggerDiagnostic) {
+    tracing::debug!(
+        trigger = ?diag.trigger,
+        pressed = diag.pressed,
+        modifiers = ?diag.modifiers,
+        recognized_ids = ?diag.recognized_ids,
+        ignored_repeat_ids = ?diag.ignored_repeat_ids,
+        "hotkey trigger event"
+    );
 }
 
 fn run_hotkey_thread(
     pending: Arc<Mutex<Option<SyncRequest>>>,
     tx: Sender<WinHotkeyEvent>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    wake_tx: Sender<WakeSignal>,
     ready_tx: SyncSender<u32>,
 ) {
     let mut msg = MSG::default();
@@ -291,7 +367,7 @@ fn run_hotkey_thread(
             bindings: Vec::new(),
             pressed_ids: HashSet::new(),
             tx,
-            wake,
+            wake_tx,
             kb_hook: None,
             mouse_hook: None,
         });
@@ -327,39 +403,29 @@ fn run_hotkey_thread(
 }
 
 fn apply_bindings(new_bindings: Vec<(u32, HotkeySpec)>) -> Result<(), String> {
-    let mut wake_to_call: Option<Arc<dyn Fn() + Send + Sync>> = None;
-    let res = HOOK_STATE.with(|slot| {
+    HOOK_STATE.with(|slot| {
         let mut borrow = slot.borrow_mut();
         let Some(runtime) = borrow.as_mut() else {
             return Err("hotkey runtime unavailable".to_owned());
         };
 
         // Release any currently-held bindings that are removed or changed so PTT cannot stick.
-        let mut to_release = Vec::new();
-        for &id in &runtime.pressed_ids {
-            let old_spec = runtime.bindings.iter().find(|(b_id, _)| *b_id == id);
-            let still_matches = old_spec.is_some_and(|(_, spec)| {
-                new_bindings
-                    .iter()
-                    .any(|(n_id, n_spec)| *n_id == id && n_spec == spec)
-            });
-            if !still_matches {
-                to_release.push(id);
-            }
-        }
-        let mut woke = false;
-        for id in to_release {
-            runtime.pressed_ids.remove(&id);
+        let released =
+            release_stale_bindings(&runtime.bindings, &mut runtime.pressed_ids, &new_bindings);
+        let mut should_wake = false;
+        for &id in &released {
             if runtime
                 .tx
                 .send(WinHotkeyEvent { id, pressed: false })
                 .is_ok()
             {
-                woke = true;
+                should_wake = true;
             }
         }
-        if woke {
-            wake_to_call = Some(Arc::clone(&runtime.wake));
+        if should_wake {
+            let _ = runtime.wake_tx.send(WakeSignal::BindingsReleased {
+                released_ids: released,
+            });
         }
 
         let need_kb = new_bindings
@@ -409,11 +475,7 @@ fn apply_bindings(new_bindings: Vec<(u32, HotkeySpec)>) -> Result<(), String> {
 
         runtime.bindings = new_bindings;
         Ok(())
-    });
-    if let Some(wake) = wake_to_call {
-        wake();
-    }
-    res
+    })
 }
 
 fn unhook(hook: &mut Option<HHOOK>) {
@@ -436,49 +498,123 @@ fn current_modifiers() -> HotkeyModifiers {
     }
 }
 
-fn handle_trigger_event(trigger: HotkeyTrigger, pressed: bool) {
-    let wake = HOOK_STATE.with(|slot| {
-        let Ok(mut borrow) = slot.try_borrow_mut() else {
-            return None;
-        };
-        let runtime = borrow.as_mut()?;
+fn is_registered_trigger(bindings: &[(u32, HotkeySpec)], trigger: HotkeyTrigger) -> bool {
+    bindings.iter().any(|(_, spec)| spec.trigger == trigger)
+}
 
-        let mut woke = false;
-        if pressed {
-            let mods = current_modifiers();
-            let matching_ids = matching_binding_ids(&runtime.bindings, trigger, mods);
-            for id in matching_ids {
-                if runtime.pressed_ids.insert(id)
-                    && runtime
-                        .tx
-                        .send(WinHotkeyEvent { id, pressed: true })
-                        .is_ok()
-                {
-                    woke = true;
-                }
-            }
-        } else {
-            let mut released = Vec::new();
-            for &(id, spec) in &runtime.bindings {
-                if spec.trigger == trigger && runtime.pressed_ids.remove(&id) {
-                    released.push(id);
-                }
-            }
-            for id in released {
-                if runtime
-                    .tx
-                    .send(WinHotkeyEvent { id, pressed: false })
-                    .is_ok()
-                {
-                    woke = true;
-                }
+fn release_stale_bindings(
+    old_bindings: &[(u32, HotkeySpec)],
+    pressed_ids: &mut HashSet<u32>,
+    new_bindings: &[(u32, HotkeySpec)],
+) -> Vec<u32> {
+    let mut to_release = Vec::new();
+    for &id in &*pressed_ids {
+        let old_spec = old_bindings.iter().find(|(b_id, _)| *b_id == id);
+        let still_matches = old_spec.is_some_and(|(_, spec)| {
+            new_bindings
+                .iter()
+                .any(|(n_id, n_spec)| *n_id == id && n_spec == spec)
+        });
+        if !still_matches {
+            to_release.push(id);
+        }
+    }
+    to_release.sort_unstable();
+    for &id in &to_release {
+        pressed_ids.remove(&id);
+    }
+    to_release
+}
+
+fn process_trigger_event(
+    bindings: &[(u32, HotkeySpec)],
+    pressed_ids: &mut HashSet<u32>,
+    trigger: HotkeyTrigger,
+    pressed: bool,
+    modifiers: HotkeyModifiers,
+) -> Option<TriggerOutcome> {
+    if !is_registered_trigger(bindings, trigger) {
+        return None;
+    }
+
+    if pressed {
+        let recognized_ids = matching_binding_ids(bindings, trigger, modifiers);
+        let mut events = Vec::new();
+        let mut ignored_repeat_ids = Vec::new();
+        for &id in &recognized_ids {
+            if pressed_ids.insert(id) {
+                events.push(WinHotkeyEvent { id, pressed: true });
+            } else {
+                ignored_repeat_ids.push(id);
             }
         }
-        woke.then(|| Arc::clone(&runtime.wake))
-    });
-    if let Some(wake) = wake {
-        wake();
+        Some(TriggerOutcome {
+            events,
+            diagnostic: TriggerDiagnostic {
+                trigger,
+                pressed: true,
+                modifiers,
+                recognized_ids,
+                ignored_repeat_ids,
+            },
+        })
+    } else {
+        let mut recognized_ids = Vec::new();
+        let mut events = Vec::new();
+        for &(id, spec) in bindings {
+            if spec.trigger == trigger && pressed_ids.remove(&id) {
+                recognized_ids.push(id);
+                events.push(WinHotkeyEvent { id, pressed: false });
+            }
+        }
+        Some(TriggerOutcome {
+            events,
+            diagnostic: TriggerDiagnostic {
+                trigger,
+                pressed: false,
+                modifiers,
+                recognized_ids,
+                ignored_repeat_ids: Vec::new(),
+            },
+        })
     }
+}
+
+fn handle_trigger_event(trigger: HotkeyTrigger, pressed: bool) {
+    // Keep the low-level hook callback non-blocking: never log or invoke `wake()` here.
+    HOOK_STATE.with(|slot| {
+        let Ok(mut borrow) = slot.try_borrow_mut() else {
+            return;
+        };
+        let Some(runtime) = borrow.as_mut() else {
+            return;
+        };
+        if !is_registered_trigger(&runtime.bindings, trigger) {
+            return;
+        }
+
+        let modifiers = current_modifiers();
+        let Some(outcome) = process_trigger_event(
+            &runtime.bindings,
+            &mut runtime.pressed_ids,
+            trigger,
+            pressed,
+            modifiers,
+        ) else {
+            return;
+        };
+
+        let mut should_wake = false;
+        for event in outcome.events {
+            if runtime.tx.send(event).is_ok() {
+                should_wake = true;
+            }
+        }
+        let _ = runtime.wake_tx.send(WakeSignal::Trigger {
+            wake: should_wake,
+            diagnostic: outcome.diagnostic,
+        });
+    });
 }
 
 fn matching_binding_ids(
@@ -719,6 +855,192 @@ mod tests {
         assert!(
             matching_binding_ids(&[bare_key], HotkeyTrigger::Key(VK_A.0), ctrl_shift).is_empty()
         );
+    }
+
+    #[test]
+    fn process_trigger_event_ignores_repeats_and_unregistered_keys() {
+        let f5 = parse_binding_spec("F5").unwrap();
+        let bindings = [(1, f5)];
+        let mut pressed_ids = HashSet::new();
+        let none = HotkeyModifiers::default();
+
+        // Unregistered triggers produce neither events nor diagnostics.
+        assert_eq!(
+            process_trigger_event(
+                &bindings,
+                &mut pressed_ids,
+                HotkeyTrigger::Key(VK_A.0),
+                true,
+                none,
+            ),
+            None
+        );
+        assert_eq!(
+            process_trigger_event(
+                &bindings,
+                &mut pressed_ids,
+                HotkeyTrigger::Key(VK_A.0),
+                false,
+                none,
+            ),
+            None
+        );
+
+        // Initial press emits event and marks id as pressed.
+        let first_press =
+            process_trigger_event(&bindings, &mut pressed_ids, f5.trigger, true, none).unwrap();
+        assert_eq!(
+            first_press.events,
+            vec![WinHotkeyEvent {
+                id: 1,
+                pressed: true
+            }]
+        );
+        assert_eq!(first_press.diagnostic.recognized_ids, vec![1]);
+        assert!(first_press.diagnostic.ignored_repeat_ids.is_empty());
+        assert!(pressed_ids.contains(&1));
+
+        // Auto-repeat while held is ignored and recorded in diagnostics.
+        let repeat_press =
+            process_trigger_event(&bindings, &mut pressed_ids, f5.trigger, true, none).unwrap();
+        assert!(repeat_press.events.is_empty());
+        assert_eq!(repeat_press.diagnostic.recognized_ids, vec![1]);
+        assert_eq!(repeat_press.diagnostic.ignored_repeat_ids, vec![1]);
+
+        // Release clears pressed state and emits release event.
+        let release =
+            process_trigger_event(&bindings, &mut pressed_ids, f5.trigger, false, none).unwrap();
+        assert_eq!(
+            release.events,
+            vec![WinHotkeyEvent {
+                id: 1,
+                pressed: false
+            }]
+        );
+        assert_eq!(release.diagnostic.recognized_ids, vec![1]);
+        assert!(release.diagnostic.ignored_repeat_ids.is_empty());
+        assert!(!pressed_ids.contains(&1));
+
+        // Duplicate release when not held emits nothing.
+        let extra_release =
+            process_trigger_event(&bindings, &mut pressed_ids, f5.trigger, false, none).unwrap();
+        assert!(extra_release.events.is_empty());
+        assert!(extra_release.diagnostic.recognized_ids.is_empty());
+
+        // Subsequent press works normally again.
+        let second_press =
+            process_trigger_event(&bindings, &mut pressed_ids, f5.trigger, true, none).unwrap();
+        assert_eq!(
+            second_press.events,
+            vec![WinHotkeyEvent {
+                id: 1,
+                pressed: true
+            }]
+        );
+    }
+
+    #[test]
+    fn process_trigger_event_checks_modifiers_on_press_and_releases_without_them() {
+        let ctrl_m = parse_binding_spec("control+KeyM").unwrap();
+        let bindings = [(7, ctrl_m)];
+        let mut pressed_ids = HashSet::new();
+        let none = HotkeyModifiers::default();
+        let ctrl = HotkeyModifiers {
+            ctrl: true,
+            ..HotkeyModifiers::default()
+        };
+
+        // Registered trigger without required modifier records diagnostic without firing.
+        let unmatched =
+            process_trigger_event(&bindings, &mut pressed_ids, ctrl_m.trigger, true, none).unwrap();
+        assert!(unmatched.events.is_empty());
+        assert!(unmatched.diagnostic.recognized_ids.is_empty());
+        assert!(unmatched.diagnostic.ignored_repeat_ids.is_empty());
+        assert_eq!(unmatched.diagnostic.modifiers, none);
+
+        // Press with modifier fires, and release after modifier is lifted still releases.
+        let matched =
+            process_trigger_event(&bindings, &mut pressed_ids, ctrl_m.trigger, true, ctrl).unwrap();
+        assert_eq!(
+            matched.events,
+            vec![WinHotkeyEvent {
+                id: 7,
+                pressed: true
+            }]
+        );
+        let released =
+            process_trigger_event(&bindings, &mut pressed_ids, ctrl_m.trigger, false, none)
+                .unwrap();
+        assert_eq!(
+            released.events,
+            vec![WinHotkeyEvent {
+                id: 7,
+                pressed: false
+            }]
+        );
+        assert!(pressed_ids.is_empty());
+    }
+
+    #[test]
+    fn release_stale_bindings_only_releases_removed_or_changed_pressed_ids() {
+        let old = vec![
+            (1, parse_binding_spec("F5").unwrap()),
+            (2, parse_binding_spec("Mouse4").unwrap()),
+            (3, parse_binding_spec("control+KeyM").unwrap()),
+        ];
+        let new = vec![
+            (1, parse_binding_spec("F5").unwrap()),
+            (2, parse_binding_spec("Mouse5").unwrap()),
+        ];
+        let mut pressed_ids = HashSet::from([1, 2, 3]);
+
+        let released = release_stale_bindings(&old, &mut pressed_ids, &new);
+        assert_eq!(released, vec![2, 3]);
+        assert_eq!(pressed_ids, HashSet::from([1]));
+    }
+
+    #[test]
+    fn wake_thread_wakes_only_for_flagged_signals_and_exits_on_close() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let woke_count = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&woke_count);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || run_wake_thread(rx, wake));
+
+        tx.send(WakeSignal::Trigger {
+            wake: false,
+            diagnostic: TriggerDiagnostic {
+                trigger: HotkeyTrigger::Key(VK_F1.0 + 4),
+                pressed: true,
+                modifiers: HotkeyModifiers::default(),
+                recognized_ids: vec![1],
+                ignored_repeat_ids: vec![1],
+            },
+        })
+        .unwrap();
+        tx.send(WakeSignal::Trigger {
+            wake: true,
+            diagnostic: TriggerDiagnostic {
+                trigger: HotkeyTrigger::Key(VK_F1.0 + 4),
+                pressed: true,
+                modifiers: HotkeyModifiers::default(),
+                recognized_ids: vec![1],
+                ignored_repeat_ids: vec![],
+            },
+        })
+        .unwrap();
+        tx.send(WakeSignal::BindingsReleased {
+            released_ids: vec![1],
+        })
+        .unwrap();
+        drop(tx);
+
+        handle.join().unwrap();
+        assert_eq!(woke_count.load(Ordering::SeqCst), 2);
     }
 
     #[test]
