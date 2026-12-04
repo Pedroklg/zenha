@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -20,6 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_OEM_PLUS, VK_PAUSE, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
     VK_UP,
 };
+use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, MSG,
     MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
@@ -30,6 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 const WM_HOTKEYS_SYNC: u32 = WM_APP + 1;
+const HID_USAGE_PAGE_GENERIC: u16 = 1;
+const HID_USAGE_GENERIC_KEYBOARD: u16 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HotkeyTrigger {
@@ -230,6 +233,7 @@ pub struct WinHotkeys {
 
 impl WinHotkeys {
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
+        remove_keyboard_raw_input();
         let (event_tx, events) = mpsc::channel();
         let (wake_tx, wake_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<u32>(1);
@@ -320,6 +324,24 @@ impl Drop for WinHotkeys {
     }
 }
 
+/// A raw input keyboard registration anywhere in the process (winit makes one for device
+/// events, which egui does not use) stops `WH_KEYBOARD_LL` from firing while our window is
+/// focused. Mouse raw input does not affect `WH_MOUSE_LL`, so winit keeps that one.
+fn remove_keyboard_raw_input() {
+    let device = [RAWINPUTDEVICE {
+        usUsagePage: HID_USAGE_PAGE_GENERIC,
+        usUsage: HID_USAGE_GENERIC_KEYBOARD,
+        dwFlags: RIDEV_REMOVE,
+        hwndTarget: HWND::default(),
+    }];
+    // SAFETY: `device` is a valid one-element array and the size matches `RAWINPUTDEVICE`.
+    let removed =
+        unsafe { RegisterRawInputDevices(&device, std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
+    if let Err(err) = removed {
+        tracing::warn!(%err, "could not remove the keyboard raw input registration");
+    }
+}
+
 fn run_wake_thread(rx: Receiver<WakeSignal>, wake: Arc<dyn Fn() + Send + Sync>) {
     while let Ok(signal) = rx.recv() {
         let should_wake = match signal {
@@ -339,7 +361,7 @@ fn run_wake_thread(rx: Receiver<WakeSignal>, wake: Arc<dyn Fn() + Send + Sync>) 
 }
 
 fn log_trigger_diagnostic(diag: &TriggerDiagnostic) {
-    tracing::debug!(
+    tracing::info!(
         trigger = ?diag.trigger,
         pressed = diag.pressed,
         modifiers = ?diag.modifiers,
