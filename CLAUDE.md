@@ -28,13 +28,13 @@ Plano e tasks: `docs/plan.md`. Arquitetura: `docs/architecture.md`. Decisões: `
 - Segredos nunca em log: `Config` tem `Debug` manual que os omite.
 - Dependências em `[workspace.dependencies]`; `livekit`, `livekit-api` e `libwebrtc` com versão exata.
 
-## Versões de referência (crates.io, 2026-11-23)
+## Versões de referência (crates.io, 2026-12-03)
 
-`livekit` 0.12.0, `livekit-api` 0.11.0, `libwebrtc` 0.4.2, `eframe` 0.38.0, `wasapi` 0.27.0, `global-hotkey` 0.10.0, `windows-capture` 2.0.1.
+`livekit` 0.12.2 (fork `Pedroklg/rust-sdks`, branch `zenha-0.12.2`), `libwebrtc` 0.4.2, `eframe` 0.38.0, `windows` 0.101.0 (WASAPI direto em `zenha-core/src/audio/wasapi_sys.rs`, sem a crate `wasapi`), `global-hotkey` 0.10.0, `windows-capture` 2.0.1.
 
 O SDK do LiveKit muda a API quase toda semana. Antes de usar uma função dele, confira a assinatura no código da versão fixada (`~/.cargo/registry/src/`) ou nos exemplos do repositório `livekit/rust-sdks`; não confie na memória.
 
-`eframe` 0.38 (como na 0.37): `impl eframe::App` exige `fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)`, não mais `update`.
+`eframe` 0.38: `impl eframe::App` exige `fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame)`, não mais `update`.
 
 ## Arquivos proibidos
 
