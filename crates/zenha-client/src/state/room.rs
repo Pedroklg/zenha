@@ -14,6 +14,7 @@ use super::share::ShareState;
 use super::{AppState, Screen};
 use crate::platform::settings::{NoiseMode, VoiceMode};
 use crate::ui_model::{ParticipantView, UiCommand, UiEvent};
+use crate::views::webhook_summary::{Summary, summary};
 
 pub const ROOMS_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -395,8 +396,15 @@ impl AppState {
     }
 }
 
-pub(super) fn apply_room_event(state: &mut RoomState, event: UiEvent) -> Option<Cue> {
-    match event {
+#[derive(Default)]
+pub(super) struct RoomEventOutcome {
+    pub(super) cue: Option<Cue>,
+    pub(super) gc_summary: Option<Summary>,
+}
+
+pub(super) fn apply_room_event(state: &mut RoomState, event: UiEvent) -> RoomEventOutcome {
+    let mut gc_summary = None;
+    let cue = match event {
         UiEvent::Connecting => {
             state.status = ConnectionStatus::Connecting;
             None
@@ -439,8 +447,13 @@ pub(super) fn apply_room_event(state: &mut RoomState, event: UiEvent) -> Option<
             None
         }
         UiEvent::WebhookPosted(post) => {
+            let summary = summary(&post);
             let added = state.chat.push_webhook(post);
-            (added && state.status == ConnectionStatus::Connected).then_some(Cue::IntegrationPost)
+            let live = added && state.status == ConnectionStatus::Connected;
+            if live {
+                gc_summary = summary;
+            }
+            live.then_some(Cue::IntegrationPost)
         }
         UiEvent::ChatHistory {
             messages,
@@ -502,7 +515,8 @@ pub(super) fn apply_room_event(state: &mut RoomState, event: UiEvent) -> Option<
         | UiEvent::RoomUnlocked { .. }
         | UiEvent::RoomUnlockFailed { .. }
         | UiEvent::RoomLocked { .. } => None,
-    }
+    };
+    RoomEventOutcome { cue, gc_summary }
 }
 
 #[cfg(test)]

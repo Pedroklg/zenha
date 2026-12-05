@@ -5,7 +5,7 @@ use zenha_core::RemovalReason;
 use crate::ui_model::UiEvent;
 
 use super::admin::upsert_admin_room;
-use super::room::apply_room_event;
+use super::room::{RoomEventOutcome, apply_room_event};
 use super::{AdminDialog, AppState, CredentialOp, MicLevelView, Screen, room_display_title};
 
 impl AppState {
@@ -189,12 +189,15 @@ impl AppState {
                 {
                     self.admin.dialog = None;
                 }
-                let cue = if let Screen::InRoom(state) = &mut self.screen {
+                let outcome = if let Screen::InRoom(state) = &mut self.screen {
                     apply_room_event(state, other)
                 } else {
-                    None
+                    RoomEventOutcome::default()
                 };
-                if let Some(cmd) = cue.and_then(|cue| self.room_cue(cue)) {
+                if let Some(summary) = outcome.gc_summary {
+                    self.pending_gc_notifications.push(summary);
+                }
+                if let Some(cmd) = outcome.cue.and_then(|cue| self.room_cue(cue)) {
                     self.pending_commands.push(cmd);
                 }
             }

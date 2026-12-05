@@ -9,10 +9,14 @@ use crate::format::server_host;
 use crate::platform::hotkeys::HotkeyAction;
 #[cfg(windows)]
 use crate::platform::settings::VoiceMode;
+#[cfg(any(windows, test))]
+use crate::platform::tray::{NotificationAction, TrayNotification, gc_notification};
 #[cfg(windows)]
 use crate::platform::tray::{Tray, TrayAction};
 use crate::state::{AppState, Screen, UserAction, display_name_error, room_display_title};
 use crate::views;
+#[cfg(any(windows, test))]
+use crate::views::webhook_summary::Summary;
 
 use super::App;
 
@@ -66,6 +70,11 @@ impl eframe::App for App {
                     TrayAction::ToggleMute => {
                         self.dispatch(ctx, vec![UserAction::ToggleMute]);
                     }
+                    TrayAction::NotificationClicked => {
+                        if let Some(action) = self.pending_gc_notification.take() {
+                            execute_gc_notification(ctx, action);
+                        }
+                    }
                     TrayAction::Quit => {
                         self.quitting = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -76,7 +85,14 @@ impl eframe::App for App {
                 tray.sync(self.state.tray_muted());
             }
         }
+        #[cfg(windows)]
+        self.pump_gc_notifications(ctx);
+        #[cfg(not(windows))]
+        let _ = self.state.take_pending_gc_notifications();
         self.sync_ui_visible(ctx);
+        for url in take_steam_urls(ctx) {
+            crate::dialogs::open_with_shell(&url);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -329,6 +345,45 @@ fn take_steam_urls(ctx: &egui::Context) -> Vec<String> {
         });
         taken
     })
+}
+
+#[cfg(windows)]
+impl App {
+    fn pump_gc_notifications(&mut self, ctx: &egui::Context) {
+        let notifications = self.state.take_pending_gc_notifications();
+        let unfocused = self.is_unfocused(ctx);
+        let Some(tray) = &self.tray else {
+            return;
+        };
+        let Some(notification) = next_gc_notification(&notifications, unfocused) else {
+            return;
+        };
+        tray.notify(&notification.title, &notification.text);
+        self.pending_gc_notification = Some(notification.action);
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn next_gc_notification(
+    notifications: &[Summary],
+    unfocused: bool,
+) -> Option<TrayNotification> {
+    unfocused
+        .then(|| notifications.last().map(gc_notification))
+        .flatten()
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn execute_gc_notification(ctx: &egui::Context, action: NotificationAction) {
+    match action {
+        NotificationAction::OpenSteam { url, command } => {
+            ctx.copy_text(command);
+            ctx.open_url(egui::OpenUrl::same_tab(url));
+        }
+        NotificationAction::OpenLobby { url } => {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
 }
 
 fn prev_text_edit_focus_id() -> egui::Id {

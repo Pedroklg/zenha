@@ -1,6 +1,6 @@
 pub mod chat;
 mod linked_text;
-mod links;
+pub(crate) mod links;
 pub mod onboarding;
 mod participant_menu;
 pub mod room;
@@ -10,4 +10,4 @@ pub mod settings;
 pub mod share;
 mod sidebar;
 mod webhook_card;
-mod webhook_summary;
+pub(crate) mod webhook_summary;

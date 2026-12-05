@@ -18,6 +18,8 @@ use crate::platform::global_keys::GlobalKeys;
 use crate::platform::settings::Settings;
 #[cfg(windows)]
 use crate::platform::single_instance::Listener;
+#[cfg(any(windows, test))]
+use crate::platform::tray::NotificationAction;
 #[cfg(windows)]
 use crate::platform::tray::Tray;
 use crate::state::{AppState, Screen};
@@ -79,6 +81,8 @@ pub struct App {
     global_keys: Option<GlobalKeys>,
     #[cfg(windows)]
     tray: Option<Tray>,
+    #[cfg(any(windows, test))]
+    pending_gc_notification: Option<NotificationAction>,
     hidden_to_tray: bool,
     ui_visible: bool,
     quitting: bool,
@@ -170,6 +174,8 @@ impl App {
             global_keys,
             #[cfg(windows)]
             tray,
+            #[cfg(any(windows, test))]
+            pending_gc_notification: None,
             hidden_to_tray: false,
             ui_visible: true,
             quitting: false,
