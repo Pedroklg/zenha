@@ -19,8 +19,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_LARGE_ICON, NIIF_RESPECT_QUIET_TIME, NIIF_USER,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
@@ -39,6 +39,7 @@ use super::to_wide_null;
 const TRAY_ICON_ID: u32 = 1;
 const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
 const WM_TRAY_UPDATE: u32 = WM_APP + 2;
+const WM_TRAY_NOTIFY: u32 = WM_APP + 3;
 
 const MENU_OPEN: usize = 1;
 const MENU_TOGGLE_MUTE: usize = 2;
@@ -50,12 +51,14 @@ static NEXT_CLASS_ID: AtomicU64 = AtomicU64::new(1);
 pub enum WinTrayEvent {
     Open,
     ToggleMute,
+    NotificationClicked,
     Quit,
 }
 
 struct SharedState {
     muted: Option<bool>,
     tooltip: String,
+    pending_notification: Option<(String, String)>,
 }
 
 struct WndState {
@@ -99,6 +102,7 @@ impl WinTray {
         let shared = Arc::new(Mutex::new(SharedState {
             muted: None,
             tooltip: tooltip.to_owned(),
+            pending_notification: None,
         }));
         let thread_shared = Arc::clone(&shared);
         let initial_tooltip = tooltip.to_owned();
@@ -154,6 +158,19 @@ impl WinTray {
         let hwnd = HWND(self.hwnd_raw as *mut c_void);
         // SAFETY: `hwnd` is owned by the live tray thread; posting an app message is thread-safe.
         let _ = unsafe { PostMessageW(Some(hwnd), WM_TRAY_UPDATE, WPARAM(0), LPARAM(0)) };
+    }
+
+    pub fn notify(&self, title: &str, text: &str) {
+        {
+            let mut guard = self
+                .shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.pending_notification = Some((title.to_owned(), text.to_owned()));
+        }
+        let hwnd = HWND(self.hwnd_raw as *mut c_void);
+        // SAFETY: `hwnd` is owned by the live tray thread; posting an app message is thread-safe.
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_TRAY_NOTIFY, WPARAM(0), LPARAM(0)) };
     }
 }
 
@@ -473,6 +490,32 @@ fn update_notify_icon(hwnd: HWND, icon: HICON, tooltip: &str) {
     let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
 }
 
+fn show_balloon(hwnd: HWND, icon: HICON, title: &str, text: &str) {
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME,
+        hBalloonIcon: icon,
+        ..NOTIFYICONDATAW::default()
+    };
+    fill_wide_buf(&mut nid.szInfoTitle, title);
+    fill_wide_buf(&mut nid.szInfo, text);
+    // SAFETY: `nid` is initialized with `cbSize`, valid `hwnd`, `hBalloonIcon`, and null-terminated UTF-16 strings.
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+}
+
+fn emit_event(cell: &RefCell<WndState>, event: WinTrayEvent) {
+    let (tx, wake) = {
+        let state = cell.borrow();
+        (state.tx.clone(), Arc::clone(&state.wake))
+    };
+    if tx.send(event).is_ok() {
+        wake();
+    }
+}
+
 fn delete_notify_icon(hwnd: HWND) {
     let nid = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -573,15 +616,8 @@ unsafe extern "system" fn tray_wnd_proc(
         WM_TRAY_CALLBACK => {
             let event = (lparam.0 as u32) & 0xFFFF;
             match event {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-                    let (tx, wake) = {
-                        let state = cell.borrow();
-                        (state.tx.clone(), Arc::clone(&state.wake))
-                    };
-                    if tx.send(WinTrayEvent::Open).is_ok() {
-                        wake();
-                    }
-                }
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK => emit_event(cell, WinTrayEvent::Open),
+                NIN_BALLOONUSERCLICK => emit_event(cell, WinTrayEvent::NotificationClicked),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
                     let (muted, tx, wake) = {
                         let state = cell.borrow();
@@ -619,6 +655,36 @@ unsafe extern "system" fn tray_wnd_proc(
                 update_notify_icon(hwnd, icon, &tooltip);
             } else if add_notify_icon(hwnd, icon, &tooltip) {
                 cell.borrow_mut().icon_added = true;
+            }
+            LRESULT(0)
+        }
+        WM_TRAY_NOTIFY => {
+            let notification = {
+                let state = cell.borrow();
+                state
+                    .shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pending_notification
+                    .take()
+            };
+            if let Some((title, text)) = notification {
+                let (normal_icon, icon, tooltip, mut icon_added) = {
+                    let state = cell.borrow();
+                    (
+                        state.normal_icon,
+                        current_icon(&state),
+                        state.tooltip.clone(),
+                        state.icon_added,
+                    )
+                };
+                if !icon_added && add_notify_icon(hwnd, icon, &tooltip) {
+                    cell.borrow_mut().icon_added = true;
+                    icon_added = true;
+                }
+                if icon_added {
+                    show_balloon(hwnd, normal_icon, &title, &text);
+                }
             }
             LRESULT(0)
         }
@@ -681,5 +747,19 @@ mod tests {
                 b'a' as u16
             ]
         );
+    }
+
+    #[test]
+    fn balloon_fields_truncate_to_63_and_255_utf16_units_with_null() {
+        let mut nid = NOTIFYICONDATAW::default();
+        fill_wide_buf(&mut nid.szInfoTitle, &"a".repeat(80));
+        assert_eq!(nid.szInfoTitle.len(), 64);
+        assert_eq!(nid.szInfoTitle[63], 0);
+        assert!(nid.szInfoTitle[..63].iter().all(|&u| u == u16::from(b'a')));
+
+        fill_wide_buf(&mut nid.szInfo, &"b".repeat(300));
+        assert_eq!(nid.szInfo.len(), 256);
+        assert_eq!(nid.szInfo[255], 0);
+        assert!(nid.szInfo[..255].iter().all(|&u| u == u16::from(b'b')));
     }
 }

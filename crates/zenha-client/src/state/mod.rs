@@ -41,6 +41,7 @@ pub use webhooks::CreatedWebhookNotice;
 use crate::cli::{compile_time_default_server, resolve_initial_server};
 use crate::platform::settings::{RoomKeys, Settings};
 use crate::ui_model::UiCommand;
+use crate::views::webhook_summary::Summary;
 use audio::saved_volume_commands;
 use update::UpdateState;
 
@@ -92,6 +93,7 @@ pub struct AppState {
     update: UpdateState,
     pending_update_effects: Vec<UpdateEffect>,
     pending_move_notice: Option<String>,
+    pending_gc_notifications: Vec<Summary>,
 }
 
 impl AppState {
@@ -161,6 +163,7 @@ impl AppState {
             update: UpdateState::with_dismissed(settings.dismissed_update_version.clone()),
             pending_update_effects: Vec::new(),
             pending_move_notice: None,
+            pending_gc_notifications: Vec::new(),
         }
     }
 
@@ -189,6 +192,10 @@ impl AppState {
 
     pub fn take_pending_paste_deletes(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.pending_paste_deletes)
+    }
+
+    pub fn take_pending_gc_notifications(&mut self) -> Vec<Summary> {
+        std::mem::take(&mut self.pending_gc_notifications)
     }
 
     pub fn take_pending_save(&mut self) -> Option<Settings> {

@@ -1,5 +1,6 @@
 //! System tray icon and menu on Windows via `zenha_core::win_platform::tray`.
 
+use std::fmt;
 #[cfg(windows)]
 use std::sync::Arc;
 
@@ -8,14 +9,77 @@ use eframe::egui;
 #[cfg(windows)]
 use zenha_core::win_platform::tray::{WinTray, WinTrayEvent};
 
+use crate::views::webhook_summary::Summary;
+
 #[cfg(any(windows, test))]
 const ICON_SIZE: u32 = 32;
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum NotificationAction {
+    OpenSteam { url: String, command: String },
+    OpenLobby { url: String },
+}
+
+impl fmt::Debug for NotificationAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OpenSteam { .. } => f.write_str("OpenSteam { .. }"),
+            Self::OpenLobby { .. } => f.write_str("OpenLobby { .. }"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayNotification {
+    pub title: String,
+    pub text: String,
+    pub action: NotificationAction,
+}
+
+pub fn gc_notification(summary: &Summary) -> TrayNotification {
+    match summary {
+        Summary::Match {
+            teams,
+            map,
+            connect,
+        } => {
+            let title = match map.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+                Some(map) => format!("Partida pronta: {map}"),
+                None => "Partida pronta".to_owned(),
+            };
+            let text = format!(
+                "{} vs {}. Clique para conectar; o comando connect também é copiado.",
+                teams[0], teams[1]
+            );
+            TrayNotification {
+                title,
+                text,
+                action: NotificationAction::OpenSteam {
+                    url: connect.url.clone(),
+                    command: connect.command.clone(),
+                },
+            }
+        }
+        Summary::Lobby { nick, url } => {
+            let text = match nick.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                Some(nick) => format!("{nick} abriu uma lobby. Clique para abrir no navegador."),
+                None => "Nova lobby. Clique para abrir no navegador.".to_owned(),
+            };
+            TrayNotification {
+                title: "Lobby da Gamers Club".to_owned(),
+                text,
+                action: NotificationAction::OpenLobby { url: url.clone() },
+            }
+        }
+    }
+}
 
 #[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     Open,
     ToggleMute,
+    NotificationClicked,
     Quit,
 }
 
@@ -60,6 +124,7 @@ impl Tray {
                     self.applied = None;
                     TrayAction::ToggleMute
                 }
+                WinTrayEvent::NotificationClicked => TrayAction::NotificationClicked,
                 WinTrayEvent::Quit => TrayAction::Quit,
             };
             out.push(action);
@@ -78,6 +143,10 @@ impl Tray {
         };
         self.inner.set_state(muted, &tooltip);
         self.applied = Some(muted);
+    }
+
+    pub fn notify(&self, title: &str, text: &str) {
+        self.inner.notify(title, text);
     }
 }
 
@@ -164,5 +233,104 @@ mod tests {
         );
         assert_eq!(px(&muted, 8, 8), px(&base, 8, 8));
         assert_eq!(px(&muted, 0, 0), px(&base, 0, 0));
+    }
+
+    #[test]
+    fn gc_notification_formats_match_with_and_without_map() {
+        use crate::views::links::ConnectCommand;
+
+        let base_connect = ConnectCommand {
+            command: "connect 203.159.80.65:27059;password GC5053".to_owned(),
+            url: "steam://connect/203.159.80.65:27059/GC5053".to_owned(),
+        };
+
+        let with_map = Summary::Match {
+            teams: ["Time Alpha".to_owned(), "Time Beta".to_owned()],
+            map: Some("de_mirage".to_owned()),
+            connect: base_connect.clone(),
+        };
+        assert_eq!(
+            gc_notification(&with_map),
+            TrayNotification {
+                title: "Partida pronta: de_mirage".to_owned(),
+                text: "Time Alpha vs Time Beta. Clique para conectar; o comando connect também é copiado."
+                    .to_owned(),
+                action: NotificationAction::OpenSteam {
+                    url: base_connect.url.clone(),
+                    command: base_connect.command.clone(),
+                },
+            }
+        );
+
+        let without_map = Summary::Match {
+            teams: ["Time Alpha".to_owned(), "Time Beta".to_owned()],
+            map: None,
+            connect: base_connect.clone(),
+        };
+        assert_eq!(
+            gc_notification(&without_map),
+            TrayNotification {
+                title: "Partida pronta".to_owned(),
+                text: "Time Alpha vs Time Beta. Clique para conectar; o comando connect também é copiado."
+                    .to_owned(),
+                action: NotificationAction::OpenSteam {
+                    url: base_connect.url,
+                    command: base_connect.command,
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn gc_notification_formats_lobby_with_and_without_nick() {
+        let with_nick = Summary::Lobby {
+            nick: Some("KLG".to_owned()),
+            url: "https://gamersclub.com.br/j/89323704/bc3d".to_owned(),
+        };
+        assert_eq!(
+            gc_notification(&with_nick),
+            TrayNotification {
+                title: "Lobby da Gamers Club".to_owned(),
+                text: "KLG abriu uma lobby. Clique para abrir no navegador.".to_owned(),
+                action: NotificationAction::OpenLobby {
+                    url: "https://gamersclub.com.br/j/89323704/bc3d".to_owned(),
+                },
+            }
+        );
+
+        let without_nick = Summary::Lobby {
+            nick: None,
+            url: "https://gamersclub.com.br/j/89323704/bc3d".to_owned(),
+        };
+        assert_eq!(
+            gc_notification(&without_nick),
+            TrayNotification {
+                title: "Lobby da Gamers Club".to_owned(),
+                text: "Nova lobby. Clique para abrir no navegador.".to_owned(),
+                action: NotificationAction::OpenLobby {
+                    url: "https://gamersclub.com.br/j/89323704/bc3d".to_owned(),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn notification_action_debug_redacts_secrets() {
+        let steam = format!(
+            "{:?}",
+            NotificationAction::OpenSteam {
+                url: "steam://connect/1.2.3.4:27015/secretpw".to_owned(),
+                command: "connect 1.2.3.4:27015;password secretpw".to_owned(),
+            }
+        );
+        assert!(!steam.contains("secretpw"));
+
+        let lobby = format!(
+            "{:?}",
+            NotificationAction::OpenLobby {
+                url: "https://gamersclub.com.br/j/123/secret".to_owned(),
+            }
+        );
+        assert!(!lobby.contains("secret"));
     }
 }

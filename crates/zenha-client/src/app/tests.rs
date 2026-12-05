@@ -9,10 +9,12 @@ use egui_kittest::kittest::Queryable;
 
 use super::App;
 use super::effects::open_path_in_os;
-use super::window::window_is_hidden;
+use super::frame::{execute_gc_notification, next_gc_notification};
+use super::window::{window_is_hidden, window_is_unfocused};
 use crate::cli::StartupLink;
 use crate::demo;
 use crate::platform::settings::Settings;
+use crate::platform::tray::NotificationAction;
 use crate::state::{Screen, UserAction};
 
 fn demo_settings(display_name: &str) -> Settings {
@@ -63,6 +65,136 @@ fn window_is_hidden_covers_minimized_occluded_and_tray() {
     assert!(window_is_hidden(false, None, Some(false)));
     assert!(!window_is_hidden(false, Some(false), None));
     assert!(!window_is_hidden(false, Some(false), Some(true)));
+}
+
+#[test]
+fn window_is_unfocused_detects_tray_minimized_occluded_and_blur() {
+    assert!(window_is_unfocused(
+        true,
+        Some(false),
+        Some(true),
+        Some(true)
+    ));
+    assert!(window_is_unfocused(
+        false,
+        Some(true),
+        Some(true),
+        Some(true)
+    ));
+    assert!(window_is_unfocused(
+        false,
+        Some(false),
+        Some(false),
+        Some(true)
+    ));
+    assert!(window_is_unfocused(
+        false,
+        Some(false),
+        Some(true),
+        Some(false)
+    ));
+    assert!(window_is_unfocused(false, Some(false), Some(true), None));
+    assert!(!window_is_unfocused(
+        false,
+        Some(false),
+        Some(true),
+        Some(true)
+    ));
+}
+
+#[test]
+fn gc_notification_triggers_only_when_unfocused_and_last_wins() {
+    use crate::views::links::ConnectCommand;
+    use crate::views::webhook_summary::Summary;
+
+    let match_summary = Summary::Match {
+        teams: ["Time A".to_owned(), "Time B".to_owned()],
+        map: Some("de_nuke".to_owned()),
+        connect: ConnectCommand {
+            command: "connect 1.2.3.4:27015;password abc".to_owned(),
+            url: "steam://connect/1.2.3.4:27015/abc".to_owned(),
+        },
+    };
+    let lobby_summary = Summary::Lobby {
+        nick: Some("ana".to_owned()),
+        url: "https://gamersclub.com.br/j/1/xyz".to_owned(),
+    };
+    let batch = vec![match_summary, lobby_summary];
+
+    assert_eq!(next_gc_notification(&batch, false), None);
+    assert_eq!(next_gc_notification(&[], true), None);
+
+    let chosen = next_gc_notification(&batch, true).expect("unfocused notification");
+    assert_eq!(chosen.title, "Lobby da Gamers Club");
+    assert_eq!(
+        chosen.action,
+        NotificationAction::OpenLobby {
+            url: "https://gamersclub.com.br/j/1/xyz".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn execute_gc_notification_runs_actions_without_unhiding_or_focusing() {
+    let no_show_or_focus = |out: &egui::FullOutput| {
+        !out.viewport_output
+            .values()
+            .flat_map(|v| &v.commands)
+            .any(|cmd| {
+                matches!(
+                    cmd,
+                    egui::ViewportCommand::Visible(_)
+                        | egui::ViewportCommand::Minimized(_)
+                        | egui::ViewportCommand::Focus
+                )
+            })
+    };
+
+    let ctx = egui::Context::default();
+    let mut steam_out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        execute_gc_notification(
+            ui.ctx(),
+            NotificationAction::OpenSteam {
+                url: "steam://connect/1.2.3.4:27015/abc".to_owned(),
+                command: "connect 1.2.3.4:27015;password abc".to_owned(),
+            },
+        );
+    });
+    steam_out.textures_delta.clear();
+    assert!(steam_out.platform_output.commands.iter().any(|c| matches!(
+        c,
+        egui::OutputCommand::CopyText(text) if text == "connect 1.2.3.4:27015;password abc"
+    )));
+    assert!(steam_out.platform_output.commands.iter().any(|c| matches!(
+        c,
+        egui::OutputCommand::OpenUrl(open)
+            if open.url == "steam://connect/1.2.3.4:27015/abc" && !open.new_tab
+    )));
+    assert!(no_show_or_focus(&steam_out));
+
+    let lobby_ctx = egui::Context::default();
+    let mut lobby_out = lobby_ctx.run_ui(egui::RawInput::default(), |ui| {
+        execute_gc_notification(
+            ui.ctx(),
+            NotificationAction::OpenLobby {
+                url: "https://gamersclub.com.br/j/1/xyz".to_owned(),
+            },
+        );
+    });
+    lobby_out.textures_delta.clear();
+    assert!(lobby_out.platform_output.commands.iter().any(|c| matches!(
+        c,
+        egui::OutputCommand::OpenUrl(open)
+            if open.url == "https://gamersclub.com.br/j/1/xyz" && open.new_tab
+    )));
+    assert!(
+        !lobby_out
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(_)))
+    );
+    assert!(no_show_or_focus(&lobby_out));
 }
 
 #[test]

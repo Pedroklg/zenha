@@ -795,3 +795,94 @@ fn integration_post_cue_plays_for_new_live_posts_only_when_room_sounds_enabled()
     state.apply_event(UiEvent::WebhookPosted(webhook_post("w-3")));
     assert!(state.take_pending_commands().is_empty());
 }
+
+fn gc_match_post(id: &str) -> zenha_protocol::WebhookPost {
+    zenha_protocol::WebhookPost {
+        id: id.to_owned(),
+        name: "Gamers Club".to_owned(),
+        sent_at_unix_ms: 10,
+        content: None,
+        embeds: vec![zenha_protocol::WebhookEmbed {
+            title: Some("Partida criada".to_owned()),
+            url: None,
+            description: None,
+            fields: vec![
+                zenha_protocol::WebhookField {
+                    name: "Time A".to_owned(),
+                    value: "jog1".to_owned(),
+                },
+                zenha_protocol::WebhookField {
+                    name: "Time B".to_owned(),
+                    value: "jog2".to_owned(),
+                },
+                zenha_protocol::WebhookField {
+                    name: "Connect".to_owned(),
+                    value: "connect 203.159.80.65:27059;password GC5053".to_owned(),
+                },
+            ],
+        }],
+    }
+}
+
+fn gc_lobby_post(id: &str) -> zenha_protocol::WebhookPost {
+    zenha_protocol::WebhookPost {
+        id: id.to_owned(),
+        name: "Gamers Club".to_owned(),
+        sent_at_unix_ms: 11,
+        content: None,
+        embeds: vec![zenha_protocol::WebhookEmbed {
+            title: Some("Lobby aberta".to_owned()),
+            url: Some("https://gamersclub.com.br/j/89323704/bc3d".to_owned()),
+            description: None,
+            fields: vec![zenha_protocol::WebhookField {
+                name: "Admin da sala".to_owned(),
+                value: "KLG".to_owned(),
+            }],
+        }],
+    }
+}
+
+#[test]
+fn gc_notification_queues_only_new_live_posts_with_summary() {
+    use crate::views::webhook_summary::Summary;
+
+    let mut state = state_with_code();
+    state.apply_event(UiEvent::WebhookPosted(gc_match_post("gc-outside")));
+    assert!(state.take_pending_gc_notifications().is_empty());
+
+    in_room(&mut state);
+
+    state.apply_event(UiEvent::WebhookPosted(gc_match_post("gc-1")));
+    assert!(matches!(
+        state.take_pending_gc_notifications().as_slice(),
+        [Summary::Match { .. }]
+    ));
+    assert!(state.take_pending_gc_notifications().is_empty());
+
+    // Repeated live post with same id must not enqueue again.
+    state.apply_event(UiEvent::WebhookPosted(gc_match_post("gc-1")));
+    assert!(state.take_pending_gc_notifications().is_empty());
+
+    // History never queues notifications, even if later echoed live with the same id.
+    state.apply_event(UiEvent::ChatHistory {
+        messages: Vec::new(),
+        has_more: false,
+        before: None,
+        webhook_posts: vec![gc_lobby_post("gc-hist")],
+    });
+    assert!(state.take_pending_gc_notifications().is_empty());
+    state.apply_event(UiEvent::WebhookPosted(gc_lobby_post("gc-hist")));
+    assert!(state.take_pending_gc_notifications().is_empty());
+
+    // Plain webhook post without a GC summary does not enqueue.
+    state.apply_event(UiEvent::WebhookPosted(webhook_post("plain-1")));
+    assert!(state.take_pending_gc_notifications().is_empty());
+
+    // Disabling room sounds still queues the OS notification.
+    state.handle_action(UserAction::SetRoomSounds(false));
+    state.apply_event(UiEvent::WebhookPosted(gc_lobby_post("gc-2")));
+    assert!(matches!(
+        state.take_pending_gc_notifications().as_slice(),
+        [Summary::Lobby { nick: Some(nick), .. }] if nick == "KLG"
+    ));
+}
