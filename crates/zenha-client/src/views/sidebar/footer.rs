@@ -10,9 +10,11 @@ use crate::icons;
 use crate::state::{ConnectionStatus, UpdateBanner, UpdatePhase, UserAction};
 use crate::theme;
 
-const FOOTER_AVATAR_SIZE: f32 = 32.0;
-const FOOTER_BUTTON_SIZE: f32 = 32.0;
+const FOOTER_AVATAR_SIZE: f32 = 28.0;
+const FOOTER_BUTTON_SIZE: f32 = 28.0;
 const FOOTER_BUTTON_GAP: f32 = 4.0;
+const ACCENT_HOVER_BG: Color32 = Color32::from_rgb(0x52, 0xE0, 0x9B);
+const ACCENT_ACTIVE_BG: Color32 = Color32::from_rgb(0x2F, 0xBD, 0x77);
 
 pub(super) fn update_footer(
     ui: &mut egui::Ui,
@@ -49,9 +51,10 @@ pub(super) fn update_footer(
                 if show_dismiss {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let close = egui::Button::new(
-                            RichText::new("×").size(12.0).color(theme::TEXT_WEAK),
+                            RichText::new("×").size(14.0).color(theme::TEXT_WEAK),
                         )
-                        .frame(false);
+                        .frame_when_inactive(false)
+                        .min_size(Vec2::splat(24.0));
                         if ui.add(close).on_hover_text("Dispensar").clicked() {
                             actions.push(UserAction::DismissUpdate);
                         }
@@ -66,15 +69,35 @@ pub(super) fn update_footer(
             match &banner.phase {
                 UpdatePhase::Available => {
                     ui.add_space(6.0);
-                    let btn = egui::Button::new(
-                        RichText::new("Atualizar")
-                            .font(theme::semibold(12.0))
-                            .color(theme::ON_ACCENT),
-                    )
-                    .fill(theme::ACCENT)
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::same(6));
-                    if ui.add(btn).clicked() {
+                    let update_clicked = ui
+                        .scope(|ui| {
+                            let visuals = &mut ui.style_mut().visuals.widgets;
+                            let radius = CornerRadius::same(6);
+
+                            visuals.inactive.weak_bg_fill = theme::ACCENT;
+                            visuals.inactive.bg_fill = theme::ACCENT;
+                            visuals.inactive.bg_stroke = Stroke::NONE;
+                            visuals.inactive.corner_radius = radius;
+
+                            visuals.hovered.weak_bg_fill = ACCENT_HOVER_BG;
+                            visuals.hovered.bg_fill = ACCENT_HOVER_BG;
+                            visuals.hovered.bg_stroke = Stroke::NONE;
+                            visuals.hovered.corner_radius = radius;
+
+                            visuals.active.weak_bg_fill = ACCENT_ACTIVE_BG;
+                            visuals.active.bg_fill = ACCENT_ACTIVE_BG;
+                            visuals.active.bg_stroke = Stroke::NONE;
+                            visuals.active.corner_radius = radius;
+
+                            ui.add(egui::Button::new(
+                                RichText::new("Atualizar")
+                                    .font(theme::semibold(12.0))
+                                    .color(theme::ON_ACCENT),
+                            ))
+                            .clicked()
+                        })
+                        .inner;
+                    if update_clicked {
                         actions.push(UserAction::StartUpdate);
                     }
                 }
@@ -168,15 +191,63 @@ fn footer_status(connection: Option<ConnectionStatus>, ptt_hint: Option<&str>) -
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PttIndicator {
+    color: Color32,
+    text_color: Color32,
+    label: String,
+    tooltip: String,
+    active: bool,
+}
+
+fn ptt_indicator(ptt_hint: Option<&str>) -> Option<PttIndicator> {
+    let hint = ptt_hint?;
+    if hint == "Falando (push-to-talk)" {
+        Some(PttIndicator {
+            color: theme::SPEAKING,
+            text_color: theme::SPEAKING,
+            label: "PTT · Falando".to_owned(),
+            tooltip: hint.to_owned(),
+            active: true,
+        })
+    } else if hint.starts_with("Defina") {
+        Some(PttIndicator {
+            color: theme::STATUS_PENDING,
+            text_color: theme::STATUS_PENDING,
+            label: "PTT sem tecla definida".to_owned(),
+            tooltip: hint.to_owned(),
+            active: false,
+        })
+    } else {
+        Some(PttIndicator {
+            color: theme::INACTIVE_DOT,
+            text_color: theme::TEXT_WEAK,
+            label: hint.to_owned(),
+            tooltip: hint.to_owned(),
+            active: false,
+        })
+    }
+}
+
+fn footer_identity_tooltip(name: &str, status_tooltip: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        status_tooltip.to_owned()
+    } else {
+        format!("{trimmed}\n{status_tooltip}")
+    }
+}
+
 pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mut Vec<UserAction>) {
     let status = footer_status(user.connection, user.ptt_hint);
+    let identity_tooltip = footer_identity_tooltip(user.name, &status.tooltip);
     let row_width = ui.available_width();
 
     ui.allocate_ui_with_layout(
         Vec2::new(row_width, FOOTER_AVATAR_SIZE),
         Layout::left_to_right(Align::Center),
         |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing.x = 5.0;
             theme::avatar(
                 ui,
                 FOOTER_AVATAR_SIZE,
@@ -228,7 +299,11 @@ pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mu
                     let mute_resp = ui.add_enabled_ui(!user.deafened, |ui| {
                         icons::icon_button(ui, FOOTER_BUTTON_SIZE, icons::mic, user.muted, mute_tip)
                     });
-                    if mute_resp.inner.clicked() {
+                    if mute_resp
+                        .inner
+                        .on_disabled_hover_text("Ligue o áudio para mexer no microfone")
+                        .clicked()
+                    {
                         actions.push(UserAction::ToggleMute);
                     }
 
@@ -239,7 +314,7 @@ pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mu
                         |ui| {
                             ui.set_max_width(identity_width);
                             ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                            ui.spacing_mut().item_spacing.x = 5.0;
+                            ui.spacing_mut().item_spacing.x = 4.0;
                             let (dot_rect, dot_resp) =
                                 ui.allocate_exact_size(Vec2::new(10.0, 20.0), Sense::hover());
                             if ui.is_rect_visible(dot_rect) {
@@ -253,21 +328,46 @@ pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mu
                                     status.tooltip.clone(),
                                 )
                             });
-                            dot_resp.on_hover_text(status.tooltip);
+                            dot_resp.on_hover_text(identity_tooltip.clone());
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(user.name)
                                         .font(theme::semibold(13.0))
                                         .color(theme::TEXT),
                                 )
-                                .truncate(),
-                            );
+                                .truncate()
+                                .show_tooltip_when_elided(false),
+                            )
+                            .on_hover_text(identity_tooltip);
                         },
                     );
                 },
             );
         },
     );
+
+    if let Some(ptt) = ptt_indicator(user.ptt_hint) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+            if ui.is_rect_visible(dot_rect) {
+                ui.painter()
+                    .circle_filled(dot_rect.center(), 3.5, ptt.color);
+            }
+            let font = if ptt.active {
+                theme::semibold(11.5)
+            } else {
+                egui::FontId::proportional(11.5)
+            };
+            ui.add(
+                egui::Label::new(RichText::new(ptt.label).font(font).color(ptt.text_color))
+                    .truncate()
+                    .show_tooltip_when_elided(false),
+            )
+            .on_hover_text(ptt.tooltip);
+        });
+    }
 }
 
 #[cfg(test)]
@@ -313,6 +413,53 @@ mod tests {
                 color: theme::STATUS_PENDING,
                 tooltip: "Reconectando…".to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn ptt_indicator_reflects_idle_speaking_and_missing_binding() {
+        assert_eq!(ptt_indicator(None), None);
+        assert_eq!(
+            ptt_indicator(Some("Falando (push-to-talk)")),
+            Some(PttIndicator {
+                color: theme::SPEAKING,
+                text_color: theme::SPEAKING,
+                label: "PTT · Falando".to_owned(),
+                tooltip: "Falando (push-to-talk)".to_owned(),
+                active: true,
+            })
+        );
+        assert_eq!(
+            ptt_indicator(Some("Segure F9 para falar")),
+            Some(PttIndicator {
+                color: theme::INACTIVE_DOT,
+                text_color: theme::TEXT_WEAK,
+                label: "Segure F9 para falar".to_owned(),
+                tooltip: "Segure F9 para falar".to_owned(),
+                active: false,
+            })
+        );
+        assert_eq!(
+            ptt_indicator(Some("Defina a tecla de push-to-talk nas Configurações")),
+            Some(PttIndicator {
+                color: theme::STATUS_PENDING,
+                text_color: theme::STATUS_PENDING,
+                label: "PTT sem tecla definida".to_owned(),
+                tooltip: "Defina a tecla de push-to-talk nas Configurações".to_owned(),
+                active: false,
+            })
+        );
+    }
+
+    #[test]
+    fn footer_identity_tooltip_combines_name_and_status() {
+        assert_eq!(
+            footer_identity_tooltip("Pedro", "Conectado · Segure F9 para falar"),
+            "Pedro\nConectado · Segure F9 para falar"
+        );
+        assert_eq!(
+            footer_identity_tooltip("  ", "Fora de sala"),
+            "Fora de sala"
         );
     }
 }

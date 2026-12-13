@@ -10,7 +10,8 @@ use crate::state::{LocalShare, RoomState, UserAction, participant_volume_for};
 use crate::theme;
 use crate::ui_model::ParticipantView;
 use crate::views::participant_menu::{
-    ParticipantMenuCtx, VolumeMenuScope, participant_volume_badge, participant_volume_menu,
+    ParticipantMenuCtx, VOLUME_MENU_TOOLTIP, VolumeMenuScope, is_volume_menu_open,
+    menu_trigger_button, participant_volume_badge, participant_volume_menu,
 };
 
 const TWO_COL_BREAKPOINT: f32 = 520.0;
@@ -77,14 +78,27 @@ fn participant_card(
     let is_self = !state.local_identity.is_empty() && participant.identity == state.local_identity;
     let is_sharing_remote = state.share.is_sharing_remote(&participant.identity);
     let is_sharing_local = is_self && state.share.local == LocalShare::Active;
+    let card_rect = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(width, 84.0));
+    let menu_open =
+        !is_self && is_volume_menu_open(ui.ctx(), VolumeMenuScope::Grid, &participant.identity);
+    let card_hovered = !is_self
+        && (menu_open || (ui.ctx().dragged_id().is_none() && ui.rect_contains_pointer(card_rect)));
+    let fill_color = if card_hovered {
+        theme::CONTROL
+    } else {
+        theme::PANEL
+    };
     let border_color = if participant.speaking {
         theme::SPEAKING
+    } else if card_hovered {
+        theme::BORDER
     } else {
         theme::PANEL
     };
 
+    let mut trigger_resp = None;
     let card_response = egui::Frame::new()
-        .fill(theme::PANEL)
+        .fill(fill_color)
         .stroke(Stroke::new(2.0, border_color))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(16))
@@ -110,8 +124,16 @@ fn participant_card(
                         Vec2::new(ui.available_width(), 52.0),
                         Layout::right_to_left(Align::Center),
                         |ui| {
+                            if !is_self && card_hovered {
+                                trigger_resp = Some(menu_trigger_button(
+                                    ui,
+                                    Vec2::new(22.0, 28.0),
+                                    menu_open,
+                                    true,
+                                ));
+                            }
                             if is_sharing_remote
-                                && ui.add(theme::accent_button("Assistir")).clicked()
+                                && theme::accent_button_ui(ui, "Assistir").clicked()
                             {
                                 actions.push(UserAction::Watch(participant.identity.clone()));
                             }
@@ -150,9 +172,11 @@ fn participant_card(
                 is_sharing: is_sharing_remote,
                 current_room: &state.room,
                 rooms,
+                trigger_response: trigger_resp.as_ref(),
             },
             actions,
         );
+        card_response.on_hover_text(VOLUME_MENU_TOOLTIP);
     }
 }
 
@@ -193,23 +217,9 @@ fn participant_name_row(
 
 fn participant_status_row(ui: &mut egui::Ui, participant: &ParticipantView, is_sharing: bool) {
     if is_sharing {
-        ui.add(
-            egui::Label::new(
-                RichText::new("Transmitindo")
-                    .size(13.0)
-                    .color(theme::TEXT_WEAK),
-            )
-            .truncate(),
-        );
+        status_with_voice_icons(ui, "Transmitindo", theme::TEXT_WEAK, false, participant);
     } else if participant.speaking {
-        ui.add(
-            egui::Label::new(
-                RichText::new("Falando")
-                    .font(theme::semibold(13.0))
-                    .color(theme::SPEAKING),
-            )
-            .truncate(),
-        );
+        status_with_voice_icons(ui, "Falando", theme::SPEAKING, true, participant);
     } else if participant.deafened {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -244,4 +254,38 @@ fn participant_status_row(ui: &mut egui::Ui, participant: &ParticipantView, is_s
                 .truncate(),
         );
     }
+}
+
+fn status_with_voice_icons(
+    ui: &mut egui::Ui,
+    text: &str,
+    color: egui::Color32,
+    semibold: bool,
+    participant: &ParticipantView,
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let rich = if semibold {
+            RichText::new(text).font(theme::semibold(13.0)).color(color)
+        } else {
+            RichText::new(text).size(13.0).color(color)
+        };
+        ui.add(egui::Label::new(rich).truncate());
+        if participant.muted {
+            let (icon_rect, resp) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+            icons::mic(ui.painter(), icon_rect, theme::TEXT_WEAK, true);
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), "Microfone desligado")
+            });
+            resp.on_hover_text("Microfone desligado");
+        }
+        if participant.deafened {
+            let (icon_rect, resp) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+            icons::headphones(ui.painter(), icon_rect, theme::TEXT_WEAK, true);
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), "Fone desligado")
+            });
+            resp.on_hover_text("Fone desligado");
+        }
+    });
 }

@@ -22,12 +22,37 @@ pub(super) fn selected_label(
     }
 }
 
+pub(super) fn missing_device_notice(
+    loaded: bool,
+    input_selected: Option<&str>,
+    inputs: &[AudioDeviceView],
+    output_selected: Option<&str>,
+    outputs: &[AudioDeviceView],
+) -> Option<&'static str> {
+    if !loaded {
+        return None;
+    }
+    let input_missing = input_selected.is_some_and(|id| !inputs.iter().any(|d| d.id == id));
+    let output_missing = output_selected.is_some_and(|id| !outputs.iter().any(|d| d.id == id));
+    match (input_missing, output_missing) {
+        (true, true) => {
+            Some("Microfone e saída escolhidos estão indisponíveis; usando o padrão do sistema.")
+        }
+        (true, false) => Some("Microfone escolhido está indisponível; usando o padrão do sistema."),
+        (false, true) => {
+            Some("Saída de áudio escolhida está indisponível; usando o padrão do sistema.")
+        }
+        (false, false) => None,
+    }
+}
+
 impl AppState {
     pub(in crate::state) fn select_input(&mut self, id: Option<String>) -> Vec<UiCommand> {
         if self.audio.input == id {
             return Vec::new();
         }
         self.audio.input = id.clone();
+        self.sync_room_missing_device_notice();
         self.pending_save = Some(self.settings_snapshot());
         vec![UiCommand::SetInputDevice(id)]
     }
@@ -37,6 +62,7 @@ impl AppState {
             return Vec::new();
         }
         self.audio.output = id.clone();
+        self.sync_room_missing_device_notice();
         self.pending_save = Some(self.settings_snapshot());
         vec![UiCommand::SetOutputDevice(id)]
     }
@@ -243,5 +269,49 @@ mod tests {
         );
         assert_eq!(state.audio.input.as_deref(), Some("m1"));
         assert_eq!(state.audio.output, None);
+    }
+
+    #[test]
+    fn missing_device_notice_tracks_loaded_missing_and_recovered_devices() {
+        let mut state = AppState::new(
+            &Settings {
+                input_device: Some("m1".to_owned()),
+                output_device: Some("o1".to_owned()),
+                ..valid_settings()
+            },
+            None,
+        );
+        state.form.invite_code = "segredo".to_owned();
+        in_room(&mut state);
+        assert_eq!(room(&state).missing_device_notice, None);
+
+        state.apply_event(devices_event(&["m2"], &["o1"]));
+        assert_eq!(
+            room(&state).missing_device_notice,
+            Some("Microfone escolhido está indisponível; usando o padrão do sistema.")
+        );
+        assert!(!room(&state).missing_device_dismissed);
+
+        state.handle_action(UserAction::DismissMissingDeviceNotice);
+        assert!(room(&state).missing_device_dismissed);
+
+        // If output also disappears, the notice changes and reappears.
+        state.apply_event(devices_event(&["m2"], &["o2"]));
+        assert_eq!(
+            room(&state).missing_device_notice,
+            Some("Microfone e saída escolhidos estão indisponíveis; usando o padrão do sistema.")
+        );
+        assert!(!room(&state).missing_device_dismissed);
+
+        // Selecting an available input leaves only output missing.
+        state.handle_action(UserAction::SelectInputDevice(Some("m2".to_owned())));
+        assert_eq!(
+            room(&state).missing_device_notice,
+            Some("Saída de áudio escolhida está indisponível; usando o padrão do sistema.")
+        );
+
+        // Selecting default clears the notice.
+        state.handle_action(UserAction::SelectOutputDevice(None));
+        assert_eq!(room(&state).missing_device_notice, None);
     }
 }
