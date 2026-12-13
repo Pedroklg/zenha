@@ -98,6 +98,7 @@ impl DemoSession {
                 }
             }
             UiCommand::SetUiVisible(_) => {}
+            UiCommand::SetMicMeter(enabled) => self.mic_meter_on = enabled,
             UiCommand::RefreshRooms => {
                 let rooms = self.rooms();
                 self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));

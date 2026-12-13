@@ -10,8 +10,33 @@ use crate::state::{ShareState, UserAction, participant_volume_for, sidebar_order
 use crate::theme;
 use crate::ui_model::ParticipantView;
 use crate::views::participant_menu::{
-    ParticipantMenuCtx, VolumeMenuScope, participant_volume_badge, participant_volume_menu,
+    ParticipantMenuCtx, VOLUME_MENU_TOOLTIP, VolumeMenuScope, is_volume_menu_open,
+    menu_trigger_button, participant_volume_badge, participant_volume_menu,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RoomsEmptyState {
+    Loading,
+    Error,
+}
+
+pub(super) fn rooms_empty_state(
+    rooms_empty: bool,
+    rooms_error: Option<&str>,
+) -> Option<RoomsEmptyState> {
+    if !rooms_empty {
+        return None;
+    }
+    if rooms_error.is_some() {
+        Some(RoomsEmptyState::Error)
+    } else {
+        Some(RoomsEmptyState::Loading)
+    }
+}
+
+pub(super) fn occupant_indent(depth: u8) -> f32 {
+    20.0 + f32::from(depth) * CHILD_INDENT
+}
 
 pub(super) struct RoomsListView<'a> {
     pub(super) current_room: Option<&'a str>,
@@ -20,6 +45,7 @@ pub(super) struct RoomsListView<'a> {
     pub(super) share: Option<&'a ShareState>,
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
+    pub(super) rooms_error: Option<&'a str>,
     pub(super) is_admin: bool,
 }
 
@@ -36,9 +62,9 @@ pub(super) fn rooms_list(
         );
         if view.is_admin {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let add = egui::Button::new(RichText::new("+").font(theme::semibold(13.0)))
+                let add = egui::Button::new(RichText::new("+").font(theme::semibold(14.0)))
                     .small()
-                    .min_size(Vec2::new(22.0, 20.0));
+                    .min_size(Vec2::splat(26.0));
                 if ui.add(add).on_hover_text("Criar sala").clicked() {
                     actions.push(UserAction::OpenCreateRoom);
                 }
@@ -47,8 +73,22 @@ pub(super) fn rooms_list(
     });
     ui.add_space(6.0);
 
-    if view.rooms.is_empty() {
-        ui.weak("Carregando salas...");
+    match rooms_empty_state(view.rooms.is_empty(), view.rooms_error) {
+        Some(RoomsEmptyState::Loading) => {
+            ui.weak("Carregando salas…");
+        }
+        Some(RoomsEmptyState::Error) => {
+            ui.label(
+                RichText::new("Sem conexão com o servidor")
+                    .size(13.0)
+                    .color(theme::TEXT_WEAK),
+            );
+            ui.add_space(6.0);
+            if ui.button("Tentar novamente").clicked() {
+                actions.push(UserAction::RefreshRooms);
+            }
+        }
+        None => {}
     }
 
     let room_count = view.rooms.len();
@@ -145,6 +185,7 @@ pub(super) fn rooms_list(
                                 name,
                                 *voice,
                                 speaking,
+                                depth,
                                 volume_target,
                                 OccupantAdminCtx {
                                     is_admin: view.is_admin,
@@ -179,9 +220,10 @@ fn room_row(
     let rect = full.with_min_x(full.left() + indent);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().clone();
+        let hovered = ui.ctx().dragged_id().is_none() && ui.rect_contains_pointer(rect);
         let bg = if is_current {
             theme::ACTIVE_ROOM_BG
-        } else if response.hovered() {
+        } else if hovered {
             theme::CONTROL
         } else {
             Color32::TRANSPARENT
@@ -213,6 +255,12 @@ fn room_row(
                 Vec2::splat(13.0),
             );
             icons::padlock(&painter, icon, count_color);
+            let lock_resp = ui.interact(
+                icon.expand(4.0),
+                response.id.with("padlock"),
+                Sense::hover(),
+            );
+            lock_resp.on_hover_text("Sala protegida por senha");
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
             ui.set_clip_rect(left_rect);
@@ -245,11 +293,16 @@ struct OccupantAdminCtx<'a> {
 
 const VOICE_ICON_SIZE: f32 = 13.0;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "egui row renderer takes occupant voice state, depth, menu target and actions directly"
+)]
 fn occupant_row(
     ui: &mut egui::Ui,
     name: &str,
     voice: VoiceState,
     speaking: bool,
+    depth: u8,
     volume_target: Option<(&ParticipantView, u16)>,
     admin: OccupantAdminCtx<'_>,
     actions: &mut Vec<UserAction>,
@@ -264,6 +317,19 @@ fn occupant_row(
         ui.cursor().min,
         Vec2::new(ui.available_width(), ui.spacing().interact_size.y),
     );
+    let menu_open = volume_target.is_some_and(|(participant, _)| {
+        is_volume_menu_open(ui.ctx(), VolumeMenuScope::Sidebar, &participant.identity)
+    });
+    let highlight_rect = row_rect.with_min_x(row_rect.left() + f32::from(depth) * CHILD_INDENT);
+    let row_hovered = interactive
+        && (menu_open
+            || (ui.ctx().dragged_id().is_none() && ui.rect_contains_pointer(highlight_rect)));
+    if row_hovered && ui.is_rect_visible(highlight_rect) {
+        ui.painter()
+            .rect_filled(highlight_rect, CornerRadius::same(6), theme::CONTROL);
+    }
+
+    let mut trigger_resp = None;
     let row_response = ui
         .scope_builder(
             egui::UiBuilder::new()
@@ -272,7 +338,7 @@ fn occupant_row(
                 .sense(sense),
             |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.add_space(20.0);
+                ui.add_space(occupant_indent(depth));
                 let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                 let dot_color = if speaking {
                     theme::SPEAKING
@@ -291,7 +357,9 @@ fn occupant_row(
                 let icon_count = u8::from(voice.muted) + u8::from(voice.deafened);
                 let icons_width = f32::from(icon_count) * (VOICE_ICON_SIZE + 4.0);
                 let badge_width = if volume_badge.is_some() { 44.0 } else { 0.0 };
-                let max_name_width = (ui.available_width() - badge_width - icons_width).max(24.0);
+                let trigger_width = if row_hovered { 24.0 } else { 0.0 };
+                let max_name_width =
+                    (ui.available_width() - badge_width - icons_width - trigger_width).max(24.0);
                 ui.scope(|ui| {
                     ui.set_max_width(max_name_width);
                     let mut label =
@@ -317,6 +385,16 @@ fn occupant_row(
                     icons::headphones(ui.painter(), rect, theme::TEXT_WEAK, true);
                     response.on_hover_text("Fone desligado");
                 }
+                if row_hovered {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        trigger_resp = Some(menu_trigger_button(
+                            ui,
+                            Vec2::new(20.0, 22.0),
+                            menu_open,
+                            true,
+                        ));
+                    });
+                }
             },
         )
         .response;
@@ -335,9 +413,11 @@ fn occupant_row(
                 is_sharing,
                 current_room: admin.current_room,
                 rooms: admin.rooms,
+                trigger_response: trigger_resp.as_ref(),
             },
             actions,
         );
+        row_response.on_hover_text(VOLUME_MENU_TOOLTIP);
     }
 }
 
@@ -568,5 +648,26 @@ mod tests {
 
         let single_remote = vec![participant("id-ana-1", "Ana")];
         assert!(occupant_volume_target(true, "Ana", &summary, &single_remote, "id-self").is_none());
+    }
+
+    #[test]
+    fn occupant_indent_scales_with_room_depth() {
+        assert_eq!(occupant_indent(0), 20.0);
+        assert_eq!(occupant_indent(1), 36.0);
+        assert_eq!(occupant_indent(2), 52.0);
+    }
+
+    #[test]
+    fn rooms_empty_state_distinguishes_loading_from_server_error() {
+        assert_eq!(rooms_empty_state(false, None), None);
+        assert_eq!(rooms_empty_state(false, Some("erro")), None);
+        assert_eq!(
+            rooms_empty_state(true, None),
+            Some(RoomsEmptyState::Loading)
+        );
+        assert_eq!(
+            rooms_empty_state(true, Some("sem conexão")),
+            Some(RoomsEmptyState::Error)
+        );
     }
 }

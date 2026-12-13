@@ -183,6 +183,7 @@ pub fn gear(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
     painter.circle_stroke(c, r * 0.28, stroke);
 }
 
+#[expect(dead_code, reason = "kept public in icons for compatibility")]
 pub fn temporary_clock(painter: &Painter, rect: Rect, color: Color32) {
     let center = rect.center();
     let radius = rect.width().min(rect.height()) * 0.42;
@@ -244,6 +245,108 @@ pub fn paperclip(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
     painter.line(points, stroke);
 }
 
+pub fn send(painter: &Painter, rect: Rect, color: Color32) {
+    let w = rect.width();
+    let h = rect.height();
+    let left = rect.left() + w * 0.10;
+    let right = rect.right() - w * 0.08;
+    let top = rect.top() + h * 0.16;
+    let bottom = rect.bottom() - h * 0.16;
+    let cy = rect.center().y;
+    let tip = Pos2::new(right, cy);
+    let notch = Pos2::new(left + w * 0.24, cy);
+    let stroke = Stroke::new(1.6, color);
+    let outline = vec![
+        Pos2::new(left, top),
+        tip,
+        Pos2::new(left, bottom),
+        notch,
+        Pos2::new(left, top),
+    ];
+    painter.line(outline, stroke);
+    painter.line_segment([notch, tip], stroke);
+}
+
+fn button_interaction(ui: &egui::Ui, response: &Response) -> (bool, bool, bool) {
+    let enabled = ui.is_enabled();
+    let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    (enabled, hovered, pressed)
+}
+
+fn accent_icon_colors(
+    active: bool,
+    enabled: bool,
+    hovered: bool,
+    pressed: bool,
+    visuals: &egui::Visuals,
+) -> (Color32, Color32, Color32) {
+    let (bg, border, fg) = if active {
+        if pressed {
+            (
+                Color32::from_rgb(0x10, 0x22, 0x1A),
+                theme::ACCENT_TEXT,
+                theme::ACCENT_TEXT,
+            )
+        } else if hovered {
+            (
+                Color32::from_rgb(0x1B, 0x38, 0x2B),
+                theme::ACCENT,
+                theme::ACCENT_TEXT,
+            )
+        } else {
+            (theme::ACTIVE_ROOM_BG, theme::ACCENT, theme::ACCENT_TEXT)
+        }
+    } else if pressed {
+        (theme::CONTROL_PRESSED, theme::ACCENT, theme::TEXT)
+    } else if hovered {
+        (theme::CONTROL_HOVER, theme::BORDER_HOVER, theme::TEXT)
+    } else {
+        (theme::CONTROL, theme::BORDER, theme::TEXT_WEAK)
+    };
+    if enabled {
+        (bg, border, fg)
+    } else {
+        (bg, visuals.disable(border), visuals.disable(fg))
+    }
+}
+
+fn icon_button_colors(
+    off: bool,
+    enabled: bool,
+    hovered: bool,
+    pressed: bool,
+    visuals: &egui::Visuals,
+) -> (Color32, Color32, Color32) {
+    let (bg, border, fg) = if off {
+        if pressed {
+            (theme::ERROR_PRESSED_BG, theme::ERROR, theme::ERROR)
+        } else if hovered {
+            (
+                theme::ERROR_HOVER_BG,
+                theme::ERROR_HOVER_BORDER,
+                theme::ERROR,
+            )
+        } else {
+            (theme::ERROR_BG, theme::ERROR_BORDER, theme::ERROR)
+        }
+    } else if pressed {
+        (theme::CONTROL_PRESSED, theme::ACCENT, theme::TEXT)
+    } else if hovered {
+        (theme::CONTROL_HOVER, theme::BORDER_HOVER, theme::TEXT)
+    } else {
+        (theme::CONTROL, theme::BORDER, theme::TEXT)
+    };
+    if enabled {
+        (bg, border, fg)
+    } else {
+        (bg, visuals.disable(border), visuals.disable(fg))
+    }
+}
+
 pub fn accent_icon_button(
     ui: &mut egui::Ui,
     size: f32,
@@ -252,23 +355,9 @@ pub fn accent_icon_button(
     tooltip: &str,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let (enabled, hovered, pressed) = button_interaction(ui, &response);
     if ui.is_rect_visible(rect) {
-        let hovered = ui.is_enabled() && response.hovered();
-        let (bg, border, fg) = if active {
-            let bg = if hovered {
-                theme::CONTROL_HOVER
-            } else {
-                theme::ACTIVE_ROOM_BG
-            };
-            (bg, theme::ACCENT, theme::ACCENT_TEXT)
-        } else {
-            let bg = if hovered {
-                theme::CONTROL_HOVER
-            } else {
-                theme::CONTROL
-            };
-            (bg, theme::BORDER, theme::TEXT_WEAK)
-        };
+        let (bg, border, fg) = accent_icon_colors(active, enabled, hovered, pressed, ui.visuals());
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::same(6), bg);
         painter.rect_stroke(
@@ -291,15 +380,9 @@ pub fn icon_button(
     tooltip: &str,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let (enabled, hovered, pressed) = button_interaction(ui, &response);
     if ui.is_rect_visible(rect) {
-        let hovered = ui.is_enabled() && response.hovered();
-        let (bg, border, fg) = if off {
-            (theme::ERROR_BG, theme::ERROR_BORDER, theme::ERROR)
-        } else if hovered {
-            (theme::CONTROL_HOVER, theme::BORDER, theme::TEXT)
-        } else {
-            (theme::CONTROL, theme::BORDER, theme::TEXT)
-        };
+        let (bg, border, fg) = icon_button_colors(off, enabled, hovered, pressed, ui.visuals());
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::same(8), bg);
         painter.rect_stroke(
@@ -312,4 +395,47 @@ pub fn icon_button(
         icon(painter, icon_rect, fg, off);
     }
     response.on_hover_text(tooltip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_button_colors_change_on_hover_and_press_including_off_state() {
+        let visuals = egui::Visuals::dark();
+
+        let idle_on = icon_button_colors(false, true, false, false, &visuals);
+        let hover_on = icon_button_colors(false, true, true, false, &visuals);
+        let press_on = icon_button_colors(false, true, true, true, &visuals);
+        assert_ne!(idle_on, hover_on);
+        assert_ne!(hover_on, press_on);
+
+        let idle_off = icon_button_colors(true, true, false, false, &visuals);
+        let hover_off = icon_button_colors(true, true, true, false, &visuals);
+        let press_off = icon_button_colors(true, true, true, true, &visuals);
+        assert_ne!(idle_off, hover_off);
+        assert_ne!(hover_off, press_off);
+
+        let disabled = icon_button_colors(false, false, false, false, &visuals);
+        assert_ne!(disabled, idle_on);
+    }
+
+    #[test]
+    fn accent_icon_button_colors_change_on_hover_press_and_active() {
+        let visuals = egui::Visuals::dark();
+
+        let idle_inactive = accent_icon_colors(false, true, false, false, &visuals);
+        let hover_inactive = accent_icon_colors(false, true, true, false, &visuals);
+        let press_inactive = accent_icon_colors(false, true, true, true, &visuals);
+        assert_ne!(idle_inactive, hover_inactive);
+        assert_ne!(hover_inactive, press_inactive);
+
+        let idle_active = accent_icon_colors(true, true, false, false, &visuals);
+        let hover_active = accent_icon_colors(true, true, true, false, &visuals);
+        let press_active = accent_icon_colors(true, true, true, true, &visuals);
+        assert_ne!(idle_active, idle_inactive);
+        assert_ne!(idle_active, hover_active);
+        assert_ne!(hover_active, press_active);
+    }
 }

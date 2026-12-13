@@ -7,8 +7,9 @@ use std::sync::Arc;
 #[cfg(windows)]
 use eframe::egui;
 #[cfg(windows)]
-use zenha_core::win_platform::tray::{WinTray, WinTrayEvent};
+use zenha_core::win_platform::tray::{WinTray, WinTrayEvent, WinTrayVoiceState};
 
+use crate::state::TrayVoiceState;
 use crate::views::webhook_summary::Summary;
 
 #[cfg(any(windows, test))]
@@ -74,11 +75,31 @@ pub fn gc_notification(summary: &Summary) -> TrayNotification {
     }
 }
 
+pub fn tray_tooltip(state: Option<&TrayVoiceState>) -> String {
+    let Some(state) = state else {
+        return crate::APP_NAME.to_owned();
+    };
+    let room = state.room_title.trim();
+    let base = if room.is_empty() {
+        crate::APP_NAME.to_owned()
+    } else {
+        format!("{} — {room}", crate::APP_NAME)
+    };
+    if state.deafened {
+        format!("{base} (áudio desligado)")
+    } else if state.muted {
+        format!("{base} (microfone desligado)")
+    } else {
+        base
+    }
+}
+
 #[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     Open,
     ToggleMute,
+    ToggleDeafen,
     NotificationClicked,
     Quit,
 }
@@ -86,7 +107,7 @@ pub enum TrayAction {
 #[cfg(windows)]
 pub struct Tray {
     inner: WinTray,
-    applied: Option<Option<bool>>,
+    applied_voice: Option<Option<TrayVoiceState>>,
 }
 
 #[cfg(windows)]
@@ -111,7 +132,7 @@ impl Tray {
         };
         Some(Self {
             inner,
-            applied: Some(None),
+            applied_voice: Some(None),
         })
     }
 
@@ -121,8 +142,12 @@ impl Tray {
             let action = match event {
                 WinTrayEvent::Open => TrayAction::Open,
                 WinTrayEvent::ToggleMute => {
-                    self.applied = None;
+                    self.applied_voice = None;
                     TrayAction::ToggleMute
+                }
+                WinTrayEvent::ToggleDeafen => {
+                    self.applied_voice = None;
+                    TrayAction::ToggleDeafen
                 }
                 WinTrayEvent::NotificationClicked => TrayAction::NotificationClicked,
                 WinTrayEvent::Quit => TrayAction::Quit,
@@ -132,17 +157,17 @@ impl Tray {
         out
     }
 
-    pub fn sync(&mut self, muted: Option<bool>) {
-        if self.applied == Some(muted) {
+    pub fn sync_state(&mut self, state: Option<TrayVoiceState>) {
+        if self.applied_voice == Some(state.clone()) {
             return;
         }
-        let tooltip = if muted == Some(true) {
-            format!("{} (microfone desligado)", crate::APP_NAME)
-        } else {
-            crate::APP_NAME.to_owned()
-        };
-        self.inner.set_state(muted, &tooltip);
-        self.applied = Some(muted);
+        let tooltip = tray_tooltip(state.as_ref());
+        let voice = state.as_ref().map(|s| WinTrayVoiceState {
+            muted: s.muted,
+            deafened: s.deafened,
+        });
+        self.inner.set_voice_state(voice, &tooltip);
+        self.applied_voice = Some(state);
     }
 
     pub fn notify(&self, title: &str, text: &str) {
@@ -332,5 +357,42 @@ mod tests {
             }
         );
         assert!(!lobby.contains("secret"));
+    }
+
+    #[test]
+    fn tray_tooltip_formats_room_and_voice_states() {
+        assert_eq!(tray_tooltip(None), "Zenha");
+        assert_eq!(
+            tray_tooltip(Some(&TrayVoiceState {
+                muted: false,
+                deafened: false,
+                room_title: "Geral".to_owned(),
+            })),
+            "Zenha — Geral"
+        );
+        assert_eq!(
+            tray_tooltip(Some(&TrayVoiceState {
+                muted: true,
+                deafened: false,
+                room_title: "Geral".to_owned(),
+            })),
+            "Zenha — Geral (microfone desligado)"
+        );
+        assert_eq!(
+            tray_tooltip(Some(&TrayVoiceState {
+                muted: true,
+                deafened: true,
+                room_title: "Geral".to_owned(),
+            })),
+            "Zenha — Geral (áudio desligado)"
+        );
+        assert_eq!(
+            tray_tooltip(Some(&TrayVoiceState {
+                muted: true,
+                deafened: true,
+                room_title: "   ".to_owned(),
+            })),
+            "Zenha (áudio desligado)"
+        );
     }
 }

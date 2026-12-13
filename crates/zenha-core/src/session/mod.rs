@@ -161,6 +161,7 @@ impl Session {
             Command::StopScreenShare => self.stop_share().await,
             Command::WatchScreenShare { identity } => self.watch(identity).await,
             Command::StopWatching => self.stop_watch().await,
+            Command::SetMicMeter(enabled) => self.backend.set_mic_meter(enabled),
             Command::SetUiVisible(visible) => self.backend.set_ui_visible(visible),
             Command::PlayCue(cue) => self.backend.play_cue(cue),
             Command::AdminLogin { password } => self.admin_login(password).await,

@@ -417,6 +417,7 @@ fn demo_session_emits_mic_levels_while_in_room_and_stops_on_leave() {
         ..DemoDelays::instant()
     });
     session.send(UiCommand::SetNoiseGate(Some(-45)));
+    session.send(UiCommand::SetMicMeter(true));
     session.send(UiCommand::Join {
         room: "geral".to_owned(),
     });
@@ -448,6 +449,31 @@ fn demo_session_emits_mic_levels_while_in_room_and_stops_on_leave() {
     );
     std::thread::sleep(Duration::from_millis(5));
     assert!(drain(&mut session).is_empty());
+}
+
+#[test]
+fn demo_mic_levels_only_flow_while_the_meter_is_on() {
+    let mut session = DemoSession::with_delays(DemoDelays {
+        mic_level: Duration::from_millis(1),
+        ..DemoDelays::instant()
+    });
+    let is_level =
+        |events: Vec<UiEvent>| events.iter().any(|e| matches!(e, UiEvent::MicLevel { .. }));
+    session.send(UiCommand::Join {
+        room: "geral".to_owned(),
+    });
+    drain(&mut session);
+    std::thread::sleep(Duration::from_millis(10));
+    assert!(!is_level(drain(&mut session)));
+
+    session.send(UiCommand::SetMicMeter(true));
+    std::thread::sleep(Duration::from_millis(10));
+    assert!(is_level(drain(&mut session)));
+
+    session.send(UiCommand::SetMicMeter(false));
+    drain(&mut session);
+    std::thread::sleep(Duration::from_millis(10));
+    assert!(!is_level(drain(&mut session)));
 }
 
 #[test]

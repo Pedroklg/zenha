@@ -16,6 +16,16 @@ use footer::{update_footer, user_footer};
 use rooms::{RoomsListView, rooms_list};
 
 const SIDEBAR_WIDTH: f32 = 256.0;
+const COMPACT_SIDEBAR_WIDTH: f32 = 216.0;
+const COMPACT_SIDEBAR_BREAKPOINT: f32 = 860.0;
+
+pub(crate) fn sidebar_width_for_window(window_width: f32) -> f32 {
+    if window_width < COMPACT_SIDEBAR_BREAKPOINT {
+        COMPACT_SIDEBAR_WIDTH
+    } else {
+        SIDEBAR_WIDTH
+    }
+}
 
 pub(super) struct SidebarUser<'a> {
     pub(super) identity: &'a str,
@@ -35,13 +45,16 @@ pub(super) struct SidebarArgs<'a> {
     pub(super) share: Option<&'a ShareState>,
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
+    pub(super) rooms_error: Option<&'a str>,
     pub(super) server_host: &'a str,
     pub(super) update_banner: Option<&'a UpdateBanner>,
     pub(super) is_admin: bool,
 }
 pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Vec<UserAction>) {
+    let sidebar_width = sidebar_width_for_window(ui.max_rect().width());
+    let compact = sidebar_width < SIDEBAR_WIDTH;
     egui::Panel::left("rooms_panel")
-        .exact_size(SIDEBAR_WIDTH)
+        .exact_size(sidebar_width)
         .resizable(false)
         .frame(
             egui::Frame::new()
@@ -66,10 +79,13 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                                 .color(theme::TEXT),
                         );
                         if !args.server_host.is_empty() {
-                            ui.label(
-                                RichText::new(args.server_host)
-                                    .size(12.0)
-                                    .color(theme::TEXT_WEAK),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(args.server_host)
+                                        .size(12.0)
+                                        .color(theme::TEXT_WEAK),
+                                )
+                                .truncate(),
                             );
                         }
                     });
@@ -79,16 +95,21 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                         .hline(full.x_range(), bottom, Stroke::new(1.0, theme::BORDER));
                 });
 
+            let footer_margin = if compact {
+                Margin::symmetric(10, 10)
+            } else {
+                Margin::same(12)
+            };
             egui::Panel::bottom("sidebar_user_footer")
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
                         .fill(theme::PANEL_DARK)
-                        .inner_margin(Margin::same(12)),
+                        .inner_margin(footer_margin),
                 )
                 .show(ui, |ui| {
                     let full = ui.clip_rect();
-                    let top = ui.max_rect().top() - 12.0;
+                    let top = ui.max_rect().top() - f32::from(footer_margin.top);
                     ui.painter()
                         .hline(full.x_range(), top, Stroke::new(1.0, theme::BORDER));
                     user_footer(ui, args.user, actions);
@@ -114,6 +135,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                             share: args.share,
                             participant_volumes: args.participant_volumes,
                             rooms: args.rooms,
+                            rooms_error: args.rooms_error,
                             is_admin: args.is_admin,
                         },
                         actions,

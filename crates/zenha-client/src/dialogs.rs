@@ -2,14 +2,14 @@
 
 use std::path::PathBuf;
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub fn pick_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Enviar arquivo")
         .pick_file()
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub fn pick_avatar() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Escolher foto")
@@ -17,7 +17,7 @@ pub fn pick_avatar() -> Option<PathBuf> {
         .pick_file()
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub fn pick_save_path(name: &str) -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Salvar arquivo")
@@ -75,17 +75,17 @@ pub fn reveal_file(_path: &std::path::Path) {}
 #[cfg(not(windows))]
 pub fn open_with_shell(_url: &str) {}
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 pub fn pick_file() -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 pub fn pick_avatar() -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 pub fn pick_save_path(_name: &str) -> Option<PathBuf> {
     None
 }

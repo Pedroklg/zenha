@@ -91,6 +91,7 @@ fn run(launch: cli::LaunchArgs) -> anyhow::Result<()> {
         .as_deref()
         .map(platform::settings::load)
         .unwrap_or_default();
+    let saved_window = (!demo_flag).then_some(settings.window).flatten();
     let (settings_path, saved_password) = if demo_flag {
         settings.client_id = demo::SELF_IDENTITY.to_owned();
         settings.display_name = demo::SELF_NAME.to_owned();
@@ -137,7 +138,7 @@ fn run(launch: cli::LaunchArgs) -> anyhow::Result<()> {
 
     #[cfg_attr(not(windows), expect(unused_mut))]
     let mut options = eframe::NativeOptions {
-        viewport: window_viewport(),
+        viewport: window_viewport(saved_window),
         ..Default::default()
     };
     // Vulkan/GL adapter enumeration can spin forever on old hybrid-GPU drivers; DX12 always has WARP.
@@ -145,12 +146,20 @@ fn run(launch: cli::LaunchArgs) -> anyhow::Result<()> {
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
         setup.instance_descriptor.backends =
             eframe::wgpu::Backends::from_env().unwrap_or(eframe::wgpu::Backends::DX12);
+        // The default `Performance` hint commits 64 MiB upload blocks; egui's uploads are tiny.
+        let base = std::sync::Arc::clone(&setup.device_descriptor);
+        setup.device_descriptor =
+            std::sync::Arc::new(move |adapter| eframe::wgpu::DeviceDescriptor {
+                memory_hints: eframe::wgpu::MemoryHints::MemoryUsage,
+                ..base(adapter)
+            });
     }
 
     eframe::run_native(
         APP_NAME,
         options,
         Box::new(move |cc| {
+            apply_startup_window_geometry(cc, &mut settings, saved_window);
             Ok(Box::new(app::App::new(
                 &cc.egui_ctx,
                 &settings,
@@ -166,15 +175,92 @@ fn run(launch: cli::LaunchArgs) -> anyhow::Result<()> {
     .map_err(|err| anyhow::anyhow!("could not start the window: {err}"))
 }
 
-fn window_viewport() -> egui::ViewportBuilder {
-    let viewport = egui::ViewportBuilder::default()
-        .with_inner_size([960.0, 600.0])
-        .with_min_inner_size([640.0, 400.0]);
+fn window_viewport(saved: Option<platform::settings::WindowGeometry>) -> egui::ViewportBuilder {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([
+            platform::settings::DEFAULT_WINDOW_WIDTH as f32,
+            platform::settings::DEFAULT_WINDOW_HEIGHT as f32,
+        ])
+        .with_min_inner_size([
+            platform::settings::MIN_WINDOW_WIDTH as f32,
+            platform::settings::MIN_WINDOW_HEIGHT as f32,
+        ]);
+    if let Some(geom) = saved {
+        let w = geom.width.max(platform::settings::MIN_WINDOW_WIDTH) as f32;
+        let h = geom.height.max(platform::settings::MIN_WINDOW_HEIGHT) as f32;
+        viewport = viewport
+            .with_inner_size([w, h])
+            .with_position([geom.x as f32, geom.y as f32]);
+    }
     match eframe::icon_data::from_png_bytes(theme::APP_ICON_PNG) {
         Ok(icon) => viewport.with_icon(icon),
         Err(err) => {
             tracing::warn!(%err, "could not decode window icon");
             viewport
+        }
+    }
+}
+
+fn apply_startup_window_geometry(
+    cc: &eframe::CreationContext<'_>,
+    settings: &mut platform::settings::Settings,
+    saved_window: Option<platform::settings::WindowGeometry>,
+) {
+    let Some(saved) = saved_window else {
+        return;
+    };
+    let Some(window) = cc.winit_window() else {
+        return;
+    };
+    let primary = window
+        .primary_monitor()
+        .map(|m| platform::settings::MonitorBounds {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width,
+            height: m.size().height,
+            scale_factor: m.scale_factor() as f32,
+        });
+    let monitors: Vec<platform::settings::MonitorBounds> = window
+        .available_monitors()
+        .map(|m| platform::settings::MonitorBounds {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width,
+            height: m.size().height,
+            scale_factor: m.scale_factor() as f32,
+        })
+        .collect();
+    let window_scale = (window.scale_factor() as f32).max(0.1);
+    match platform::settings::restore_window_geometry(Some(saved), &monitors) {
+        Some(geom) => {
+            settings.window = Some(geom);
+            let pos = egui::pos2(geom.x as f32 / window_scale, geom.y as f32 / window_scale);
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+            if geom.maximized {
+                cc.egui_ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
+        }
+        None => {
+            tracing::info!("saved window geometry is outside all monitors, using defaults");
+            settings.window = None;
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                    platform::settings::DEFAULT_WINDOW_WIDTH as f32,
+                    platform::settings::DEFAULT_WINDOW_HEIGHT as f32,
+                )));
+            if let Some(target) = primary.or_else(|| monitors.first().copied()) {
+                let (cx, cy) = platform::settings::centered_default_position(target);
+                cc.egui_ctx
+                    .send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                        cx as f32 / window_scale,
+                        cy as f32 / window_scale,
+                    )));
+            }
         }
     }
 }

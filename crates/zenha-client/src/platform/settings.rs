@@ -8,6 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 
+use crate::ui_model::SharePresetView;
+
 const APP_DIR: &str = "zenha";
 const LEGACY_APP_DIR: &str = "voice-rooms";
 const FILE_NAME: &str = "settings.json";
@@ -61,6 +63,105 @@ impl VoiceMode {
 
 /// Default noise gate: cuts what is not voice between words in the own capture modes.
 pub const DEFAULT_NOISE_GATE_DB: i8 = -45;
+pub const DEFAULT_WINDOW_WIDTH: u32 = 960;
+pub const DEFAULT_WINDOW_HEIGHT: u32 = 600;
+pub const MIN_WINDOW_WIDTH: u32 = 800;
+pub const MIN_WINDOW_HEIGHT: u32 = 440;
+
+const MIN_VISIBLE_PX_X: i64 = 100;
+const MIN_VISIBLE_PX_Y: i64 = 40;
+
+/// Last main window geometry (`x`, `y` in physical desktop pixels, size in logical points).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+impl Default for WindowGeometry {
+    fn default() -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width: DEFAULT_WINDOW_WIDTH,
+            height: DEFAULT_WINDOW_HEIGHT,
+            maximized: false,
+        }
+    }
+}
+
+/// Connected monitor rectangle in physical desktop pixels and DPI scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MonitorBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f32,
+}
+
+/// Validates a saved [`WindowGeometry`] against the currently connected monitors, returning `None`
+/// when it is invalid or outside every monitor so callers fall back to defaults.
+pub fn restore_window_geometry(
+    saved: Option<WindowGeometry>,
+    monitors: &[MonitorBounds],
+) -> Option<WindowGeometry> {
+    let mut geom = saved?;
+    if geom.width < MIN_WINDOW_WIDTH / 2 || geom.height < MIN_WINDOW_HEIGHT / 2 {
+        return None;
+    }
+    geom.width = geom.width.max(MIN_WINDOW_WIDTH);
+    geom.height = geom.height.max(MIN_WINDOW_HEIGHT);
+    if monitors.is_empty() {
+        return Some(geom);
+    }
+    let visible = monitors.iter().any(|monitor| {
+        let scale = if monitor.scale_factor.is_finite() && monitor.scale_factor > 0.0 {
+            f64::from(monitor.scale_factor)
+        } else {
+            1.0
+        };
+        let win_w = (f64::from(geom.width.min(16_384)) * scale).round() as i64;
+        let win_h = (f64::from(geom.height.min(16_384)) * scale).round() as i64;
+        let win_left = i64::from(geom.x);
+        let win_top = i64::from(geom.y);
+        let win_right = win_left.saturating_add(win_w);
+        let win_bottom = win_top.saturating_add(win_h);
+
+        let mon_left = i64::from(monitor.x);
+        let mon_top = i64::from(monitor.y);
+        let mon_right = mon_left.saturating_add(i64::from(monitor.width));
+        let mon_bottom = mon_top.saturating_add(i64::from(monitor.height));
+
+        let overlap_w = win_right.min(mon_right) - win_left.max(mon_left);
+        let overlap_h = win_bottom.min(mon_bottom) - win_top.max(mon_top);
+        let req_w = MIN_VISIBLE_PX_X.min(win_w);
+        let req_h = MIN_VISIBLE_PX_Y.min(win_h);
+        overlap_w >= req_w && overlap_h >= req_h
+    });
+    visible.then_some(geom)
+}
+
+/// Top-left position (physical pixels) that centers the default window size on `monitor`.
+pub fn centered_default_position(monitor: MonitorBounds) -> (i32, i32) {
+    let scale = if monitor.scale_factor.is_finite() && monitor.scale_factor > 0.0 {
+        f64::from(monitor.scale_factor)
+    } else {
+        1.0
+    };
+    let default_w = (f64::from(DEFAULT_WINDOW_WIDTH) * scale).round() as i64;
+    let default_h = (f64::from(DEFAULT_WINDOW_HEIGHT) * scale).round() as i64;
+    let x = i64::from(monitor.x) + ((i64::from(monitor.width) - default_w) / 2).max(0);
+    let y = i64::from(monitor.y) + ((i64::from(monitor.height) - default_h) / 2).max(0);
+    (
+        i32::try_from(x).unwrap_or(monitor.x),
+        i32::try_from(y).unwrap_or(monitor.y),
+    )
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -95,6 +196,12 @@ pub struct Settings {
     pub avatar_version: Option<String>,
     /// Keys of already-unlocked password-protected rooms, by server and room.
     pub room_keys: RoomKeys,
+    /// Whether the in-room chat side panel starts open.
+    pub chat_open: bool,
+    /// Last quality preset picked in the screen-share picker.
+    pub share_preset: SharePresetView,
+    /// Last position and size of the main window.
+    pub window: Option<WindowGeometry>,
 }
 
 /// Access keys for password-protected rooms, by server and room; never stores the password.
@@ -164,6 +271,9 @@ impl Default for Settings {
             dismissed_update_version: None,
             avatar_version: None,
             room_keys: RoomKeys::default(),
+            chat_open: true,
+            share_preset: SharePresetView::default(),
+            window: None,
         }
     }
 }
@@ -383,6 +493,15 @@ mod tests {
             dismissed_update_version: Some("0.2.0".to_owned()),
             avatar_version: Some("0123456789abcdef".to_owned()),
             room_keys: RoomKeys::default(),
+            chat_open: false,
+            share_preset: SharePresetView::P720F30,
+            window: Some(WindowGeometry {
+                x: 120,
+                y: 80,
+                width: 1120,
+                height: 700,
+                maximized: true,
+            }),
         };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path), settings);
@@ -735,5 +854,84 @@ mod tests {
                 .for_server("https://voz.exemplo")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn old_settings_without_ui_layout_fields_use_defaults() {
+        let parsed: Settings = serde_json::from_str("{}").unwrap();
+        assert!(parsed.chat_open);
+        assert_eq!(parsed.share_preset, SharePresetView::P1080F60);
+        assert_eq!(parsed.window, None);
+    }
+
+    #[test]
+    fn restore_window_geometry_keeps_visible_and_falls_back_when_off_monitors() {
+        let primary = MonitorBounds {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale_factor: 1.0,
+        };
+        let secondary = MonitorBounds {
+            x: 1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale_factor: 1.5,
+        };
+        let on_secondary = WindowGeometry {
+            x: 2050,
+            y: 120,
+            width: 1024,
+            height: 680,
+            maximized: false,
+        };
+
+        assert_eq!(
+            restore_window_geometry(Some(on_secondary), &[primary, secondary]),
+            Some(on_secondary)
+        );
+        // Secondary monitor disconnected -> falls back to defaults (`None`).
+        assert_eq!(
+            restore_window_geometry(Some(on_secondary), &[primary]),
+            None
+        );
+        assert_eq!(
+            restore_window_geometry(
+                Some(WindowGeometry {
+                    x: -32000,
+                    y: -32000,
+                    ..on_secondary
+                }),
+                &[primary]
+            ),
+            None
+        );
+        // Only a tiny 5px sliver visible on primary -> unreachable, falls back.
+        assert_eq!(
+            restore_window_geometry(
+                Some(WindowGeometry {
+                    x: 1915,
+                    y: 100,
+                    ..on_secondary
+                }),
+                &[primary]
+            ),
+            None
+        );
+        // Zero/corrupt dimensions are rejected.
+        assert_eq!(
+            restore_window_geometry(
+                Some(WindowGeometry {
+                    width: 0,
+                    height: 0,
+                    ..on_secondary
+                }),
+                &[primary, secondary]
+            ),
+            None
+        );
+        assert_eq!(centered_default_position(primary), (480, 240));
     }
 }

@@ -93,11 +93,14 @@ pub(super) fn noise_gate(
                 } else {
                     theme::INACTIVE_DOT
                 };
-                ui.add(
+                let bar_resp = ui.add(
                     egui::ProgressBar::new(meter_fraction(level_db))
                         .desired_width(GATE_CONTROL_WIDTH)
                         .fill(color),
                 );
+                if enabled {
+                    paint_threshold_marker(ui, bar_resp.rect, value);
+                }
                 db_value_cell(ui, level_db, true);
                 ui.end_row();
             }
@@ -123,6 +126,22 @@ fn db_value_cell(ui: &mut egui::Ui, db: i8, enabled: bool) {
             ui.label(RichText::new(format!("{db} dB")).monospace().color(color));
         },
     );
+}
+
+fn paint_threshold_marker(ui: &egui::Ui, rect: egui::Rect, threshold_db: i8) {
+    let x = threshold_marker_x(rect, threshold_db);
+    let y_range = egui::Rangef::new(rect.top() - 2.0, rect.bottom() + 2.0);
+    ui.painter()
+        .vline(x, y_range, egui::Stroke::new(2.0, theme::TEXT));
+}
+
+pub(super) fn threshold_marker_x(rect: egui::Rect, threshold_db: i8) -> f32 {
+    let raw = rect.left() + meter_fraction(threshold_db) * rect.width();
+    if rect.width() >= 2.0 {
+        raw.clamp(rect.left() + 1.0, rect.right() - 1.0)
+    } else {
+        raw
+    }
 }
 
 pub(super) fn meter_fraction(level_db: i8) -> f32 {

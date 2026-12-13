@@ -3,6 +3,7 @@
 pub mod credentials;
 pub mod foreground;
 pub mod hotkeys;
+pub mod memory;
 pub mod tray;
 
 pub(crate) fn to_wide_null(s: &str) -> Vec<u16> {

@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 
-use crate::state::{LoginForm, OnboardingState, UserAction};
+use crate::state::{LoginErrors, LoginForm, OnboardingState, UserAction};
 use crate::theme;
 
 const CARD_WIDTH: f32 = 420.0;
@@ -43,8 +43,7 @@ pub fn show(
                                         ui,
                                         form,
                                         onboarding,
-                                        &errors.display_name,
-                                        &errors.server_url,
+                                        &errors,
                                         show_password,
                                         valid,
                                         &mut actions,
@@ -63,16 +62,11 @@ pub fn show(
     actions
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "egui view renders form inputs and callback state directly"
-)]
 fn card_contents(
     ui: &mut egui::Ui,
     form: &mut LoginForm,
     onboarding: &mut OnboardingState,
-    name_error: &Option<String>,
-    server_error: &Option<String>,
+    errors: &LoginErrors,
     show_password: bool,
     valid: bool,
     actions: &mut Vec<UserAction>,
@@ -95,7 +89,7 @@ fn card_contents(
     );
     submitted |= enter_pressed(ui, &name_resp);
     if !form.display_name.is_empty()
-        && let Some(err) = name_error
+        && let Some(err) = &errors.display_name
     {
         ui.small(RichText::new(err).color(theme::ERROR));
     }
@@ -110,7 +104,7 @@ fn card_contents(
     );
     submitted |= enter_pressed(ui, &server_resp);
     if !form.server_url.is_empty()
-        && let Some(err) = server_error
+        && let Some(err) = &errors.server_url
     {
         ui.small(RichText::new(err).color(theme::ERROR));
     }
@@ -134,32 +128,74 @@ fn card_contents(
             ui.add_space(8.0);
         }
         field_label(ui, "Senha do servidor");
-        let pwd_resp = ui.add(
-            egui::TextEdit::singleline(&mut form.invite_code)
-                .password(true)
-                .desired_width(width)
-                .margin(Margin::symmetric(14, 10)),
-        );
-        submitted |= enter_pressed(ui, &pwd_resp);
+        let toggle_label = if onboarding.password_visible {
+            "Ocultar"
+        } else {
+            "Mostrar"
+        };
+        let toggle_w = 72.0;
+        let spacing = ui.spacing().item_spacing.x;
+        let input_w = (width - toggle_w - spacing).max(120.0);
+        let pwd_resp = ui.horizontal(|ui| {
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut form.invite_code)
+                    .password(!onboarding.password_visible)
+                    .desired_width(input_w)
+                    .margin(Margin::symmetric(14, 10)),
+            );
+            let toggle = egui::Button::new(
+                RichText::new(toggle_label)
+                    .size(12.5)
+                    .color(theme::TEXT_SECONDARY),
+            )
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(toggle_w, 38.0));
+            if ui.add(toggle).clicked() {
+                onboarding.password_visible = !onboarding.password_visible;
+            }
+            resp
+        });
+        submitted |= enter_pressed(ui, &pwd_resp.inner);
     }
 
     ui.add_space(20.0);
     let enter_btn = theme::accent_button("Entrar").min_size(Vec2::new(width, 42.0));
-    if ui.add_enabled(valid, enter_btn).clicked() {
+    let enter_resp = theme::add_accent(ui, valid, enter_btn);
+    if enter_resp.clicked() {
         submitted = true;
+    }
+    if let Some(hint) = errors
+        .display_name
+        .as_deref()
+        .or(errors.server_url.as_deref())
+    {
+        enter_resp.on_disabled_hover_text(hint);
     }
 
     ui.add_space(10.0);
-    let paste_btn = egui::Button::new(
-        RichText::new("Colar um link de convite")
-            .font(theme::semibold(13.0))
-            .color(theme::TEXT_SECONDARY),
-    )
-    .fill(Color32::TRANSPARENT)
-    .stroke(Stroke::new(1.0, theme::BORDER))
-    .corner_radius(CornerRadius::same(8))
-    .min_size(Vec2::new(width, 38.0));
-    if ui.add(paste_btn).clicked() {
+    let paste_clicked = ui
+        .scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            widgets.inactive.bg_fill = Color32::TRANSPARENT;
+            widgets.inactive.bg_stroke = Stroke::new(1.0, theme::BORDER);
+            widgets.hovered.weak_bg_fill = theme::CONTROL;
+            widgets.hovered.bg_fill = theme::CONTROL;
+            widgets.hovered.bg_stroke = Stroke::new(1.0, theme::BORDER);
+            widgets.active.weak_bg_fill = theme::CONTROL_HOVER;
+            widgets.active.bg_fill = theme::CONTROL_HOVER;
+            widgets.active.bg_stroke = Stroke::new(1.0, theme::ACCENT);
+            let paste_btn = egui::Button::new(
+                RichText::new("Colar um link de convite")
+                    .font(theme::semibold(13.0))
+                    .color(theme::TEXT_SECONDARY),
+            )
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(width, 38.0));
+            ui.add(paste_btn).clicked()
+        })
+        .inner;
+    if paste_clicked {
         actions.push(UserAction::ToggleInviteLink);
     }
 
@@ -171,6 +207,10 @@ fn card_contents(
                 .desired_width(width)
                 .margin(Margin::symmetric(12, 8)),
         );
+        if onboarding.focus_link {
+            link_resp.request_focus();
+            onboarding.focus_link = false;
+        }
         if link_resp.changed() {
             actions.push(UserAction::PasteInviteLink(onboarding.link_input.clone()));
         }
@@ -189,4 +229,47 @@ fn field_label(ui: &mut egui::Ui, text: &str) {
 
 fn enter_pressed(ui: &egui::Ui, response: &egui::Response) -> bool {
     response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    #[test]
+    fn password_visibility_toggles_and_link_input_gets_focus_when_opened() {
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(640.0, 620.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (form, onboarding): &mut (LoginForm, OnboardingState)| {
+                    theme::install(ui.ctx());
+                    let actions = show(ui, form, onboarding, true);
+                    for action in actions {
+                        if matches!(action, UserAction::ToggleInviteLink) {
+                            onboarding.link_open = !onboarding.link_open;
+                            onboarding.focus_link = onboarding.link_open;
+                        }
+                    }
+                },
+                (LoginForm::default(), OnboardingState::default()),
+            );
+
+        harness.run_steps(2);
+        assert!(!harness.state().1.password_visible);
+        harness.get_by_label("Mostrar").click();
+        harness.run_steps(2);
+        assert!(harness.state().1.password_visible);
+        harness.get_by_label("Ocultar").click();
+        harness.run_steps(2);
+        assert!(!harness.state().1.password_visible);
+
+        harness.get_by_label("Colar um link de convite").click();
+        harness.run_steps(3);
+        assert!(harness.state().1.link_open);
+        assert!(!harness.state().1.focus_link);
+        assert!(harness.ctx.text_edit_focused());
+    }
 }

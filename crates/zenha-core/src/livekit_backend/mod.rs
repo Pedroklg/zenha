@@ -131,6 +131,8 @@ struct Flags {
     stream_attenuation: Arc<AtomicU8>,
     /// Noise gate threshold in dBFS; the zero default means the gate is off.
     noise_gate: Arc<AtomicI8>,
+    /// Whether the microphone reports its level; off until the interface asks.
+    mic_meter: Arc<AtomicBool>,
     /// Output device of the stream sound; `None` is the Windows default.
     stream_output: StdMutex<Option<String>>,
     /// Sound of the screen share being watched.
@@ -500,6 +502,10 @@ impl MediaBackend for LiveKitBackend {
 
     async fn stop_watching(&self) -> Result<(), SessionError> {
         self.stop_watching_share().await
+    }
+
+    fn set_mic_meter(&self, enabled: bool) {
+        self.flags.mic_meter.store(enabled, Ordering::SeqCst);
     }
 
     fn set_ui_visible(&self, visible: bool) {

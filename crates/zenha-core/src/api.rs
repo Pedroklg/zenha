@@ -303,6 +303,8 @@ pub enum Command {
     },
     /// Noise gate threshold in dBFS, from -70 to -20; `None` turns it off.
     SetNoiseGate(Option<i8>),
+    /// Turns the `MicLevel` events on or off; off by default, kept across rooms.
+    SetMicMeter(bool),
     RefreshCaptureTargets,
     /// Stops any capture thumbnail generation in progress.
     CancelCaptureTargets,
@@ -377,6 +379,7 @@ impl fmt::Debug for Command {
                 .field("percent", percent)
                 .finish(),
             Self::SetNoiseGate(db) => f.debug_tuple("SetNoiseGate").field(db).finish(),
+            Self::SetMicMeter(on) => f.debug_tuple("SetMicMeter").field(on).finish(),
             Self::RefreshCaptureTargets => f.write_str("RefreshCaptureTargets"),
             Self::StartScreenShare { target_id, preset } => f
                 .debug_struct("StartScreenShare")

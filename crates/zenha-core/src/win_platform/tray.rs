@@ -25,12 +25,13 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
     DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetCursorPos, GetMessageW, GetWindowLongPtrW, HCURSOR, HICON, ICONINFO, MF_CHECKED, MF_GRAYED,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetWindowLongPtrW, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, UnregisterClassW,
-    WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_NULL, WM_RBUTTONUP, WNDCLASS_STYLES, WNDCLASSEXW, WS_OVERLAPPED,
+    GetCursorPos, GetMessageW, GetWindowLongPtrW, HCURSOR, HICON, ICONINFO, MENU_ITEM_FLAGS,
+    MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSGFLT_ALLOW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+    WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASS_STYLES,
+    WNDCLASSEXW, WS_OVERLAPPED,
 };
 use windows::core::{BOOL, PCWSTR};
 
@@ -43,7 +44,8 @@ const WM_TRAY_NOTIFY: u32 = WM_APP + 3;
 
 const MENU_OPEN: usize = 1;
 const MENU_TOGGLE_MUTE: usize = 2;
-const MENU_QUIT: usize = 3;
+const MENU_TOGGLE_DEAFEN: usize = 3;
+const MENU_QUIT: usize = 4;
 
 static NEXT_CLASS_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -51,12 +53,60 @@ static NEXT_CLASS_ID: AtomicU64 = AtomicU64::new(1);
 pub enum WinTrayEvent {
     Open,
     ToggleMute,
+    ToggleDeafen,
     NotificationClicked,
     Quit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WinTrayVoiceState {
+    pub muted: bool,
+    pub deafened: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MenuItemSpec {
+    pub(crate) enabled: bool,
+    pub(crate) checked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TrayMenuLayout {
+    pub(crate) mute: MenuItemSpec,
+    pub(crate) deafen: Option<MenuItemSpec>,
+}
+
+pub(crate) fn tray_menu_layout(
+    voice: Option<WinTrayVoiceState>,
+    supports_deafen: bool,
+) -> TrayMenuLayout {
+    match voice {
+        None => TrayMenuLayout {
+            mute: MenuItemSpec {
+                enabled: false,
+                checked: false,
+            },
+            deafen: supports_deafen.then_some(MenuItemSpec {
+                enabled: false,
+                checked: false,
+            }),
+        },
+        Some(voice) => TrayMenuLayout {
+            mute: MenuItemSpec {
+                enabled: !voice.deafened,
+                checked: voice.muted || voice.deafened,
+            },
+            deafen: supports_deafen.then_some(MenuItemSpec {
+                enabled: true,
+                checked: voice.deafened,
+            }),
+        },
+    }
+}
+
 struct SharedState {
-    muted: Option<bool>,
+    voice: Option<WinTrayVoiceState>,
+    supports_deafen: bool,
     tooltip: String,
     pending_notification: Option<(String, String)>,
 }
@@ -64,7 +114,8 @@ struct SharedState {
 struct WndState {
     normal_icon: HICON,
     muted_icon: HICON,
-    muted: Option<bool>,
+    voice: Option<WinTrayVoiceState>,
+    supports_deafen: bool,
     tooltip: String,
     shared: Arc<Mutex<SharedState>>,
     tx: Sender<WinTrayEvent>,
@@ -100,7 +151,8 @@ impl WinTray {
         let (event_tx, events) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<usize, String>>(1);
         let shared = Arc::new(Mutex::new(SharedState {
-            muted: None,
+            voice: None,
+            supports_deafen: false,
             tooltip: tooltip.to_owned(),
             pending_notification: None,
         }));
@@ -150,8 +202,29 @@ impl WinTray {
     }
 
     pub fn set_state(&self, muted: Option<bool>, tooltip: &str) {
+        self.apply_voice_state(
+            muted.map(|muted| WinTrayVoiceState {
+                muted,
+                deafened: false,
+            }),
+            false,
+            tooltip,
+        );
+    }
+
+    pub fn set_voice_state(&self, voice: Option<WinTrayVoiceState>, tooltip: &str) {
+        self.apply_voice_state(voice, true, tooltip);
+    }
+
+    fn apply_voice_state(
+        &self,
+        voice: Option<WinTrayVoiceState>,
+        supports_deafen: bool,
+        tooltip: &str,
+    ) {
         if let Ok(mut guard) = self.shared.lock() {
-            guard.muted = muted;
+            guard.voice = voice;
+            guard.supports_deafen = supports_deafen;
             guard.tooltip.clear();
             guard.tooltip.push_str(tooltip);
         }
@@ -299,7 +372,8 @@ fn run_tray_thread(
     let state = Box::new(RefCell::new(WndState {
         normal_icon,
         muted_icon,
-        muted: None,
+        voice: None,
+        supports_deafen: false,
         tooltip: initial_tooltip,
         shared,
         tx,
@@ -454,7 +528,7 @@ fn fill_wide_buf<const N: usize>(buf: &mut [u16; N], text: &str) {
 }
 
 fn current_icon(state: &WndState) -> HICON {
-    if state.muted == Some(true) {
+    if state.voice.is_some_and(|v| v.muted || v.deafened) {
         state.muted_icon
     } else {
         state.normal_icon
@@ -527,7 +601,24 @@ fn delete_notify_icon(hwnd: HWND) {
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
 }
 
-fn run_context_menu(hwnd: HWND, muted: Option<bool>) -> Option<WinTrayEvent> {
+fn menu_item_flags(spec: MenuItemSpec) -> MENU_ITEM_FLAGS {
+    let mut flags = MF_STRING;
+    if !spec.enabled {
+        flags |= MF_GRAYED;
+    }
+    if spec.checked {
+        flags |= MF_CHECKED;
+    } else {
+        flags |= MF_UNCHECKED;
+    }
+    flags
+}
+
+fn run_context_menu(
+    hwnd: HWND,
+    voice: Option<WinTrayVoiceState>,
+    supports_deafen: bool,
+) -> Option<WinTrayEvent> {
     // SAFETY: creates a transient popup menu destroyed before returning.
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
         return None;
@@ -535,13 +626,11 @@ fn run_context_menu(hwnd: HWND, muted: Option<bool>) -> Option<WinTrayEvent> {
 
     let open_label = to_wide_null("Abrir");
     let mute_label = to_wide_null("Microfone desligado");
+    let deafen_label = to_wide_null("Áudio desligado");
     let quit_label = to_wide_null("Sair");
 
-    let mute_flags = match muted {
-        None => MF_STRING | MF_GRAYED | MF_UNCHECKED,
-        Some(false) => MF_STRING | MF_UNCHECKED,
-        Some(true) => MF_STRING | MF_CHECKED,
-    };
+    let layout = tray_menu_layout(voice, supports_deafen);
+    let mute_flags = menu_item_flags(layout.mute);
 
     // SAFETY: `menu` is valid and all label buffers remain alive during `AppendMenuW`.
     unsafe {
@@ -552,6 +641,14 @@ fn run_context_menu(hwnd: HWND, muted: Option<bool>) -> Option<WinTrayEvent> {
             MENU_TOGGLE_MUTE,
             PCWSTR(mute_label.as_ptr()),
         );
+        if let Some(deafen_spec) = layout.deafen {
+            let _ = AppendMenuW(
+                menu,
+                menu_item_flags(deafen_spec),
+                MENU_TOGGLE_DEAFEN,
+                PCWSTR(deafen_label.as_ptr()),
+            );
+        }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, PCWSTR(quit_label.as_ptr()));
     }
@@ -579,6 +676,7 @@ fn run_context_menu(hwnd: HWND, muted: Option<bool>) -> Option<WinTrayEvent> {
     match cmd {
         MENU_OPEN => Some(WinTrayEvent::Open),
         MENU_TOGGLE_MUTE => Some(WinTrayEvent::ToggleMute),
+        MENU_TOGGLE_DEAFEN => Some(WinTrayEvent::ToggleDeafen),
         MENU_QUIT => Some(WinTrayEvent::Quit),
         _ => None,
     }
@@ -619,11 +717,16 @@ unsafe extern "system" fn tray_wnd_proc(
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK => emit_event(cell, WinTrayEvent::Open),
                 NIN_BALLOONUSERCLICK => emit_event(cell, WinTrayEvent::NotificationClicked),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
-                    let (muted, tx, wake) = {
+                    let (voice, supports_deafen, tx, wake) = {
                         let state = cell.borrow();
-                        (state.muted, state.tx.clone(), Arc::clone(&state.wake))
+                        (
+                            state.voice,
+                            state.supports_deafen,
+                            state.tx.clone(),
+                            Arc::clone(&state.wake),
+                        )
                     };
-                    if let Some(selected) = run_context_menu(hwnd, muted)
+                    if let Some(selected) = run_context_menu(hwnd, voice, supports_deafen)
                         && tx.send(selected).is_ok()
                     {
                         wake();
@@ -640,9 +743,10 @@ unsafe extern "system" fn tray_wnd_proc(
                     .shared
                     .lock()
                     .ok()
-                    .map(|guard| (guard.muted, guard.tooltip.clone()));
-                if let Some((muted, tooltip)) = updated {
-                    state.muted = muted;
+                    .map(|guard| (guard.voice, guard.supports_deafen, guard.tooltip.clone()));
+                if let Some((voice, supports_deafen, tooltip)) = updated {
+                    state.voice = voice;
+                    state.supports_deafen = supports_deafen;
                     state.tooltip = tooltip;
                 }
                 (
@@ -761,5 +865,84 @@ mod tests {
         assert_eq!(nid.szInfo.len(), 256);
         assert_eq!(nid.szInfo[255], 0);
         assert!(nid.szInfo[..255].iter().all(|&u| u == u16::from(b'b')));
+    }
+
+    #[test]
+    fn tray_menu_layout_disables_mute_while_deafened_and_respects_room_presence() {
+        assert_eq!(
+            tray_menu_layout(None, true),
+            TrayMenuLayout {
+                mute: MenuItemSpec {
+                    enabled: false,
+                    checked: false,
+                },
+                deafen: Some(MenuItemSpec {
+                    enabled: false,
+                    checked: false,
+                }),
+            }
+        );
+
+        assert_eq!(
+            tray_menu_layout(
+                Some(WinTrayVoiceState {
+                    muted: false,
+                    deafened: false,
+                }),
+                true
+            ),
+            TrayMenuLayout {
+                mute: MenuItemSpec {
+                    enabled: true,
+                    checked: false,
+                },
+                deafen: Some(MenuItemSpec {
+                    enabled: true,
+                    checked: false,
+                }),
+            }
+        );
+
+        assert_eq!(
+            tray_menu_layout(
+                Some(WinTrayVoiceState {
+                    muted: true,
+                    deafened: false,
+                }),
+                true
+            ),
+            TrayMenuLayout {
+                mute: MenuItemSpec {
+                    enabled: true,
+                    checked: true,
+                },
+                deafen: Some(MenuItemSpec {
+                    enabled: true,
+                    checked: false,
+                }),
+            }
+        );
+
+        assert_eq!(
+            tray_menu_layout(
+                Some(WinTrayVoiceState {
+                    muted: true,
+                    deafened: true,
+                }),
+                true
+            ),
+            TrayMenuLayout {
+                mute: MenuItemSpec {
+                    enabled: false,
+                    checked: true,
+                },
+                deafen: Some(MenuItemSpec {
+                    enabled: true,
+                    checked: true,
+                }),
+            }
+        );
+
+        assert_eq!(tray_menu_layout(None, false).deafen, None);
     }
 }

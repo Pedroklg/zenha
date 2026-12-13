@@ -60,28 +60,57 @@ fn close_to_tray_loads_from_settings_and_saves_on_change() {
 }
 
 #[test]
-fn tray_muted_reflects_room_presence_and_mute_state() {
+fn tray_state_tracks_room_title_mute_and_deafen() {
     let mut state = state_with_code();
-    assert_eq!(state.tray_muted(), None);
+    assert_eq!(state.tray_state(), None);
 
     state.handle_action(UserAction::SubmitOnboarding);
-    assert_eq!(state.tray_muted(), None);
+    state.apply_event(UiEvent::RoomsUpdated(vec![RoomSummary {
+        name: "geral".to_owned(),
+        title: "Geral".to_owned(),
+        ..RoomSummary::default()
+    }]));
+    assert_eq!(state.tray_state(), None);
 
     state.handle_action(UserAction::JoinRoom("geral".to_owned()));
-    assert_eq!(state.tray_muted(), None);
+    assert_eq!(state.tray_state(), None);
 
     state.apply_event(UiEvent::Joined {
         room: "geral".to_owned(),
         local_identity: "pedro".to_owned(),
         participants: vec![person("ana")],
     });
-    assert_eq!(state.tray_muted(), Some(false));
+    assert_eq!(
+        state.tray_state(),
+        Some(TrayVoiceState {
+            muted: false,
+            deafened: false,
+            room_title: "Geral".to_owned(),
+        })
+    );
 
     state.handle_action(UserAction::ToggleMute);
-    assert_eq!(state.tray_muted(), Some(true));
+    assert_eq!(
+        state.tray_state(),
+        Some(TrayVoiceState {
+            muted: true,
+            deafened: false,
+            room_title: "Geral".to_owned(),
+        })
+    );
+
+    state.handle_action(UserAction::ToggleDeafen);
+    assert_eq!(
+        state.tray_state(),
+        Some(TrayVoiceState {
+            muted: true,
+            deafened: true,
+            room_title: "Geral".to_owned(),
+        })
+    );
 
     state.handle_action(UserAction::Leave);
-    assert_eq!(state.tray_muted(), None);
+    assert_eq!(state.tray_state(), None);
 }
 
 #[test]
@@ -114,4 +143,105 @@ fn is_connected_to_room_requires_connected_room_state() {
 
     state.handle_action(UserAction::Leave);
     assert!(!state.is_connected_to_room());
+}
+
+#[test]
+fn command_failed_and_rooms_failed_route_to_active_screen_banner() {
+    let mut state = state_with_code();
+    state.handle_action(UserAction::SubmitOnboarding);
+    assert_eq!(state.screen, Screen::Lobby);
+
+    state.apply_event(UiEvent::CommandFailed {
+        message: "Erro no lobby".to_owned(),
+    });
+    assert_eq!(state.lobby_error.as_deref(), Some("Erro no lobby"));
+
+    state.handle_action(UserAction::JoinRoom("geral".to_owned()));
+    state.apply_event(UiEvent::Joined {
+        room: "geral".to_owned(),
+        local_identity: "pedro".to_owned(),
+        participants: vec![person("ana")],
+    });
+    state.apply_event(UiEvent::CommandFailed {
+        message: "Erro na sala".to_owned(),
+    });
+    match &state.screen {
+        Screen::InRoom(room) => {
+            assert_eq!(room.chat.notice.as_deref(), Some("Erro na sala"));
+        }
+        other => panic!("expected room screen, got {other:?}"),
+    }
+
+    state.apply_event(UiEvent::RoomsFailed {
+        message: "Servidor offline".to_owned(),
+    });
+    match &state.screen {
+        Screen::InRoom(room) => {
+            assert_eq!(room.chat.notice.as_deref(), Some("Servidor offline"));
+        }
+        other => panic!("expected room screen, got {other:?}"),
+    }
+}
+
+#[test]
+fn settings_tab_is_remembered_and_confirmations_guard_destructive_actions() {
+    use super::test_support::in_room;
+
+    let mut state = state_with_code();
+    state.handle_action(UserAction::SubmitOnboarding);
+    assert_eq!(state.screen, Screen::Lobby);
+    state.handle_action(UserAction::OpenSettings);
+    assert_eq!(state.settings_tab, SettingsTab::Audio);
+
+    state.handle_action(UserAction::SelectSettingsTab(SettingsTab::Server));
+    state.handle_action(UserAction::CloseSettings);
+    state.handle_action(UserAction::OpenSettings);
+    assert_eq!(state.settings_tab, SettingsTab::Server);
+
+    // RequestChangeServer from Lobby leaves immediately without confirmation.
+    assert!(
+        !state
+            .handle_action(UserAction::RequestChangeServer)
+            .is_empty()
+            || state.screen == Screen::Onboarding
+    );
+    assert_eq!(state.settings_confirm, None);
+
+    // Re-enter a room: RequestChangeServer opens confirmation first.
+    state.form.invite_code = "segredo".to_owned();
+    state.handle_action(UserAction::SubmitOnboarding);
+    in_room(&mut state);
+    state.handle_action(UserAction::OpenSettings);
+    assert!(
+        state
+            .handle_action(UserAction::RequestChangeServer)
+            .is_empty()
+    );
+    assert_eq!(state.settings_confirm, Some(SettingsConfirm::ChangeServer));
+
+    state.handle_action(UserAction::CancelSettingsConfirm);
+    assert_eq!(state.settings_confirm, None);
+    assert!(matches!(state.screen, Screen::InRoom(_)));
+
+    state.handle_action(UserAction::RequestChangeServer);
+    state.handle_action(UserAction::ConfirmSettingsAction);
+    assert_eq!(state.screen, Screen::Onboarding);
+    assert_eq!(state.settings_confirm, None);
+
+    // Admin rotate invite requires confirmation when valid.
+    state.admin.active = true;
+    state.admin.new_invite_input = "nova-senha-123".to_owned();
+    assert!(
+        state
+            .handle_action(UserAction::RequestRotateInvite)
+            .is_empty()
+    );
+    assert_eq!(state.settings_confirm, Some(SettingsConfirm::RotateInvite));
+    let cmds = state.handle_action(UserAction::ConfirmSettingsAction);
+    assert_eq!(
+        cmds,
+        vec![UiCommand::Admin(zenha_core::AdminAction::RotateInvite {
+            new_code: "nova-senha-123".to_owned(),
+        })]
+    );
 }

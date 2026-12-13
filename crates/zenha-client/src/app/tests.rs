@@ -303,83 +303,166 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     harness.run_steps(3);
     assert!(harness.state().state.audio.open);
 
-    let audio_rect = harness.get_by_label("Áudio").rect();
-    let settings_node_rect = |label: &str| {
+    let modal_rect = harness
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::unique("settings_modal")))
+        .expect("settings modal rect");
+    let sidebar_max_x = modal_rect.left() + 160.0;
+    fn modal_node_rect(
+        harness: &Harness<'static, App>,
+        modal_rect: egui::Rect,
+        sidebar_max_x: f32,
+        label: &str,
+    ) -> egui::Rect {
         harness
             .query_all_by_label(label)
             .map(|node| node.rect())
-            .filter(|rect| rect.left() >= audio_rect.left() - 2.0)
+            .filter(|rect| rect.left() >= sidebar_max_x && modal_rect.contains(rect.center()))
             .max_by(|a, b| a.top().total_cmp(&b.top()))
-            .unwrap_or_else(|| panic!("missing settings node {label:?}"))
+            .unwrap_or_else(|| panic!("missing settings node {label:?} inside {modal_rect:?}"))
+    }
+    let click_tab = |harness: &mut Harness<'static, App>, label: &str| {
+        harness
+            .query_all_by_label(label)
+            .find(|node| {
+                let rect = node.rect();
+                rect.width() >= 100.0
+                    && rect.right() <= sidebar_max_x
+                    && modal_rect.contains(rect.center())
+            })
+            .unwrap_or_else(|| panic!("missing settings tab {label:?}"))
+            .click();
+        harness.run_steps(2);
+    };
+    let check_labels = |harness: &Harness<'static, App>, labels: &[&str]| {
+        let heading_left = modal_node_rect(harness, modal_rect, sidebar_max_x, labels[0]).left();
+        let mut rects = Vec::with_capacity(labels.len());
+        for label in labels {
+            let rect = modal_node_rect(harness, modal_rect, sidebar_max_x, label);
+            assert!(
+                rect.height() < 36.0,
+                "label {label:?} wrapped unexpectedly: {rect:?}"
+            );
+            assert!(
+                rect.right() <= 1280.0 && rect.left() >= 0.0,
+                "label {label:?} out of bounds: {rect:?}"
+            );
+            rects.push((*label, rect, heading_left));
+        }
+        for i in 0..rects.len() {
+            for j in (i + 1)..rects.len() {
+                let (la, ra, _) = rects[i];
+                let (lb, rb, _) = rects[j];
+                assert!(
+                    !ra.intersects(rb),
+                    "settings widgets overlap: {la:?} ({ra:?}) vs {lb:?} ({rb:?})"
+                );
+            }
+        }
+        for window in rects.windows(2) {
+            let (la, ra, _) = window[0];
+            let (lb, rb, _) = window[1];
+            assert!(
+                ra.bottom() <= rb.top(),
+                "expected {la:?} ({ra:?}) above {lb:?} ({rb:?})"
+            );
+        }
     };
 
-    let labels = [
-        "Áudio",
-        "Microfone",
-        "Saída de áudio",
-        "Atualizar lista",
-        "Modo de voz",
-        "Supressão de ruído",
-        "Porta de ruído (corta o som abaixo do limiar)",
-        "Sensibilidade",
-        "Nível do microfone",
-        "Atalhos globais",
-        "Ligar/desligar microfone",
-        "Ligar/desligar áudio",
-        "Geral",
-        "Servidor",
-        "Administração",
-    ];
-    let mut rects = Vec::with_capacity(labels.len());
-    for label in labels {
-        let rect = settings_node_rect(label);
-        assert!(
-            rect.height() < 36.0,
-            "label {label:?} wrapped unexpectedly: {rect:?}"
-        );
-        assert!(
-            rect.right() <= 1280.0 && rect.left() >= 0.0,
-            "label {label:?} out of bounds: {rect:?}"
-        );
-        rects.push((label, rect));
-    }
-    for section in [
-        "Áudio",
-        "Atalhos globais",
-        "Geral",
-        "Servidor",
-        "Administração",
-    ] {
-        let rect = settings_node_rect(section);
-        assert!(
-            (rect.left() - audio_rect.left()).abs() < 2.0,
-            "section {section:?} misaligned horizontally: {rect:?} vs {audio_rect:?}"
-        );
-    }
-    let threshold_db = settings_node_rect("-45 dB");
-    let level_db = settings_node_rect("-35 dB");
+    check_labels(
+        &harness,
+        &[
+            "Áudio",
+            "Microfone",
+            "Saída de áudio",
+            "Atualizar lista",
+            "Modo de voz",
+            "Supressão de ruído",
+            "Porta de ruído (corta o som abaixo do limiar)",
+            "Sensibilidade",
+            "Nível do microfone",
+        ],
+    );
+    let threshold_db = modal_node_rect(&harness, modal_rect, sidebar_max_x, "-45 dB");
+    let level_db = modal_node_rect(&harness, modal_rect, sidebar_max_x, "-35 dB");
     assert!(
         (threshold_db.right() - level_db.right()).abs() < 2.0,
         "dB values misaligned: {threshold_db:?} vs {level_db:?}"
     );
-    for i in 0..rects.len() {
-        for j in (i + 1)..rects.len() {
-            let (la, ra) = rects[i];
-            let (lb, rb) = rects[j];
-            assert!(
-                !ra.intersects(rb),
-                "settings widgets overlap: {la:?} ({ra:?}) vs {lb:?} ({rb:?})"
-            );
-        }
-    }
-    for window in rects.windows(2) {
-        let (la, ra) = window[0];
-        let (lb, rb) = window[1];
-        assert!(
-            ra.bottom() <= rb.top(),
-            "expected {la:?} ({ra:?}) above {lb:?} ({rb:?})"
-        );
-    }
+
+    click_tab(&mut harness, "Atalhos");
+    check_labels(
+        &harness,
+        &[
+            "Atalhos globais",
+            "Ligar/desligar microfone",
+            "Ligar/desligar áudio",
+        ],
+    );
+    // Starting hotkey capture -> first Esc cancels capture without closing Settings.
+    harness
+        .query_all_by_label("Alterar")
+        .next()
+        .expect("Alterar hotkey button")
+        .click();
+    harness.run_steps(2);
+    assert!(harness.state().state.hotkeys.capturing.is_some());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(harness.state().state.hotkeys.capturing.is_none());
+    assert!(harness.state().state.audio.open);
+
+    click_tab(&mut harness, "Perfil");
+    check_labels(&harness, &["Perfil", "Nome:", "Foto:"]);
+    let foto_label = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Foto:");
+    let choose_photo = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Escolher foto");
+    let remove_photo = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Remover foto");
+    assert!(
+        !foto_label.intersects(choose_photo)
+            && !choose_photo.intersects(remove_photo)
+            && foto_label.right() <= choose_photo.left()
+            && choose_photo.right() <= remove_photo.left()
+            && remove_photo.right() <= 1280.0,
+        "avatar row layout invalid: {foto_label:?}, {choose_photo:?}, {remove_photo:?}"
+    );
+
+    click_tab(&mut harness, "Geral");
+    check_labels(
+        &harness,
+        &[
+            "Geral",
+            "Fechar para a bandeja (o app continua na chamada)",
+            "Entrar com o microfone desligado",
+            "Sons de entrada e saída",
+        ],
+    );
+
+    click_tab(&mut harness, "Integrações");
+    check_labels(&harness, &["Gamers Club"]);
+
+    click_tab(&mut harness, "Servidor");
+    check_labels(
+        &harness,
+        &[
+            "Servidor",
+            "Servidor:",
+            "Copiar link de convite",
+            "Administração",
+        ],
+    );
+
+    // Next Esc closes Settings, and reopening remembers the Servidor tab.
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!harness.state().state.audio.open);
+    harness.get_by_label("Configurações").click();
+    harness.run_steps(3);
+    assert!(harness.state().state.audio.open);
+    assert_eq!(
+        harness.state().state.settings_tab,
+        crate::state::SettingsTab::Server
+    );
+    harness.get_by_label("Administração");
 }
 
 #[test]
@@ -758,6 +841,8 @@ fn demo_settings_shows_gamers_club_personal_url_and_copy_copies_it() {
     harness.run_steps(2);
     harness.get_by_label("Configurações").click();
     harness.run_steps(3);
+    harness.get_by_label("Integrações").click();
+    harness.run_steps(2);
 
     let expected_url = crate::personal_hook::demo_url();
     assert_eq!(
@@ -775,4 +860,106 @@ fn demo_settings_shows_gamers_club_personal_url_and_copy_copies_it() {
         .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == &expected_url));
     assert!(copied);
     assert!(harness.state().state.personal_hook.copied);
+}
+
+#[test]
+fn async_file_dialog_prevents_concurrent_dialogs_and_applies_channel_result() {
+    let mut harness = demo_harness(egui::Vec2::new(1280.0, 720.0), demo::SELF_NAME);
+    harness.run_steps(2);
+    harness.get_by_label("Geral").click();
+    harness.run_steps(2);
+
+    let ctx = harness.ctx.clone();
+    // Simulate an in-flight dialog so triggering PickFile does not spawn a second one.
+    harness.state_mut().file_dialog_open = true;
+    let remaining = harness
+        .state_mut()
+        .resolve_effects(&ctx, vec![UserAction::PickFile, UserAction::PickAvatar]);
+    assert!(remaining.is_empty());
+    assert!(harness.state().file_dialog_open);
+
+    // Receiving a file from the background channel resets the lock and queues the transfer in chat.
+    let fake_file = std::env::temp_dir().join("zenha-async-dialog-sample.txt");
+    harness
+        .state()
+        .file_dialog_tx
+        .send(super::FileDialogResult::PickFile(Some(fake_file)))
+        .unwrap();
+    harness.run_steps(2);
+
+    assert!(!harness.state().file_dialog_open);
+    let has_transfer = match &harness.state().state.screen {
+        Screen::InRoom(room) => room.chat.messages.iter().any(|entry| {
+            matches!(
+                entry,
+                crate::state::ChatEntry::File(file) if file.name == "zenha-async-dialog-sample.txt"
+            )
+        }),
+        _ => false,
+    };
+    assert!(has_transfer);
+
+    // Real non-blocking dispatch completes cleanly when no OS dialog opens under #[cfg(test)].
+    let remaining = harness
+        .state_mut()
+        .resolve_effects(&ctx, vec![UserAction::PickFile]);
+    assert!(remaining.is_empty());
+    for _ in 0..20 {
+        harness.step();
+        if !harness.state().file_dialog_open {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!harness.state().file_dialog_open);
+}
+
+#[test]
+fn settings_confirm_modal_protects_change_server_while_in_room() {
+    let mut harness = demo_harness(egui::Vec2::new(1280.0, 720.0), demo::SELF_NAME);
+    harness.run_steps(2);
+    harness.get_by_label("Geral").click();
+    harness.run_steps(2);
+    assert!(harness.state().state.is_connected_to_room());
+
+    harness.get_by_label("Configurações").click();
+    harness.run_steps(3);
+    let modal_rect = harness
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::unique("settings_modal")))
+        .expect("settings modal");
+    harness
+        .query_all_by_label("Servidor")
+        .find(|n| modal_rect.contains(n.rect().center()))
+        .expect("Servidor tab")
+        .click();
+    harness.run_steps(2);
+
+    harness.get_by_label("Trocar servidor").click();
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state().state.settings_confirm,
+        Some(crate::state::SettingsConfirm::ChangeServer)
+    );
+    harness.get_by_label("Trocar de servidor?");
+
+    // Esc cancels confirm modal only, leaving Settings open.
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert_eq!(harness.state().state.settings_confirm, None);
+    assert!(harness.state().state.audio.open);
+
+    harness.get_by_label("Trocar servidor").click();
+    harness.run_steps(3);
+    let confirm_rect = harness
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::unique("settings_confirm_modal")))
+        .expect("confirm modal");
+    harness
+        .query_all_by_label("Trocar servidor")
+        .find(|n| confirm_rect.contains(n.rect().center()))
+        .expect("confirm button")
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().state.screen, Screen::Onboarding);
 }

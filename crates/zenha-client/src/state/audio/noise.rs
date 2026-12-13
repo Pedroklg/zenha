@@ -31,6 +31,16 @@ impl AppState {
         self.pending_save = Some(self.settings_snapshot());
         vec![UiCommand::SetEchoCancellation(enabled)]
     }
+
+    /// The level meter only matters while the settings are open on a visible window.
+    pub fn sync_mic_meter(&mut self, window_visible: bool) -> Option<UiCommand> {
+        let wanted = self.audio.open && window_visible;
+        if self.audio.mic_meter_on == wanted {
+            return None;
+        }
+        self.audio.mic_meter_on = wanted;
+        Some(UiCommand::SetMicMeter(wanted))
+    }
 }
 
 #[cfg(test)]
@@ -122,6 +132,37 @@ mod tests {
             message: "x".to_owned(),
         });
         assert_eq!(state.audio.mic_level, None);
+    }
+
+    #[test]
+    fn mic_meter_follows_settings_and_window_visibility_sending_only_changes() {
+        let mut state = AppState::new(&valid_settings(), None);
+        assert_eq!(state.sync_mic_meter(true), None);
+        assert_eq!(state.sync_mic_meter(false), None);
+
+        state.audio.open = true;
+        assert_eq!(
+            state.sync_mic_meter(true),
+            Some(UiCommand::SetMicMeter(true))
+        );
+        assert_eq!(state.sync_mic_meter(true), None);
+
+        assert_eq!(
+            state.sync_mic_meter(false),
+            Some(UiCommand::SetMicMeter(false))
+        );
+        assert_eq!(state.sync_mic_meter(false), None);
+        assert_eq!(
+            state.sync_mic_meter(true),
+            Some(UiCommand::SetMicMeter(true))
+        );
+
+        state.audio.open = false;
+        assert_eq!(
+            state.sync_mic_meter(true),
+            Some(UiCommand::SetMicMeter(false))
+        );
+        assert_eq!(state.sync_mic_meter(true), None);
     }
 
     #[test]

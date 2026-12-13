@@ -64,6 +64,7 @@ pub enum UiCommand {
     },
     StopWatching,
     SetUiVisible(bool),
+    SetMicMeter(bool),
     PlayCue(zenha_core::Cue),
     AdminLogin {
         password: String,
@@ -136,6 +137,7 @@ impl fmt::Debug for UiCommand {
                 .finish(),
             Self::StopWatching => f.write_str("StopWatching"),
             Self::SetUiVisible(visible) => f.debug_tuple("SetUiVisible").field(visible).finish(),
+            Self::SetMicMeter(on) => f.debug_tuple("SetMicMeter").field(on).finish(),
             Self::PlayCue(cue) => f.debug_tuple("PlayCue").field(cue).finish(),
             Self::AdminLogin { .. } => f
                 .debug_struct("AdminLogin")
@@ -147,11 +149,14 @@ impl fmt::Debug for UiCommand {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SharePresetView {
+    #[serde(rename = "720p30")]
     P720F30,
+    #[serde(rename = "1080p30")]
     P1080F30,
     #[default]
+    #[serde(rename = "1080p60")]
     P1080F60,
 }
 
@@ -387,6 +392,9 @@ pub enum UiEvent {
         reason: RemovalReason,
     },
     AdminFailed {
+        message: String,
+    },
+    CommandFailed {
         message: String,
     },
     AdminWebhooks(Vec<AdminWebhook>),

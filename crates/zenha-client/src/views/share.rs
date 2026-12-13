@@ -174,19 +174,43 @@ pub fn picker(
     let fit = PickerFit {
         cols: (((screen.x - 64.0) / (THUMBNAIL_CARD_WIDTH + 8.0)) as usize)
             .clamp(1, THUMBNAIL_GRID_COLS),
-        list_height: (screen.y - 220.0).clamp(120.0, 360.0),
+        list_height: (screen.y - 240.0).clamp(110.0, 360.0),
     };
-    let mut open = true;
-    egui::Window::new("Transmitir tela")
-        .id(egui::Id::unique(PICKER_ID))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .max_width(screen.x - 32.0)
-        .max_height(screen.y - 32.0)
-        .show(ctx, |ui| content(ui, picker, cache, fit, &mut actions));
-    if !open {
+    let picker_w =
+        ((THUMBNAIL_CARD_WIDTH + 8.0) * fit.cols as f32 + 24.0).min((screen.x - 64.0).max(260.0));
+    let frame = egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(16));
+    let modal = egui::Modal::new(egui::Id::unique(PICKER_ID))
+        .backdrop_color(egui::Color32::from_black_alpha(180))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(picker_w);
+            ui.set_max_height((screen.y - 48.0).max(200.0));
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Transmitir tela")
+                        .font(theme::semibold(15.0))
+                        .color(theme::TEXT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new("×").frame(false))
+                        .on_hover_text("Fechar")
+                        .clicked()
+                    {
+                        actions.push(UserAction::CloseSharePicker);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(6.0);
+            content(ui, picker, cache, fit, &mut actions);
+        });
+    if modal.should_close() {
         actions.push(UserAction::CloseSharePicker);
     }
     actions
@@ -264,10 +288,9 @@ fn content(
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(picker.can_start(), egui::Button::new("Iniciar"))
-            .clicked()
-        {
+        let start = theme::add_accent(ui, picker.can_start(), theme::accent_button("Iniciar"))
+            .on_disabled_hover_text("Selecione uma tela ou janela para transmitir.");
+        if start.clicked() {
             actions.push(UserAction::StartShare);
         }
         if ui.button("Atualizar").clicked() {
@@ -316,59 +339,75 @@ fn target_tile(
     actions: &mut Vec<UserAction>,
 ) {
     let selected = picker.selected.as_deref() == Some(target.id.as_str());
+    let mut frame = egui::Frame::new()
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(6))
+        .begin(ui);
+    {
+        let ui = &mut frame.content_ui;
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(THUMBNAIL_PREVIEW_SIZE.x);
+            let (thumb_rect, _) = ui.allocate_exact_size(THUMBNAIL_PREVIEW_SIZE, Sense::hover());
+            ui.painter()
+                .rect_filled(thumb_rect, CornerRadius::same(4), theme::VIDEO_BG);
+            if let Some(texture) = cache.textures.get(&target.id) {
+                let size = texture.resolution_vec2();
+                let (w, h) = aspect_fit(
+                    (thumb_rect.width(), thumb_rect.height()),
+                    (size.x as usize, size.y as usize),
+                );
+                let dst = egui::Rect::from_center_size(thumb_rect.center(), Vec2::new(w, h));
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                ui.painter()
+                    .image(texture.id(), dst, uv, egui::Color32::WHITE);
+            } else if loading {
+                ui.place(thumb_rect, egui::Spinner::new().size(20.0));
+            } else {
+                ui.painter().text(
+                    thumb_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Sem prévia",
+                    egui::FontId::proportional(11.0),
+                    theme::TEXT_WEAK,
+                );
+            }
+            ui.add_space(6.0);
+            ui.add_sized(
+                Vec2::new(THUMBNAIL_PREVIEW_SIZE.x, 18.0),
+                egui::Label::new(RichText::new(&target.name).size(12.5).color(theme::TEXT))
+                    .truncate()
+                    .selectable(false),
+            );
+        });
+    }
+    let allocated = frame.allocate_space(ui);
+    let response = ui
+        .interact(
+            allocated.rect,
+            ui.make_persistent_id(("capture-target", &target.id)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let (fill, stroke) = if selected {
-        (theme::CONTROL_HOVER, Stroke::new(2.0, theme::ACCENT))
+        if response.is_pointer_button_down_on() {
+            (theme::ACTIVE_ROOM_BG, Stroke::new(2.0, theme::ACCENT))
+        } else {
+            (theme::CONTROL_HOVER, Stroke::new(2.0, theme::ACCENT))
+        }
+    } else if response.is_pointer_button_down_on() {
+        (theme::CONTROL_HOVER, Stroke::new(1.0, theme::ACCENT))
+    } else if response.hovered() {
+        (theme::CONTROL_HOVER, Stroke::new(1.0, theme::BORDER))
     } else {
         (theme::CONTROL, Stroke::new(1.0, theme::BORDER))
     };
-    let card = egui::Frame::new()
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::same(6))
-        .show(ui, |ui| {
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(THUMBNAIL_PREVIEW_SIZE.x);
-                let (thumb_rect, _) =
-                    ui.allocate_exact_size(THUMBNAIL_PREVIEW_SIZE, Sense::hover());
-                ui.painter()
-                    .rect_filled(thumb_rect, CornerRadius::same(4), theme::VIDEO_BG);
-                if let Some(texture) = cache.textures.get(&target.id) {
-                    let size = texture.resolution_vec2();
-                    let (w, h) = aspect_fit(
-                        (thumb_rect.width(), thumb_rect.height()),
-                        (size.x as usize, size.y as usize),
-                    );
-                    let dst = egui::Rect::from_center_size(thumb_rect.center(), Vec2::new(w, h));
-                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                    ui.painter()
-                        .image(texture.id(), dst, uv, egui::Color32::WHITE);
-                } else if loading {
-                    ui.place(thumb_rect, egui::Spinner::new().size(20.0));
-                } else {
-                    ui.painter().text(
-                        thumb_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "Sem prévia",
-                        egui::FontId::proportional(11.0),
-                        theme::TEXT_WEAK,
-                    );
-                }
-                ui.add_space(6.0);
-                ui.add_sized(
-                    Vec2::new(THUMBNAIL_PREVIEW_SIZE.x, 18.0),
-                    egui::Label::new(RichText::new(&target.name).size(12.5).color(theme::TEXT))
-                        .truncate()
-                        .selectable(false),
-                );
-            });
-        });
-    let response = ui.interact(
-        card.response.rect,
-        ui.make_persistent_id(("capture-target", &target.id)),
-        Sense::click(),
-    );
-    if response.clicked() {
+    frame.frame.fill = fill;
+    frame.frame.stroke = stroke;
+    frame.paint(ui);
+    if response.double_clicked() {
+        actions.push(UserAction::SelectCaptureTarget(target.id.clone()));
+        actions.push(UserAction::StartShare);
+    } else if response.clicked() {
         actions.push(UserAction::SelectCaptureTarget(target.id.clone()));
     }
     response.on_hover_text(&target.name);
@@ -416,5 +455,74 @@ mod picker_tests {
             screen.contains_rect(window),
             "{window:?} outside {screen:?}"
         );
+    }
+
+    #[test]
+    fn picker_closes_on_escape_and_starts_share_on_double_click() {
+        use egui_kittest::kittest::Queryable;
+
+        let targets = vec![CaptureTargetView {
+            id: "s1".to_owned(),
+            name: "Monitor principal".to_owned(),
+            kind: TargetKindView::Screen,
+        }];
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(960.0, 620.0))
+            .with_step_dt(0.05)
+            .build_ui_state(
+                |ui, (state, cache, sent): &mut (SharePicker, ThumbnailCache, Vec<UserAction>)| {
+                    theme::install(ui.ctx());
+                    let actions = super::picker(ui.ctx(), state, cache);
+                    for action in actions {
+                        if matches!(action, UserAction::CloseSharePicker) {
+                            state.open = false;
+                        }
+                        sent.push(action);
+                    }
+                },
+                (
+                    SharePicker {
+                        open: true,
+                        loaded: true,
+                        targets,
+                        ..SharePicker::default()
+                    },
+                    ThumbnailCache::default(),
+                    Vec::new(),
+                ),
+            );
+        harness.run_steps(2);
+        let tile_center = harness
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::unique(PICKER_ID)))
+            .expect("modal rect");
+        let label = harness
+            .query_all_by_label("Monitor principal")
+            .next()
+            .expect("target tile label");
+        let pos = label.rect().center();
+        assert!(tile_center.contains(pos));
+        harness.hover_at(pos);
+        harness.run_steps(1);
+
+        // Double click emits SelectCaptureTarget + StartShare.
+        harness
+            .query_all_by_label("Monitor principal")
+            .next()
+            .expect("target tile label")
+            .click();
+        harness.step();
+        harness
+            .query_all_by_label("Monitor principal")
+            .next()
+            .expect("target tile label")
+            .click();
+        harness.run_steps(2);
+        assert!(harness.state().2.contains(&UserAction::StartShare));
+
+        // Esc closes modal.
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        assert!(!harness.state().0.open);
     }
 }

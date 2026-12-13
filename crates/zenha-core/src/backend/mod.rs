@@ -138,5 +138,7 @@ pub trait MediaBackend: Send + Sync + 'static {
     ) -> Result<(), SessionError>;
     async fn stop_watching(&self) -> Result<(), SessionError>;
     fn set_ui_visible(&self, visible: bool);
+    /// Turns the microphone level events on or off; off until asked, kept across rooms.
+    fn set_mic_meter(&self, enabled: bool);
     fn play_cue(&self, cue: Cue);
 }

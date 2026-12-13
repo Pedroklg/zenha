@@ -13,7 +13,9 @@ use eframe::egui::{self, CornerRadius, Layout, Margin, RichText, Stroke};
 use zenha_protocol::RoomSummary;
 
 use super::chat;
-use super::room_watch::{ShareRenderers, watching_center};
+use super::room_watch::{
+    ShareRenderers, clear_fullscreen_overlay_state, fullscreen_watch, watching_center,
+};
 use super::share::VideoRenderer;
 use super::sidebar::{SidebarArgs, SidebarUser, sidebar};
 use crate::chat_images::ChatImages;
@@ -26,9 +28,30 @@ use center::main_center;
 pub use dialogs::{admin_dialog, room_password_dialog, update_confirm_dialog};
 
 pub(crate) use banners::{collapsed_chat_notice_banner, share_error_banner};
-pub(crate) use center::chat_toggle_button;
+pub(crate) use center::{
+    chat_toggle_button, connection_status_banner, missing_device_banner, room_footer,
+};
 
 pub(super) const HEADER_HEIGHT: f32 = 64.0;
+const MIN_CENTER_WIDTH: f32 = 340.0;
+const CHAT_MIN_WIDTH: f32 = 240.0;
+const CHAT_MAX_WIDTH: f32 = 480.0;
+const AUTO_COLLAPSE_CHAT_WIDTH: f32 = 780.0;
+
+pub(super) fn chat_max_width_for_remaining(remaining_width: f32) -> Option<f32> {
+    if remaining_width >= MIN_CENTER_WIDTH + CHAT_MIN_WIDTH {
+        Some((remaining_width - MIN_CENTER_WIDTH).clamp(CHAT_MIN_WIDTH, CHAT_MAX_WIDTH))
+    } else if remaining_width >= CHAT_MIN_WIDTH + 240.0 {
+        Some(CHAT_MIN_WIDTH)
+    } else {
+        None
+    }
+}
+
+pub(super) fn should_auto_collapse_chat(prev_width: Option<f32>, current_width: f32) -> bool {
+    prev_width.is_some_and(|prev| prev >= AUTO_COLLAPSE_CHAT_WIDTH)
+        && current_width < AUTO_COLLAPSE_CHAT_WIDTH
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -57,19 +80,19 @@ pub fn show(
     }
 
     if let Some(watch) = state.share.watching.as_ref().filter(|w| w.fullscreen) {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::VIDEO_BG))
-            .show(ui, |ui| {
-                renderer.show(ui, watch);
-                let button = egui::Area::new(egui::Id::unique("exit_fullscreen"))
-                    .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
-                    .show(ui.ctx(), |ui| ui.button("Sair da tela cheia (Esc)"));
-                if button.inner.clicked() {
-                    actions.push(UserAction::ToggleFullscreen);
-                }
-            });
+        fullscreen_watch(ui, state, watch, renderer, stream_volume, &mut actions);
         return actions;
     }
+    clear_fullscreen_overlay_state(ui.ctx());
+
+    let window_width = ui.max_rect().width();
+    let prev_width_id = egui::Id::unique("room_prev_window_width");
+    let prev_width = ui.ctx().data(|d| d.get_temp::<f32>(prev_width_id));
+    if state.chat.open && should_auto_collapse_chat(prev_width, window_width) {
+        state.chat.open = false;
+    }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(prev_width_id, window_width));
 
     let local_name = local_display_name(&state.participants, &state.local_identity);
     let local_avatar = state
@@ -96,6 +119,7 @@ pub fn show(
             share: Some(&state.share),
             participant_volumes,
             rooms,
+            rooms_error: None,
             server_host,
             update_banner,
             is_admin,
@@ -103,20 +127,44 @@ pub fn show(
         &mut actions,
     );
 
-    if state.chat.open {
+    let avail = ui.available_rect_before_wrap();
+    let chat_limit = if state.chat.open {
+        chat_max_width_for_remaining(avail.width())
+    } else {
+        None
+    };
+    let center_rect = if let Some(max_chat) = chat_limit {
+        let chat_host_rect = avail.with_min_x((avail.right() - max_chat).max(avail.left()));
+        let mut chat_host = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("room_chat_host")
+                .max_rect(chat_host_rect),
+        );
         actions.extend(chat::show(
-            ui,
+            &mut chat_host,
             &mut state.chat,
             &state.participants,
             &state.local_identity,
             is_admin,
             images,
         ));
-    }
+        let chat_left = chat_host
+            .available_rect_before_wrap()
+            .right()
+            .clamp(avail.left(), avail.right());
+        avail.with_max_x(chat_left)
+    } else {
+        avail
+    };
 
+    let mut center_host = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("room_center_host")
+            .max_rect(center_rect),
+    );
     if let Some(watch) = state.share.watching.clone() {
         watching_center(
-            ui,
+            &mut center_host,
             state,
             rooms,
             &watch,
@@ -131,7 +179,7 @@ pub fn show(
         );
     } else {
         main_center(
-            ui,
+            &mut center_host,
             state,
             rooms,
             preview_renderer,
@@ -140,6 +188,7 @@ pub fn show(
             &mut actions,
         );
     }
+    ui.expand_to_include_rect(avail);
 
     actions
 }
@@ -181,6 +230,7 @@ pub fn show_lobby(
             share: None,
             participant_volumes: &empty_volumes,
             rooms,
+            rooms_error: error,
             server_host,
             update_banner,
             is_admin,
@@ -217,12 +267,17 @@ pub fn show_lobby(
                     &mut actions,
                 );
             }
+            let empty_text = if rooms.is_empty() && error.is_some() {
+                "Não foi possível carregar as salas."
+            } else {
+                "Escolha uma sala para entrar."
+            };
             ui.allocate_ui_with_layout(
                 ui.available_size(),
                 Layout::centered_and_justified(egui::Direction::TopDown),
                 |ui| {
                     ui.label(
-                        RichText::new("Escolha uma sala para entrar.")
+                        RichText::new(empty_text)
                             .size(15.0)
                             .color(theme::TEXT_SECONDARY),
                     );

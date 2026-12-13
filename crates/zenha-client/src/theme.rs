@@ -20,11 +20,15 @@ pub const PANEL: Color32 = Color32::from_rgb(0x17, 0x1A, 0x21);
 pub const PANEL_DARK: Color32 = Color32::from_rgb(0x12, 0x14, 0x1A);
 pub const CONTROL: Color32 = Color32::from_rgb(0x1F, 0x23, 0x2D);
 pub const CONTROL_HOVER: Color32 = Color32::from_rgb(0x28, 0x2D, 0x3A);
+pub const CONTROL_PRESSED: Color32 = Color32::from_rgb(0x18, 0x1B, 0x24);
 pub const BORDER: Color32 = Color32::from_rgb(0x2A, 0x2F, 0x3A);
+pub const BORDER_HOVER: Color32 = Color32::from_rgb(0x3E, 0x45, 0x56);
 pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xEA, 0xF0);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xC9, 0xCE, 0xD8);
 pub const TEXT_WEAK: Color32 = Color32::from_rgb(0x9A, 0xA3, 0xB2);
 pub const ACCENT: Color32 = Color32::from_rgb(0x3D, 0xD6, 0x8C);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x56, 0xE0, 0x9E);
+pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(0x2E, 0xB8, 0x76);
 pub const ON_ACCENT: Color32 = Color32::from_rgb(0x06, 0x21, 0x0F);
 pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0x8E, 0xF0, 0xBF);
 pub const ACTIVE_ROOM_BG: Color32 = Color32::from_rgb(0x14, 0x29, 0x1F);
@@ -32,7 +36,10 @@ pub const SPEAKING: Color32 = Color32::from_rgb(0x5C, 0xC8, 0xFF);
 pub const STATUS_PENDING: Color32 = Color32::from_rgb(0xF5, 0xC4, 0x51);
 pub const ERROR: Color32 = Color32::from_rgb(0xFF, 0x9B, 0x9B);
 pub const ERROR_BG: Color32 = Color32::from_rgb(0x2A, 0x17, 0x17);
+pub const ERROR_HOVER_BG: Color32 = Color32::from_rgb(0x3B, 0x1F, 0x1F);
+pub const ERROR_PRESSED_BG: Color32 = Color32::from_rgb(0x21, 0x11, 0x11);
 pub const ERROR_BORDER: Color32 = Color32::from_rgb(0x5A, 0x2A, 0x2A);
+pub const ERROR_HOVER_BORDER: Color32 = Color32::from_rgb(0x78, 0x38, 0x38);
 pub const INACTIVE_DOT: Color32 = Color32::from_rgb(0x4A, 0x51, 0x60);
 pub const LIVE_BG: Color32 = Color32::from_rgb(0x3A, 0x14, 0x14);
 pub const LIVE_DOT: Color32 = Color32::from_rgb(0xFF, 0x6B, 0x6B);
@@ -131,14 +138,15 @@ fn install_style(ctx: &egui::Context) {
         visuals.faint_bg_color = PANEL_DARK;
         visuals.extreme_bg_color = BG;
         visuals.code.bg_color = CONTROL;
-        visuals.warn_fg_color = ACCENT;
+        visuals.warn_fg_color = STATUS_PENDING;
         visuals.error_fg_color = ERROR;
         visuals.window_fill = PANEL;
         visuals.panel_fill = PANEL;
         visuals.window_corner_radius = CornerRadius::same(12);
         visuals.window_stroke = Stroke::new(1.0, BORDER);
-        visuals.selection.bg_fill = ACCENT;
-        visuals.selection.stroke = Stroke::new(1.0, ON_ACCENT);
+        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0x3D, 0xD6, 0x8C, 70);
+        visuals.selection.stroke = Stroke::new(1.5, ACCENT);
+        visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
 
         let cr = CornerRadius::same(8);
         let border_stroke = Stroke::new(1.0, BORDER);
@@ -158,12 +166,12 @@ fn install_style(ctx: &egui::Context) {
 
         visuals.widgets.hovered.bg_fill = CONTROL_HOVER;
         visuals.widgets.hovered.weak_bg_fill = CONTROL_HOVER;
-        visuals.widgets.hovered.bg_stroke = border_stroke;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_HOVER);
         visuals.widgets.hovered.fg_stroke = text_stroke;
         visuals.widgets.hovered.corner_radius = cr;
 
-        visuals.widgets.active.bg_fill = CONTROL_HOVER;
-        visuals.widgets.active.weak_bg_fill = CONTROL_HOVER;
+        visuals.widgets.active.bg_fill = CONTROL_PRESSED;
+        visuals.widgets.active.weak_bg_fill = CONTROL_PRESSED;
         visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
         visuals.widgets.active.fg_stroke = text_stroke;
         visuals.widgets.active.corner_radius = cr;
@@ -208,9 +216,59 @@ pub fn accent_button(label: &str) -> egui::Button<'static> {
             .font(semibold(14.0))
             .color(ON_ACCENT),
     )
-    .fill(ACCENT)
-    .stroke(Stroke::NONE)
     .corner_radius(CornerRadius::same(8))
+}
+
+fn set_accent_visuals(style: &mut egui::Style) {
+    let widgets = &mut style.visuals.widgets;
+    for (state, fill) in [
+        (&mut widgets.inactive, ACCENT),
+        (&mut widgets.hovered, ACCENT_HOVER),
+        (&mut widgets.active, ACCENT_PRESSED),
+    ] {
+        state.weak_bg_fill = fill;
+        state.bg_fill = fill;
+        state.bg_stroke = Stroke::NONE;
+        state.fg_stroke = Stroke::new(1.0, ON_ACCENT);
+    }
+}
+
+/// Adds a button built by [`accent_button`] with the accent fill and its hover/pressed shades.
+pub fn add_accent(ui: &mut egui::Ui, enabled: bool, button: egui::Button<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        set_accent_visuals(ui.style_mut());
+        ui.add_enabled(enabled, button)
+    })
+    .inner
+}
+
+pub fn accent_button_ui(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    add_accent(ui, true, accent_button(label))
+}
+
+pub fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let widgets = &mut ui.style_mut().visuals.widgets;
+        for (state, fill, border) in [
+            (&mut widgets.inactive, ERROR_BG, ERROR_BORDER),
+            (&mut widgets.hovered, ERROR_HOVER_BG, ERROR_HOVER_BORDER),
+            (&mut widgets.active, ERROR_PRESSED_BG, ERROR),
+        ] {
+            state.weak_bg_fill = fill;
+            state.bg_fill = fill;
+            state.bg_stroke = Stroke::new(1.0, border);
+            state.fg_stroke = Stroke::new(1.0, ERROR);
+        }
+        ui.add(
+            egui::Button::new(
+                RichText::new(label.to_owned())
+                    .font(semibold(14.0))
+                    .color(ERROR),
+            )
+            .corner_radius(CornerRadius::same(8)),
+        )
+    })
+    .inner
 }
 
 pub fn avatar_color(identity: &str, is_self: bool) -> (Color32, Color32) {
@@ -307,5 +365,24 @@ mod tests {
         assert_eq!(initial("éverton"), "É");
         assert_eq!(initial(""), "?");
         assert_eq!(initial("   "), "?");
+    }
+
+    #[test]
+    fn installed_theme_sets_visible_selection_warning_and_pointing_hand_cursor() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let style = ctx.global_style();
+        assert_eq!(style.visuals.warn_fg_color, STATUS_PENDING);
+        assert_eq!(style.visuals.selection.stroke.color, ACCENT);
+        assert!(style.visuals.selection.stroke.width >= 1.5);
+        assert!(style.visuals.selection.bg_fill.a() < 255);
+        assert_eq!(
+            style.visuals.interact_cursor,
+            Some(egui::CursorIcon::PointingHand)
+        );
+        assert_ne!(
+            style.visuals.widgets.hovered.weak_bg_fill,
+            style.visuals.widgets.active.weak_bg_fill
+        );
     }
 }

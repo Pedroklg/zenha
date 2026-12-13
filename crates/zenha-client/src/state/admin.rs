@@ -110,17 +110,32 @@ impl AppState {
         }
         self.admin.new_invite_input.clear();
         self.admin.dialog = None;
+        self.settings_confirm = None;
         self.admin.webhooks.created = None;
         self.admin.error = None;
         self.admin.notice = None;
         vec![UiCommand::AdminLogout]
     }
 
+    pub(super) fn request_rotate_invite(&mut self) -> Vec<UiCommand> {
+        if !self.admin.active {
+            return Vec::new();
+        }
+        if let Some(message) = invite_code_error(&self.admin.new_invite_input) {
+            self.admin.set_error(message);
+            return Vec::new();
+        }
+        self.admin.error = None;
+        self.admin.notice = None;
+        self.settings_confirm = Some(crate::state::SettingsConfirm::RotateInvite);
+        Vec::new()
+    }
+
     pub(super) fn rotate_invite(&mut self) -> Vec<UiCommand> {
         if !self.admin.active {
             return Vec::new();
         }
-        if let Err(message) = validate_invite_code_pt(&self.admin.new_invite_input) {
+        if let Some(message) = invite_code_error(&self.admin.new_invite_input) {
             self.admin.set_error(message);
             return Vec::new();
         }
@@ -348,18 +363,19 @@ fn validate_room_title_pt(title: &str) -> Result<String, String> {
     }
 }
 
-fn validate_invite_code_pt(code: &str) -> Result<(), String> {
+/// Validates a server invite code and returns a localized error message if invalid.
+pub fn invite_code_error(code: &str) -> Option<String> {
     match validate_invite_code(code) {
-        Ok(()) => Ok(()),
-        Err(InviteCodeError::Empty) => Err("Digite o novo código de convite.".to_owned()),
+        Ok(()) => None,
+        Err(InviteCodeError::Empty) => Some("Digite o novo código de convite.".to_owned()),
         Err(InviteCodeError::TooShort { min }) => {
-            Err(format!("O código precisa ter pelo menos {min} caracteres."))
+            Some(format!("O código precisa ter pelo menos {min} caracteres."))
         }
         Err(InviteCodeError::TooLong { max }) => {
-            Err(format!("O código deve ter no máximo {max} caracteres."))
+            Some(format!("O código deve ter no máximo {max} caracteres."))
         }
         Err(InviteCodeError::InvalidCharacter) => {
-            Err("O código contém caracteres inválidos.".to_owned())
+            Some("O código contém caracteres inválidos.".to_owned())
         }
     }
 }

@@ -53,7 +53,12 @@ pub struct ChatState {
 }
 
 impl ChatState {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
+        Self::with_open(true)
+    }
+
+    pub(crate) fn with_open(open: bool) -> Self {
         Self {
             messages: VecDeque::new(),
             unread: 0,
@@ -62,7 +67,7 @@ impl ChatState {
             pending_paste: None,
             has_more: false,
             history_loading: false,
-            open: true,
+            open,
             notice: None,
             viewer: None,
             pending_saved_drafts: VecDeque::new(),
@@ -245,6 +250,14 @@ impl ChatState {
     pub fn show_counter(&self) -> bool {
         self.draft_len() >= CHAT_COUNTER_THRESHOLD
     }
+
+    pub fn can_send(&self) -> bool {
+        can_send_chat(&self.draft, self.pending_paste.is_some())
+    }
+}
+
+pub fn can_send_chat(draft: &str, has_pending_paste: bool) -> bool {
+    validate_chat_text(draft).is_ok() || (draft.trim().is_empty() && has_pending_paste)
 }
 
 impl RoomState {

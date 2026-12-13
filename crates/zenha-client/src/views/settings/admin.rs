@@ -33,12 +33,19 @@ pub(super) fn admin_section(
                 .desired_width(INVITE_INPUT_WIDTH)
                 .hint_text("Mínimo 8 caracteres"),
         );
+        let invite_error = crate::state::invite_code_error(&admin.new_invite_input);
         ui.add_space(CONTROL_GAP);
         ui.horizontal(|ui| {
-            if ui.button("Trocar convite").clicked()
-                || (invite_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            {
-                actions.push(UserAction::RotateInvite);
+            let rotate_btn =
+                ui.add_enabled(invite_error.is_none(), egui::Button::new("Trocar convite"));
+            let rotate_clicked = if let Some(hint) = &invite_error {
+                rotate_btn.on_disabled_hover_text(hint.as_str()).clicked()
+            } else {
+                rotate_btn.clicked()
+            };
+            let enter = invite_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if invite_error.is_none() && (rotate_clicked || enter) {
+                actions.push(UserAction::RequestRotateInvite);
             }
         });
         webhooks_section(ui, admin, rooms, actions);
@@ -75,12 +82,60 @@ pub(super) fn admin_section(
     };
     if let Some((color, text)) = message {
         ui.add_space(ROW_GAP);
-        ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
-            ui.colored_label(color, text);
             if ui.small_button("Fechar").clicked() {
                 actions.push(UserAction::DismissAdminNotice);
             }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+            });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    #[test]
+    fn rotate_invite_disabled_below_min_length_and_long_banner_stays_within_bounds() {
+        let admin = AdminState {
+            active: true,
+            new_invite_input: "curta".to_owned(),
+            error: Some(
+                "Mensagem de erro muito longa que precisa quebrar de linha sem cortar o botão fechar na direita."
+                    .to_owned(),
+            ),
+            ..AdminState::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(420.0, 360.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (state, actions): &mut (AdminState, Vec<UserAction>)| {
+                    admin_section(ui, true, state, &[], actions);
+                },
+                (admin, Vec::new()),
+            );
+        harness.run_steps(2);
+
+        let rotate = harness.get_by_label("Trocar convite");
+        rotate.click();
+        harness.run_steps(1);
+        assert!(harness.state().1.is_empty());
+
+        let close_rect = harness.get_by_label("Fechar").rect();
+        assert!(close_rect.right() <= 420.0);
+
+        harness.state_mut().0.new_invite_input = "codigo-valido-123".to_owned();
+        harness.run_steps(2);
+        harness.get_by_label("Trocar convite").click();
+        harness.run_steps(1);
+        assert_eq!(harness.state().1, vec![UserAction::RequestRotateInvite]);
     }
 }

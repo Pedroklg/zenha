@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use crate::platform::settings::{NoiseMode, Settings, VoiceMode};
 use crate::ui_model::AudioDeviceView;
 
-use devices::selected_label;
+use devices::{missing_device_notice, selected_label};
 
 pub use devices::DEFAULT_DEVICE_LABEL;
 pub use hotkeys::HotkeyState;
@@ -34,11 +34,15 @@ pub struct AudioState {
     pub noise: NoiseMode,
     pub voice_mode: VoiceMode,
     pub stream_volume: u8,
+    pub(crate) stream_volume_before_mute: Option<u8>,
     pub participant_volumes: BTreeMap<String, u16>,
     pub noise_gate: Option<i8>,
     pub echo_cancellation: bool,
     pub mic_level: Option<MicLevelView>,
-    pub(super) loaded: bool,
+    pub devices_refreshing: bool,
+    pub devices_refresh_seq: u64,
+    pub(crate) loaded: bool,
+    pub(crate) mic_meter_on: bool,
 }
 
 impl AudioState {
@@ -65,5 +69,31 @@ impl AudioState {
 
     pub fn output_label(&self) -> String {
         selected_label(&self.outputs, self.output.as_deref(), self.loaded)
+    }
+
+    pub(in crate::state) fn missing_device_notice(&self) -> Option<&'static str> {
+        missing_device_notice(
+            self.loaded,
+            self.input.as_deref(),
+            &self.inputs,
+            self.output.as_deref(),
+            &self.outputs,
+        )
+    }
+
+    pub fn is_input_missing(&self) -> bool {
+        self.loaded
+            && self
+                .input
+                .as_deref()
+                .is_some_and(|id| !self.inputs.iter().any(|device| device.id == id))
+    }
+
+    pub fn is_output_missing(&self) -> bool {
+        self.loaded
+            && self
+                .output
+                .as_deref()
+                .is_some_and(|id| !self.outputs.iter().any(|device| device.id == id))
     }
 }

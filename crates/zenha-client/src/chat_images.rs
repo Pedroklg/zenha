@@ -75,6 +75,13 @@ impl ChatImages {
         self.slots.is_empty()
     }
 
+    /// Drops every texture and pending result; thumbnails decode again when drawn.
+    pub fn clear(&mut self) {
+        self.slots.clear();
+        self.order.clear();
+        while self.receiver.try_recv().is_ok() {}
+    }
+
     fn drain(&mut self, ctx: &egui::Context) {
         while let Ok((id, result)) = self.receiver.try_recv() {
             let Some(slot) = self.slots.get_mut(&id) else {
@@ -450,6 +457,18 @@ mod tests {
         let decoded = decode_viewer_image(&path, VIEWER_MAX_TEXTURE_SIDE);
         let _ = std::fs::remove_file(&path);
         assert!(decoded.is_err());
+    }
+
+    #[test]
+    fn clear_drops_slots_and_pending_results() {
+        let mut images = ChatImages::default();
+        images.slots.insert("a".to_owned(), Slot::Loading);
+        images.order.push_back("a".to_owned());
+        let _ = images.sender.send(("a".to_owned(), Err(())));
+        images.clear();
+        assert!(images.is_empty());
+        assert!(images.order.is_empty());
+        assert!(images.receiver.try_recv().is_err());
     }
 
     #[test]

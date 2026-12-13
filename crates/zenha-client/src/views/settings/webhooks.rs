@@ -1,11 +1,15 @@
 //! Webhooks subsection of the admin settings.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 use zenha_protocol::{MAX_WEBHOOK_NAME_LEN, RoomSummary};
 
 use super::{COMBO_WIDTH, CONTROL_GAP, GROUP_GAP, INVITE_INPUT_WIDTH, ROW_GAP};
 use crate::state::{AdminState, CreatedWebhookNotice, UserAction, room_display_title};
 use crate::theme;
+
+const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
 
 pub(super) fn webhooks_section(
     ui: &mut egui::Ui,
@@ -76,8 +80,23 @@ fn created_box(ui: &mut egui::Ui, created: &CreatedWebhookNotice, actions: &mut 
             ui.add_space(CONTROL_GAP);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = ROW_GAP;
-                if ui.add(theme::accent_button("Copiar")).clicked() {
+                let copy_id = ui.make_persistent_id(("created_webhook_copied", &created.url.0));
+                let copied_at = ui.ctx().data(|d| d.get_temp::<Instant>(copy_id));
+                let copied = copied_at.is_some_and(|at| {
+                    let elapsed = at.elapsed();
+                    if elapsed < COPY_FEEDBACK_DURATION {
+                        ui.ctx()
+                            .request_repaint_after(COPY_FEEDBACK_DURATION - elapsed);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                let label = if copied { "Copiado!" } else { "Copiar" };
+                if theme::accent_button_ui(ui, label).clicked() {
                     ui.ctx().copy_text(created.url.0.clone());
+                    ui.ctx().data_mut(|d| d.insert_temp(copy_id, Instant::now()));
+                    ui.ctx().request_repaint_after(COPY_FEEDBACK_DURATION);
                 }
                 if ui.button("Fechar").clicked() {
                     actions.push(UserAction::DismissCreatedWebhook);
@@ -238,6 +257,8 @@ mod tests {
             .iter()
             .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == URL));
         assert!(copied);
+        harness.step();
+        harness.get_by_label("Copiado!");
 
         harness.get_by_label("Fechar").click();
         harness.run_steps(2);

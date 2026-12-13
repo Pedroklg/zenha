@@ -15,6 +15,7 @@ path = "src/main.rs"
 zenha-core.workspace = true
 zenha-protocol.workspace = true
 anyhow.workspace = true
+chrono.workspace = true
 directories.workspace = true
 eframe.workspace = true
 image.workspace = true

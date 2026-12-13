@@ -1,6 +1,6 @@
 //! Room dialogs: password, administration and update confirmation.
 
-use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke};
+use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 use zenha_protocol::{MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN, RoomSummary};
 
 use crate::state::{AdminDialog, RoomPasswordDialog, UserAction, parent_options};
@@ -62,7 +62,7 @@ pub fn room_password_dialog(
                 } else {
                     "Entrar"
                 };
-                let confirm = ui.add_enabled(!current.busy, theme::accent_button(label));
+                let confirm = theme::add_accent(ui, !current.busy, theme::accent_button(label));
                 if confirm.clicked() || enter {
                     actions.push(UserAction::SubmitRoomPassword);
                 }
@@ -212,7 +212,7 @@ pub fn update_confirm_dialog(ctx: &egui::Context, confirming: bool) -> Vec<UserA
             );
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                if ui.add(theme::accent_button("Atualizar")).clicked() {
+                if theme::accent_button_ui(ui, "Atualizar").clicked() {
                     actions.push(UserAction::ConfirmUpdate);
                 }
                 if ui.button("Cancelar").clicked() {
@@ -310,7 +310,7 @@ fn room_edit_dialog_ui(
     ui.horizontal(|ui| {
         let enter = title_enter
             || (password_input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-        if ui.add(theme::accent_button(confirm_label)).clicked() || enter {
+        if theme::accent_button_ui(ui, confirm_label).clicked() || enter {
             actions.push(UserAction::ConfirmAdminDialog);
         }
         if ui.button("Cancelar").clicked() {
@@ -335,13 +335,7 @@ fn confirm_danger_dialog_ui(
     ui.label(RichText::new(body).color(theme::TEXT_SECONDARY));
     ui.add_space(14.0);
     ui.horizontal(|ui| {
-        if ui
-            .add(
-                egui::Button::new(RichText::new(confirm_label).color(Color32::WHITE))
-                    .fill(theme::ERROR),
-            )
-            .clicked()
-        {
+        if theme::danger_button(ui, confirm_label).clicked() {
             actions.push(UserAction::ConfirmAdminDialog);
         }
         if ui.button("Cancelar").clicked() {
@@ -387,5 +381,26 @@ mod password_dialog_tests {
             "{:?}",
             harness.state().1
         );
+    }
+
+    #[test]
+    fn danger_confirmation_dialog_confirms_and_cancels() {
+        let dialog = AdminDialog::DeleteRoom {
+            id: "vip".to_owned(),
+            title: "VIP".to_owned(),
+        };
+        let mut harness = Harness::builder().build_ui_state(
+            |ui, state: &mut (Option<AdminDialog>, Vec<UserAction>)| {
+                theme::install(ui.ctx());
+                let actions = admin_dialog(ui.ctx(), &mut state.0, &[]);
+                state.1.extend(actions);
+            },
+            (Some(dialog), Vec::new()),
+        );
+        harness.run_steps(2);
+
+        harness.get_by_label("Apagar").click();
+        harness.run_steps(2);
+        assert!(harness.state().1.contains(&UserAction::ConfirmAdminDialog));
     }
 }

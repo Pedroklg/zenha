@@ -1,6 +1,6 @@
 //! Dismissible room notices.
 
-use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
+use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Margin, RichText, Stroke};
 
 use crate::state::{RoomState, UserAction};
 use crate::theme;
@@ -59,12 +59,62 @@ pub(super) fn dismissible_banner(
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.colored_label(text_color, message);
+            ui.set_min_width(ui.available_width());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("Fechar").clicked() {
                     actions.push(dismiss_action());
                 }
+                ui.add_space(8.0);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(RichText::new(message).color(text_color)).wrap());
+                });
             });
         });
     ui.add_space(12.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    #[test]
+    fn long_banner_wraps_message_and_keeps_close_button_visible() {
+        let long_msg = "Arquivo salvo em C:\\Users\\Usuario\\Documents\\pasta_muito_comprida\\subpasta\\relatorio_final_do_campeonato.zip";
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(280.0, 200.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, actions: &mut Vec<UserAction>| {
+                    dismissible_banner(
+                        ui,
+                        long_msg,
+                        theme::TEXT,
+                        theme::PANEL_DARK,
+                        theme::BORDER,
+                        || UserAction::DismissChatNotice,
+                        actions,
+                    );
+                },
+                Vec::new(),
+            );
+        harness.run_steps(2);
+
+        let close = harness.get_by_label("Fechar").rect();
+        let text = harness.get_by_label(long_msg).rect();
+        assert!(close.right() <= 280.0, "close button overflowed: {close:?}");
+        assert!(
+            text.right() <= close.left(),
+            "text overlapped close: {text:?} vs {close:?}"
+        );
+        assert!(text.height() > 24.0, "expected message to wrap: {text:?}");
+
+        harness.get_by_label("Fechar").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().as_slice(), &[UserAction::DismissChatNotice]);
+    }
 }
