@@ -1,12 +1,14 @@
 //! Card for a webhook post in the chat.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 use zenha_protocol::{WebhookEmbed, WebhookField, WebhookPost};
 
 use super::linked_text::linked_text;
 use super::links::{ConnectCommand, connect_command};
 use super::webhook_summary::{Summary, summary};
-use crate::format::{DISPLAY_UTC_OFFSET_MINUTES, format_hhmm};
+use crate::format::format_local_hhmm;
 use crate::theme;
 
 pub const BADGE_LABEL: &str = "integração";
@@ -111,10 +113,7 @@ fn header(ui: &mut egui::Ui, post: &WebhookPost) {
                         .color(theme::TEXT_WEAK),
                 );
             });
-        ui.weak(format_hhmm(
-            post.sent_at_unix_ms,
-            DISPLAY_UTC_OFFSET_MINUTES,
-        ));
+        ui.weak(format_local_hhmm(post.sent_at_unix_ms));
     });
 }
 
@@ -155,19 +154,37 @@ fn field_block(ui: &mut egui::Ui, field: &WebhookField) {
     });
 }
 
+const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
+
 fn connect_buttons(ui: &mut egui::Ui, connect: &ConnectCommand) {
     ui.add_space(2.0);
     ui.horizontal(|ui| {
+        let copy_id = ui.make_persistent_id(("connect_copied", &connect.command));
+        let copied_at = ui.ctx().data(|d| d.get_temp::<Instant>(copy_id));
+        let copied = copied_at.is_some_and(|at| {
+            let elapsed = at.elapsed();
+            if elapsed < COPY_FEEDBACK_DURATION {
+                ui.ctx()
+                    .request_repaint_after(COPY_FEEDBACK_DURATION - elapsed);
+                true
+            } else {
+                false
+            }
+        });
+        let label = if copied { "Copiado!" } else { "Copiar" };
         let copy = egui::Button::new(
-            RichText::new("Copiar")
+            RichText::new(label)
                 .font(theme::semibold(14.0))
                 .color(theme::TEXT),
         )
         .corner_radius(CornerRadius::same(8));
         if ui.add(copy).clicked() {
             ui.ctx().copy_text(connect.command.clone());
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(copy_id, Instant::now()));
+            ui.ctx().request_repaint_after(COPY_FEEDBACK_DURATION);
         }
-        if ui.add(theme::accent_button("Conectar")).clicked() {
+        if theme::accent_button_ui(ui, "Conectar").clicked() {
             ui.ctx().open_url(egui::OpenUrl::same_tab(&connect.url));
         }
     });
@@ -224,7 +241,9 @@ mod tests {
         harness.get_by_label("Partida pronta");
         harness.get_by_label("IP da partida:");
         harness.get_by_label("Mapa:");
-        harness.get_by_label("Copiar");
+        harness.get_by_label("Copiar").click();
+        harness.run_steps(2);
+        harness.get_by_label("Copiado!");
         harness.get_by_label("Conectar");
     }
 
@@ -375,7 +394,9 @@ mod tests {
 
         harness.get_by_label("IP da partida:");
         harness.get_by_label_contains("avontZ");
-        harness.get_by_label("Copiar");
+        harness.get_by_label("Copiar").click();
+        harness.run_steps(2);
+        harness.get_by_label("Copiado!");
         harness.get_by_label("Conectar");
         harness.get_by_label("Ocultar detalhes");
 

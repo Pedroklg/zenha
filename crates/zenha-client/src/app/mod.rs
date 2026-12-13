@@ -32,7 +32,8 @@ use crate::updater::{self, AvailableUpdate, UpdateDownloadEvent};
 use crate::views;
 
 #[cfg(any(windows, test))]
-use elevated_warning::ElevatedWarningState;
+use self::elevated_warning::ElevatedWarningState;
+use self::window::DeferredAction;
 
 mod effects;
 #[cfg(any(windows, test))]
@@ -58,6 +59,16 @@ struct DemoUpdateDownload {
     duration: Duration,
 }
 
+enum FileDialogResult {
+    PickFile(Option<PathBuf>),
+    PickAvatar(Option<PathBuf>),
+    SaveFile {
+        source: PathBuf,
+        dest: Option<PathBuf>,
+    },
+    Cancelled,
+}
+
 pub struct App {
     state: AppState,
     session: Box<dyn SessionPort>,
@@ -76,6 +87,9 @@ pub struct App {
     open_sender: Sender<Result<(), ()>>,
     paste_results: Receiver<Result<SavedPastedImage, PasteImageError>>,
     paste_sender: Sender<Result<SavedPastedImage, PasteImageError>>,
+    file_dialog_tx: Sender<FileDialogResult>,
+    file_dialog_rx: Receiver<FileDialogResult>,
+    file_dialog_open: bool,
     personal_hook_tx: Sender<(u64, Result<String, String>)>,
     personal_hook_rx: Receiver<(u64, Result<String, String>)>,
     update_rx: Option<Receiver<AvailableUpdate>>,
@@ -97,8 +111,11 @@ pub struct App {
     pending_gc_notification: Option<NotificationAction>,
     hidden_to_tray: bool,
     ui_visible: bool,
+    tray_trim: DeferredAction,
     quitting: bool,
     fullscreen: bool,
+    window_save_due: Option<Instant>,
+    startup_geometry_settle_frames: u8,
 }
 
 impl App {
@@ -136,6 +153,7 @@ impl App {
         let (save_sender, save_results) = channel();
         let (open_sender, open_results) = channel();
         let (paste_sender, paste_results) = channel();
+        let (file_dialog_tx, file_dialog_rx) = channel();
         let (personal_hook_tx, personal_hook_rx) = channel();
         let (update_download_tx, update_download_rx) = channel();
         let update_rx = if demo_flag {
@@ -177,6 +195,9 @@ impl App {
             open_sender,
             paste_results,
             paste_sender,
+            file_dialog_tx,
+            file_dialog_rx,
+            file_dialog_open: false,
             personal_hook_tx,
             personal_hook_rx,
             update_rx,
@@ -198,8 +219,11 @@ impl App {
             pending_gc_notification: None,
             hidden_to_tray: false,
             ui_visible: true,
+            tray_trim: DeferredAction::default(),
             quitting: false,
             fullscreen: false,
+            window_save_due: None,
+            startup_geometry_settle_frames: 2,
         };
         if demo_flag {
             app.avatars.register_image(

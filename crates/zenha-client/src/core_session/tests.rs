@@ -236,9 +236,37 @@ fn errors_are_described_in_portuguese() {
     assert_eq!(
         events,
         vec![UiEvent::Failed {
-            message: "Não foi possível falar com o servidor de tokens: 500".to_owned()
+            message: "O servidor está temporariamente indisponível. Tente novamente em instantes."
+                .to_owned()
         }]
     );
+
+    // Raw English technical strings must not leak into user-facing translations.
+    for err in [
+        SessionError::TokenServer(
+            "error sending request for url (https://x): dns error: failed to lookup".to_owned(),
+        ),
+        SessionError::Connection(
+            "livekit signal closed: ICE connection failed (status 503)".to_owned(),
+        ),
+        SessionError::CaptureEnded(CaptureEnd::Failed("DXGI HRESULT 0x887A0005".to_owned())),
+        SessionError::Video("libwebrtc vp9 encoder init failed".to_owned()),
+        SessionError::InvalidInput("room name invalid character".to_owned()),
+        SessionError::Internal("tokio channel closed".to_owned()),
+        SessionError::Admin("error sending request for url (https://x)".to_owned()),
+    ] {
+        let translated = describe(&err);
+        let lower = translated.to_ascii_lowercase();
+        assert!(!lower.contains("reqwest"));
+        assert!(!lower.contains("dns"));
+        assert!(!lower.contains("error sending"));
+        assert!(!lower.contains("hresult"));
+        assert!(!lower.contains("libwebrtc"));
+        assert!(!lower.contains("livekit"));
+        assert!(!lower.contains("tokio"));
+        assert!(!lower.contains("invalid character"));
+        assert!(!translated.is_empty());
+    }
 }
 
 #[test]
@@ -285,7 +313,8 @@ fn invite_rejection_and_room_refresh_errors_translate_to_ui_events() {
             "offline".into()
         ))),
         vec![UiEvent::RoomsFailed {
-            message: "Não foi possível falar com o servidor de tokens: offline".to_owned(),
+            message: "Não foi possível conectar ao servidor. Verifique o endereço e sua conexão."
+                .to_owned(),
         }]
     );
 }
@@ -623,7 +652,8 @@ fn chat_command_failures_translate_to_portuguese_notices() {
             "offline".into()
         ))),
         vec![UiEvent::RoomsFailed {
-            message: "Não foi possível falar com o servidor de tokens: offline".to_owned(),
+            message: "Não foi possível conectar ao servidor. Verifique o endereço e sua conexão."
+                .to_owned(),
         }]
     );
 }
@@ -655,6 +685,18 @@ fn cancel_capture_targets_and_ui_visibility_translate_to_core() {
     assert_eq!(
         to_core(UiCommand::SetUiVisible(true)),
         Command::SetUiVisible(true)
+    );
+}
+
+#[test]
+fn mic_meter_translates_to_core() {
+    assert_eq!(
+        to_core(UiCommand::SetMicMeter(true)),
+        Command::SetMicMeter(true)
+    );
+    assert_eq!(
+        to_core(UiCommand::SetMicMeter(false)),
+        Command::SetMicMeter(false)
     );
 }
 
@@ -848,4 +890,33 @@ fn webhook_events_translate_cleanly() {
             id: "abc".to_owned(),
         }]
     );
+}
+
+#[test]
+fn remaining_command_failed_variants_forward_to_ui_except_not_in_room() {
+    let mut translator = Translator::default();
+    assert!(
+        translator
+            .translate(Event::CommandFailed(SessionError::NotInRoom))
+            .is_empty()
+    );
+    assert_eq!(
+        translator.translate(Event::CommandFailed(SessionError::RoomLocked(
+            "vip".to_owned()
+        ))),
+        vec![UiEvent::RoomLocked {
+            room: "vip".to_owned()
+        }]
+    );
+    for err in [
+        SessionError::Connection("timeout".to_owned()),
+        SessionError::InvalidInput("cannot be empty".to_owned()),
+        SessionError::Internal("worker stopped".to_owned()),
+    ] {
+        let events = translator.translate(Event::CommandFailed(err));
+        assert!(matches!(
+            &events[..],
+            [UiEvent::CommandFailed { message }] if !message.is_empty()
+        ));
+    }
 }

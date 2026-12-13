@@ -23,13 +23,13 @@ use std::time::Instant;
 
 use zenha_protocol::RoomSummary;
 
-pub use admin::{AdminDialog, AdminState, parent_options};
+pub use admin::{AdminDialog, AdminState, invite_code_error, parent_options};
 pub use audio::{
     AudioState, DEFAULT_DEVICE_LABEL, DEFAULT_PARTICIPANT_VOLUME, FULL_VOLUME, HotkeyState,
     LobbyVoiceState, MAX_PARTICIPANT_VOLUME, MicLevelView, participant_volume_for,
 };
 pub use chat::{ChatEntry, ChatState, ImageViewer, PendingPastedImage};
-pub use onboarding::{CredentialOp, LoginForm, OnboardingState, display_name_error};
+pub use onboarding::{CredentialOp, LoginErrors, LoginForm, OnboardingState, display_name_error};
 pub use personal_hook::{PersonalHookFetch, PersonalHookPhase, PersonalHookState};
 pub use room::{ConnectionStatus, RoomState, room_display_title};
 pub use room_lock::{RoomPasswordDialog, SecretText, sidebar_order};
@@ -39,11 +39,18 @@ pub use user_action::UserAction;
 pub use webhooks::CreatedWebhookNotice;
 
 use crate::cli::{compile_time_default_server, resolve_initial_server};
-use crate::platform::settings::{RoomKeys, Settings};
+use crate::platform::settings::{RoomKeys, Settings, WindowGeometry};
 use crate::ui_model::UiCommand;
 use crate::views::webhook_summary::Summary;
 use audio::saved_volume_commands;
 use update::UpdateState;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayVoiceState {
+    pub muted: bool,
+    pub deafened: bool,
+    pub room_title: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Screen {
@@ -51,6 +58,47 @@ pub enum Screen {
     Lobby,
     Connecting { room: String },
     InRoom(Box<RoomState>),
+}
+
+/// Navigation tabs in the Settings modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SettingsTab {
+    #[default]
+    Audio,
+    Hotkeys,
+    Profile,
+    General,
+    Integrations,
+    Server,
+}
+
+impl SettingsTab {
+    pub const ALL: [Self; 6] = [
+        Self::Audio,
+        Self::Hotkeys,
+        Self::Profile,
+        Self::General,
+        Self::Integrations,
+        Self::Server,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Audio => "Áudio",
+            Self::Hotkeys => "Atalhos",
+            Self::Profile => "Perfil",
+            Self::General => "Geral",
+            Self::Integrations => "Integrações",
+            Self::Server => "Servidor",
+        }
+    }
+}
+
+/// Pending destructive confirmation inside the Settings modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsConfirm {
+    ChangeServer,
+    RotateInvite,
 }
 
 pub struct AppState {
@@ -65,9 +113,12 @@ pub struct AppState {
     pub invite_copied: bool,
     pub rooms: Vec<RoomSummary>,
     pub audio: AudioState,
+    pub settings_tab: SettingsTab,
+    pub settings_confirm: Option<SettingsConfirm>,
     pub hotkeys: HotkeyState,
     pub close_to_tray: bool,
     pub room_sounds: bool,
+    pub chat_open: bool,
     pub picker: SharePicker,
     pub personal_hook: PersonalHookState,
     pub admin: AdminState,
@@ -75,6 +126,7 @@ pub struct AppState {
     pub avatar_notice: Option<String>,
     pub room_password: Option<RoomPasswordDialog>,
     room_keys: RoomKeys,
+    window_geometry: Option<WindowGeometry>,
     avatar_cache_dir: Option<PathBuf>,
     client_id: String,
     last_room: String,
@@ -136,16 +188,20 @@ impl AppState {
             invite_copied: false,
             rooms: Vec::new(),
             audio,
+            settings_tab: SettingsTab::default(),
+            settings_confirm: None,
             hotkeys: HotkeyState::from_settings(settings),
             close_to_tray: settings.close_to_tray,
             room_sounds: settings.room_sounds,
-            picker: SharePicker::default(),
+            chat_open: settings.chat_open,
+            picker: SharePicker::with_preset(settings.share_preset),
             personal_hook: PersonalHookState::default(),
             admin: AdminState::default(),
             avatar_version: settings.avatar_version.clone(),
             avatar_notice: None,
             room_password: None,
             room_keys: settings.room_keys.clone(),
+            window_geometry: settings.window,
             avatar_cache_dir: None,
             client_id: settings.client_id.clone(),
             last_room: settings.last_room.clone(),
@@ -181,9 +237,13 @@ impl AppState {
         &self.client_id
     }
 
-    pub fn tray_muted(&self) -> Option<bool> {
+    pub fn tray_state(&self) -> Option<TrayVoiceState> {
         match &self.screen {
-            Screen::InRoom(room) => Some(room.muted),
+            Screen::InRoom(room) => Some(TrayVoiceState {
+                muted: room.muted,
+                deafened: room.deafened,
+                room_title: room_display_title(&self.rooms, &room.room).to_owned(),
+            }),
             _ => None,
         }
     }
@@ -215,7 +275,15 @@ impl AppState {
         self.pending_save.take()
     }
 
-    fn settings_snapshot(&self) -> Settings {
+    pub fn window_geometry(&self) -> Option<WindowGeometry> {
+        self.window_geometry
+    }
+
+    pub fn set_window_geometry(&mut self, geometry: Option<WindowGeometry>) {
+        self.window_geometry = geometry;
+    }
+
+    pub fn settings_snapshot(&self) -> Settings {
         Settings {
             client_id: self.client_id.clone(),
             last_room: self.last_room.clone(),
@@ -237,6 +305,9 @@ impl AppState {
             dismissed_update_version: self.update.dismissed_version.clone(),
             avatar_version: self.avatar_version.clone(),
             room_keys: self.room_keys.clone(),
+            chat_open: self.chat_open,
+            share_preset: self.picker.preset,
+            window: self.window_geometry,
             ..self.form.to_settings()
         }
     }

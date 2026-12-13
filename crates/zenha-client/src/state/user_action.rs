@@ -6,7 +6,7 @@ use crate::platform::hotkeys::HotkeyAction;
 use crate::platform::settings::{NoiseMode, VoiceMode};
 use crate::ui_model::SharePresetView;
 
-use super::PendingPastedImage;
+use super::{PendingPastedImage, SettingsTab};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserAction {
@@ -17,7 +17,9 @@ pub enum UserAction {
     SubmitRoomPassword,
     CancelRoomPassword,
     CancelConnect,
+    #[cfg(test)]
     ChangeServer,
+    RequestChangeServer,
     SaveDisplayName,
     /// Effect handled by the app (file dialog); the state does not change.
     PickAvatar,
@@ -50,6 +52,9 @@ pub enum UserAction {
     ToggleChat,
     OpenSettings,
     CloseSettings,
+    SelectSettingsTab(SettingsTab),
+    ConfirmSettingsAction,
+    CancelSettingsConfirm,
     RefreshAudioDevices,
     SelectInputDevice(Option<String>),
     SelectOutputDevice(Option<String>),
@@ -58,6 +63,8 @@ pub enum UserAction {
     SelectVoiceMode(VoiceMode),
     /// Applies the volume while the slider moves; `SaveAudioSettings` stores it once it stops.
     SetStreamVolume(u8),
+    ToggleStreamMute,
+    DismissMissingDeviceNotice,
     /// Applies a remote participant's volume while adjusting; `SaveAudioSettings` persists it.
     SetParticipantVolume {
         identity: String,
@@ -93,9 +100,12 @@ pub enum UserAction {
     RetryUpdate,
     DismissUpdate,
     DismissLobbyNotice,
+    RefreshRooms,
     AdminLogin,
     AdminLogout,
+    #[cfg(test)]
     RotateInvite,
+    RequestRotateInvite,
     DismissAdminNotice,
     OpenCreateRoom,
     OpenEditRoom(String),

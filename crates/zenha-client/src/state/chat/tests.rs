@@ -890,3 +890,42 @@ fn gc_notification_queues_only_new_live_posts_with_summary() {
         [Summary::Lobby { nick: Some(nick), .. }] if nick == "KLG"
     ));
 }
+
+#[test]
+fn can_send_chat_requires_non_empty_valid_draft_or_pending_paste() {
+    assert!(!can_send_chat("", false));
+    assert!(!can_send_chat("   \n\t ", false));
+    assert!(can_send_chat("oi", false));
+    assert!(can_send_chat("  oi  ", false));
+    assert!(!can_send_chat(&"x".repeat(MAX_CHAT_MESSAGE_LEN + 1), false));
+
+    assert!(can_send_chat("", true));
+    assert!(can_send_chat("   ", true));
+    assert!(can_send_chat("legenda", true));
+
+    let mut chat = ChatState::new();
+    assert!(!chat.can_send());
+    chat.draft = "olá".to_owned();
+    assert!(chat.can_send());
+    chat.draft.clear();
+    assert!(!chat.can_send());
+    chat.pending_paste = Some(pasted_image("print.png"));
+    assert!(chat.can_send());
+}
+
+#[test]
+fn chat_open_state_persists_across_sessions() {
+    let mut state = state_with_code();
+    in_room(&mut state);
+    assert!(room(&state).chat.open);
+    state.take_pending_save();
+
+    state.handle_action(UserAction::ToggleChat);
+    assert!(!room(&state).chat.open);
+    let saved = state.take_pending_save().unwrap();
+    assert!(!saved.chat_open);
+
+    let mut restored = AppState::new(&saved, Some("segredo".to_owned()));
+    in_room(&mut restored);
+    assert!(!room(&restored).chat.open);
+}

@@ -34,6 +34,7 @@ impl eframe::App for App {
         self.pump_update_download(ctx);
         self.pump_demo_update(ctx);
         self.pump_personal_hook();
+        self.pump_file_dialogs(ctx);
         #[cfg(windows)]
         self.pump_forwarded_links(ctx);
         let now = Instant::now();
@@ -73,6 +74,9 @@ impl eframe::App for App {
                     TrayAction::ToggleMute => {
                         self.dispatch(ctx, vec![UserAction::ToggleMute]);
                     }
+                    TrayAction::ToggleDeafen => {
+                        self.dispatch(ctx, vec![UserAction::ToggleDeafen]);
+                    }
                     TrayAction::NotificationClicked => {
                         click_pending_notification(ctx, &mut self.pending_gc_notification);
                     }
@@ -83,7 +87,7 @@ impl eframe::App for App {
                 }
             }
             if let Some(tray) = &mut self.tray {
-                tray.sync(self.state.tray_muted());
+                tray.sync_state(self.state.tray_state());
             }
         }
         #[cfg(windows)]
@@ -93,6 +97,7 @@ impl eframe::App for App {
         #[cfg(windows)]
         self.pump_elevated_warnings();
         self.sync_ui_visible(ctx);
+        self.sync_mic_meter(ctx);
         for url in take_steam_urls(ctx) {
             crate::dialogs::open_with_shell(&url);
         }
@@ -122,8 +127,12 @@ impl eframe::App for App {
         let show_password = self.state.show_password_field();
         let ptt_hint = self.state.push_to_talk_hint();
         let update_banner = self.state.visible_update_banner();
+        let had_settings_open = self.state.audio.open;
+        let had_settings_confirm = self.state.settings_confirm.is_some();
         let had_admin_dialog = self.state.admin.dialog.is_some();
         let had_update_dialog = self.state.is_update_confirming();
+        let had_picker_open = self.state.picker.open;
+        let had_room_password = self.state.room_password.is_some();
         let can_save_name = self.state.can_save_name();
         let name_error = display_name_error(&self.state.name_draft);
         let client_id = self.state.client_id().to_owned();
@@ -137,6 +146,8 @@ impl eframe::App for App {
             lobby_notice,
             rooms,
             audio,
+            settings_tab,
+            settings_confirm,
             hotkeys,
             close_to_tray,
             room_sounds,
@@ -194,6 +205,8 @@ impl eframe::App for App {
         actions.extend(views::settings::show(
             ui.ctx(),
             views::settings::SettingsView {
+                tab: *settings_tab,
+                settings_confirm: *settings_confirm,
                 server_url: &form.server_url,
                 name_draft,
                 name_error,
@@ -243,8 +256,16 @@ impl eframe::App for App {
             .iter()
             .any(|action| matches!(action, UserAction::ToggleFullscreen));
         let blocking_overlay_open = had_popup_before_views
+            || had_settings_open
+            || had_settings_confirm
+            || had_picker_open
+            || had_room_password
             || had_admin_dialog
             || had_update_dialog
+            || self.state.audio.open
+            || self.state.settings_confirm.is_some()
+            || self.state.picker.open
+            || self.state.room_password.is_some()
             || self.state.admin.dialog.is_some()
             || self.state.is_update_confirming()
             || ui.ctx().any_popup_open()
@@ -298,12 +319,17 @@ impl eframe::App for App {
         self.prune_images();
         self.prune_avatars(ui.ctx());
         self.sync_renderers();
+        self.sync_mic_meter(ui.ctx());
+
+        self.sync_window_geometry(ui.ctx());
+        self.flush_window_save();
 
         if ui.ctx().input(|i| i.viewport().close_requested())
             && self.state.close_to_tray
             && self.has_tray()
             && !self.quitting
         {
+            self.flush_pending_settings_sync();
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ui.ctx()
@@ -312,6 +338,10 @@ impl eframe::App for App {
             self.renderer.set_paused(true);
             self.preview_renderer.set_paused(true);
             self.sync_ui_visible(ui.ctx());
+            self.sync_mic_meter(ui.ctx());
+            self.on_hidden_to_tray(ui.ctx());
+        } else if ui.ctx().input(|i| i.viewport().close_requested()) {
+            self.flush_pending_settings_sync();
         }
 
         let fullscreen = self.state.is_fullscreen();
@@ -321,13 +351,18 @@ impl eframe::App for App {
                 .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
         if !self.is_hidden(ui.ctx()) {
-            let wait = if self.state.is_watching()
+            let now = Instant::now();
+            let mut wait = if self.state.is_watching()
                 || (self.state.is_sharing_local() && !self.state.is_share_preview_collapsed())
             {
                 Some(VIDEO_REPAINT_INTERVAL)
             } else {
-                self.state.next_refresh_wait(Instant::now())
+                self.state.next_refresh_wait(now)
             };
+            if let Some(due) = self.window_save_due {
+                let save_wait = due.saturating_duration_since(now);
+                wait = Some(wait.map_or(save_wait, |current| current.min(save_wait)));
+            }
             if let Some(wait) = wait {
                 ui.ctx().request_repaint_after(wait);
             }

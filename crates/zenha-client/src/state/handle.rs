@@ -7,7 +7,7 @@ use crate::ui_model::UiCommand;
 
 use super::audio::update_participant_volume;
 use super::{
-    AdminDialog, AppState, FULL_VOLUME, LocalShare, RoomState, Screen, SecretText, UserAction,
+    AdminDialog, AppState, LocalShare, RoomState, Screen, SecretText, SettingsConfirm, UserAction,
     room_display_title,
 };
 
@@ -17,6 +17,7 @@ impl AppState {
             UserAction::SubmitOnboarding => self.submit_onboarding(),
             UserAction::ToggleInviteLink => {
                 self.onboarding.link_open = !self.onboarding.link_open;
+                self.onboarding.focus_link = self.onboarding.link_open;
                 self.onboarding.link_error = None;
                 Vec::new()
             }
@@ -31,7 +32,9 @@ impl AppState {
                 Vec::new()
             }
             UserAction::CancelConnect => self.cancel_connect(),
+            #[cfg(test)]
             UserAction::ChangeServer => self.change_server(),
+            UserAction::RequestChangeServer => self.request_change_server(),
             UserAction::SaveDisplayName => self.save_display_name(),
             UserAction::PickAvatar => Vec::new(),
             UserAction::SetAvatar(path) => {
@@ -106,6 +109,8 @@ impl AppState {
             }),
             UserAction::OpenSettings => {
                 self.audio.open = true;
+                self.audio.devices_refreshing = false;
+                self.settings_confirm = None;
                 self.name_draft.clone_from(&self.form.display_name);
                 self.invite_copied = false;
                 self.personal_hook.copied = false;
@@ -117,6 +122,8 @@ impl AppState {
             }
             UserAction::CloseSettings => {
                 self.audio.open = false;
+                self.audio.devices_refreshing = false;
+                self.settings_confirm = None;
                 self.hotkeys.capturing = None;
                 self.hotkeys.capture_error = None;
                 self.invite_copied = false;
@@ -124,6 +131,21 @@ impl AppState {
                 self.admin.error = None;
                 self.admin.notice = None;
                 self.admin.webhooks.close_session();
+                Vec::new()
+            }
+            UserAction::SelectSettingsTab(tab) => {
+                self.settings_tab = tab;
+                self.hotkeys.capturing = None;
+                self.hotkeys.capture_error = None;
+                Vec::new()
+            }
+            UserAction::ConfirmSettingsAction => match self.settings_confirm.take() {
+                Some(SettingsConfirm::ChangeServer) => self.change_server(),
+                Some(SettingsConfirm::RotateInvite) => self.rotate_invite(),
+                None => Vec::new(),
+            },
+            UserAction::CancelSettingsConfirm => {
+                self.settings_confirm = None;
                 Vec::new()
             }
             UserAction::StartHotkeyCapture(action) => {
@@ -154,19 +176,23 @@ impl AppState {
                     HotkeyAction::PushToTalk => Vec::new(),
                 }
             }
-            UserAction::RefreshAudioDevices => vec![UiCommand::RefreshAudioDevices],
+            UserAction::RefreshAudioDevices => {
+                self.audio.devices_refreshing = true;
+                vec![UiCommand::RefreshAudioDevices]
+            }
             UserAction::SelectInputDevice(id) => self.select_input(id),
             UserAction::SelectOutputDevice(id) => self.select_output(id),
             UserAction::SelectNoiseMode(mode) => self.select_noise(mode),
             UserAction::SetEchoCancellation(enabled) => self.set_echo_cancellation(enabled),
             UserAction::SelectVoiceMode(mode) => self.select_voice_mode(mode),
-            UserAction::SetStreamVolume(percent) => {
-                let percent = percent.min(FULL_VOLUME);
-                if self.audio.stream_volume == percent {
-                    return Vec::new();
-                }
-                self.audio.stream_volume = percent;
-                vec![UiCommand::SetStreamVolume(percent)]
+            UserAction::SetStreamVolume(percent) => self.set_stream_volume(percent),
+            UserAction::ToggleStreamMute => self.toggle_stream_mute(),
+            UserAction::DismissMissingDeviceNotice => {
+                self.with_room(|room| {
+                    room.missing_device_dismissed = true;
+                    Vec::new()
+                });
+                Vec::new()
             }
             UserAction::SetParticipantVolume { identity, percent } => {
                 let Some(applied) = update_participant_volume(
@@ -226,7 +252,10 @@ impl AppState {
                 Vec::new()
             }
             UserAction::SelectSharePreset(preset) => {
-                self.picker.preset = preset;
+                if self.picker.preset != preset {
+                    self.picker.preset = preset;
+                    self.pending_save = Some(self.settings_snapshot());
+                }
                 Vec::new()
             }
             UserAction::StartShare => self.start_share(),
@@ -263,9 +292,11 @@ impl AppState {
             UserAction::ToggleChat => {
                 if let Screen::InRoom(state) = &mut self.screen {
                     state.chat.open = !state.chat.open;
+                    self.chat_open = state.chat.open;
                     if state.chat.open {
                         state.chat.unread = 0;
                     }
+                    self.pending_save = Some(self.settings_snapshot());
                 }
                 Vec::new()
             }
@@ -297,9 +328,15 @@ impl AppState {
                 self.lobby_notice = None;
                 Vec::new()
             }
+            UserAction::RefreshRooms => {
+                self.lobby_error = None;
+                vec![UiCommand::RefreshRooms]
+            }
             UserAction::AdminLogin => self.admin_login(),
             UserAction::AdminLogout => self.admin_logout(),
+            #[cfg(test)]
             UserAction::RotateInvite => self.rotate_invite(),
+            UserAction::RequestRotateInvite => self.request_rotate_invite(),
             UserAction::CreateWebhook => self.create_webhook(),
             UserAction::OpenRevokeWebhook(id) => {
                 self.open_revoke_webhook(id);

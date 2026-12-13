@@ -30,8 +30,8 @@ impl AppState {
             UiEvent::RoomsFailed { message } => {
                 if self.room_password.as_ref().is_some_and(|d| d.busy) {
                     self.on_room_unlock_failed(message);
-                } else if matches!(self.screen, Screen::Lobby | Screen::Connecting { .. }) {
-                    self.lobby_error = Some(message);
+                } else {
+                    self.route_banner_error(message);
                 }
             }
             UiEvent::RoomUnlocked { room, key } => {
@@ -47,6 +47,11 @@ impl AppState {
                 self.audio.inputs = inputs;
                 self.audio.outputs = outputs;
                 self.audio.loaded = true;
+                self.sync_room_missing_device_notice();
+                if self.audio.devices_refreshing {
+                    self.audio.devices_refreshing = false;
+                    self.audio.devices_refresh_seq = self.audio.devices_refresh_seq.wrapping_add(1);
+                }
             }
             UiEvent::Joined {
                 room,
@@ -179,6 +184,9 @@ impl AppState {
                     }
                 }
             }
+            UiEvent::CommandFailed { message } => {
+                self.route_banner_error(message);
+            }
             other => {
                 if let UiEvent::ParticipantLeft { ref identity } = other
                     && matches!(
@@ -209,6 +217,14 @@ impl AppState {
                     self.pending_commands.push(cmd);
                 }
             }
+        }
+    }
+
+    fn route_banner_error(&mut self, message: String) {
+        match &mut self.screen {
+            Screen::InRoom(room) => room.chat.set_notice(message),
+            Screen::Lobby | Screen::Connecting { .. } => self.lobby_error = Some(message),
+            Screen::Onboarding => {}
         }
     }
 }

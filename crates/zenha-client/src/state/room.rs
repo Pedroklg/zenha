@@ -48,6 +48,8 @@ pub struct RoomState {
     pub ptt_held: bool,
     pub ptt_release_at: Option<Instant>,
     pub mic_sent: bool,
+    pub missing_device_notice: Option<&'static str>,
+    pub missing_device_dismissed: bool,
     pub chat: ChatState,
     pub share: ShareState,
 }
@@ -59,6 +61,7 @@ impl RoomState {
         participants: Vec<ParticipantView>,
         voice: LobbyVoiceState,
         mode: VoiceMode,
+        chat_open: bool,
     ) -> Self {
         let mic_sent = voice.effective_muted(mode);
         Self {
@@ -73,7 +76,9 @@ impl RoomState {
             ptt_held: false,
             ptt_release_at: None,
             mic_sent,
-            chat: ChatState::new(),
+            missing_device_notice: None,
+            missing_device_dismissed: false,
+            chat: ChatState::with_open(chat_open),
             share: ShareState::default(),
         }
     }
@@ -139,9 +144,17 @@ impl RoomState {
     fn reset_for_room(&mut self, room: String) -> Option<std::path::PathBuf> {
         self.room = room;
         self.connection_lost_cued = false;
+        self.missing_device_dismissed = false;
         self.participants.clear();
         self.share = ShareState::default();
         self.chat.clear()
+    }
+
+    pub(super) fn sync_missing_device_notice(&mut self, notice: Option<&'static str>) {
+        if self.missing_device_notice != notice {
+            self.missing_device_notice = notice;
+            self.missing_device_dismissed = false;
+        }
     }
 }
 
@@ -153,6 +166,13 @@ pub fn room_display_title<'a>(rooms: &'a [RoomSummary], room_id: &'a str) -> &'a
 }
 
 impl AppState {
+    pub(super) fn sync_room_missing_device_notice(&mut self) {
+        let notice = self.audio.missing_device_notice();
+        if let Screen::InRoom(room) = &mut self.screen {
+            room.sync_missing_device_notice(notice);
+        }
+    }
+
     pub fn mark_refreshed(&mut self, now: Instant) {
         self.last_refresh = Some(now);
     }
@@ -333,6 +353,7 @@ impl AppState {
                     participants,
                     self.lobby_voice,
                     self.audio.voice_mode,
+                    self.chat_open,
                 );
                 if let Some(notice) = self.pending_move_notice.take() {
                     state.chat.set_notice(notice);
@@ -342,6 +363,7 @@ impl AppState {
                 self.lobby_error = None;
                 self.lobby_notice = None;
                 self.screen = Screen::InRoom(Box::new(state));
+                self.sync_room_missing_device_notice();
                 self.last_refresh = None;
                 self.pending_commands.extend(self.room_cue(Cue::SelfJoined));
             }
@@ -364,6 +386,7 @@ impl AppState {
                 if let Some(path) = discarded {
                     self.pending_paste_deletes.push(path);
                 }
+                self.sync_room_missing_device_notice();
                 if is_new_room {
                     self.pending_commands.extend(self.room_cue(Cue::SelfJoined));
                 }
@@ -548,6 +571,7 @@ pub(super) fn apply_room_event(
         | UiEvent::AvatarFailed { .. }
         | UiEvent::RemovedFromRoom { .. }
         | UiEvent::AdminFailed { .. }
+        | UiEvent::CommandFailed { .. }
         | UiEvent::RoomUnlocked { .. }
         | UiEvent::RoomUnlockFailed { .. }
         | UiEvent::RoomLocked { .. } => None,
