@@ -82,6 +82,8 @@ pub struct BotSpec {
     pub p2p: bool,
     pub p2p_timing: Option<P2pTiming>,
     pub share_audio: ShareAudioSource,
+    /// Makes the bot's SDK run a full reconnect this long after it first joins.
+    pub full_reconnect_after: Option<std::time::Duration>,
 }
 
 #[derive(Default)]
@@ -173,6 +175,12 @@ impl BotProcess {
         command.env("ZENHA_AUDIO_TAP", "1");
         if let Some(gain) = spec.echo_test {
             command.env("ZENHA_ECHO_TEST", gain.to_string());
+        }
+        if let Some(after) = spec.full_reconnect_after {
+            command.env(
+                "ZENHA_SIMULATE_FULL_RECONNECT_MS",
+                after.as_millis().to_string(),
+            );
         }
         // Only matters for a bot switched to the enhanced microphone.
         command.env(
@@ -387,6 +395,7 @@ mod tests {
             p2p: true,
             p2p_timing: Some(timing),
             share_audio: ShareAudioSource::Process(4242),
+            full_reconnect_after: None,
         };
         let args = bot_cli_args(&spec);
         let Cli::Bot(parsed) = cli::parse(&args).expect("bot cli args parse") else {

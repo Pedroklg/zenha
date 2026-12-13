@@ -157,7 +157,19 @@ impl<'a> Ctx<'a> {
         invite: &str,
         echo_test: Option<f32>,
     ) -> anyhow::Result<Arc<BotProcess>> {
-        self.spawn_with(BotSpec {
+        let spec = self.spec(name, tone_hz, pattern, invite, echo_test);
+        self.spawn_with(spec)
+    }
+
+    pub(super) fn spec(
+        &self,
+        name: &str,
+        tone_hz: Option<f64>,
+        pattern: bool,
+        invite: &str,
+        echo_test: Option<f32>,
+    ) -> BotSpec {
+        BotSpec {
             name: name.to_owned(),
             token_url: self.setup.token_url(),
             invite: invite.to_owned(),
@@ -169,7 +181,8 @@ impl<'a> Ctx<'a> {
             p2p: false,
             p2p_timing: None,
             share_audio: ShareAudioSource::Off,
-        })
+            full_reconnect_after: None,
+        }
     }
 
     /// Tone bot (so no real microphone is needed) with the P2P share forced on or off.
@@ -192,6 +205,7 @@ impl<'a> Ctx<'a> {
             p2p,
             p2p_timing,
             share_audio: ShareAudioSource::Off,
+            full_reconnect_after: None,
         })
     }
 
@@ -228,6 +242,7 @@ impl<'a> Ctx<'a> {
             p2p: false,
             p2p_timing: None,
             share_audio: ShareAudioSource::Off,
+            full_reconnect_after: None,
         })?;
         bot.send(&BotCommand::SetMuted { muted: true })?;
         bot.send(&BotCommand::SetDeafened { deafened: true })?;
@@ -245,6 +260,14 @@ impl<'a> Ctx<'a> {
     ) -> anyhow::Result<Arc<BotProcess>> {
         let invite = self.setup.invite.clone();
         let bot = self.spawn(name, None, false, &invite, echo_test)?;
+        self.setup_listener(bot)
+    }
+
+    /// Picks the listener's output like `spawn_listener` does, for a bot spawned by hand.
+    pub(super) fn setup_listener(
+        &mut self,
+        bot: Arc<BotProcess>,
+    ) -> anyhow::Result<Arc<BotProcess>> {
         let devices = self.refresh_devices(&bot)?;
         if self.env.listener_outputs.is_empty() {
             self.env.listener_inputs = devices.inputs;

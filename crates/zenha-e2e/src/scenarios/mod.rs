@@ -92,6 +92,14 @@ pub const ALL: &[ScenarioDef] = &[
         run: audio::deafen,
     },
     ScenarioDef {
+        name: "full-reconnect",
+        title: "Voz continua dos dois lados depois da reconexão completa do SDK",
+        needs_media: true,
+        opt_in: false,
+        parallel: false,
+        run: audio::full_reconnect,
+    },
+    ScenarioDef {
         name: "chat",
         title: "Mensagem de chat chega com o remetente certo",
         needs_media: true,
@@ -256,6 +264,7 @@ mod tests {
                 "echo-cancel",
                 "mute",
                 "deafen",
+                "full-reconnect",
                 "chat",
                 "files",
                 "share",

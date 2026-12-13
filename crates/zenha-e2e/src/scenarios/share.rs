@@ -40,6 +40,7 @@ pub(super) fn share_audio(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
         p2p: false,
         p2p_timing: None,
         share_audio: ShareAudioSource::Process(side_tone.pid()),
+        full_reconnect_after: None,
     })?;
     sharer.send(&BotCommand::SetMuted { muted: true })?;
     ctx.join(&sharer, &room)?;
@@ -285,6 +286,7 @@ fn measure_codec_decode(
         p2p: false,
         p2p_timing: None,
         share_audio: ShareAudioSource::Off,
+        full_reconnect_after: None,
     })?;
     sharer.send(&BotCommand::SetMuted { muted: true })?;
     ctx.join(&sharer, room)?;
@@ -301,6 +303,7 @@ fn measure_codec_decode(
         p2p: false,
         p2p_timing: None,
         share_audio: ShareAudioSource::Off,
+        full_reconnect_after: None,
     })?;
     watcher.send(&BotCommand::SetMuted { muted: true })?;
     watcher.send(&BotCommand::SetDeafened { deafened: true })?;
