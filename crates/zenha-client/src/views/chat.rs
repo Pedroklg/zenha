@@ -4,7 +4,9 @@ use zenha_protocol::MAX_CHAT_MESSAGE_LEN;
 use super::linked_text::linked_text;
 use super::webhook_card;
 use crate::chat_images::{ChatImages, ThumbState, ViewerImage, fit_within, pending_paste_thumb_id};
-use crate::format::{DISPLAY_UTC_OFFSET_MINUTES, format_hhmm, format_size};
+use crate::format::{
+    format_day_divider, format_local_hhmm, format_size, local_day_at, local_today,
+};
 use crate::icons;
 use crate::state::{ChatEntry, ChatState, ImageViewer, PendingPastedImage, UserAction};
 use crate::theme;
@@ -118,6 +120,8 @@ pub fn viewer(
 const THUMB_MAX: (f32, f32) = (240.0, 180.0);
 const PASTE_THUMB_MAX: (f32, f32) = (64.0, 48.0);
 const HEADER_HEIGHT: f32 = 64.0;
+const SCROLL_TO_BOTTOM_THRESHOLD: f32 = 24.0;
+const MAX_DROPPED_FILES_HINT: usize = 5;
 
 pub fn show(
     ui: &mut egui::Ui,
@@ -149,12 +153,28 @@ pub fn show(
                     let rect = ui.max_rect();
                     ui.allocate_ui_with_layout(
                         rect.size(),
-                        egui::Layout::left_to_right(egui::Align::Center),
+                        egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            ui.label(
-                                RichText::new("Chat da sala")
-                                    .font(theme::display(16.0))
-                                    .color(theme::TEXT),
+                            let close_btn = egui::Button::new(
+                                RichText::new("×").size(18.0).color(theme::TEXT_WEAK),
+                            )
+                            .frame_when_inactive(false)
+                            .min_size(egui::Vec2::splat(28.0));
+                            if ui.add(close_btn).on_hover_text("Recolher chat").clicked() {
+                                actions.push(UserAction::ToggleChat);
+                            }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new("Chat da sala")
+                                                .font(theme::display(16.0))
+                                                .color(theme::TEXT),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
                             );
                         },
                     );
@@ -184,7 +204,7 @@ pub fn show(
                         ui.add_space(8.0);
                     }
                     if input(ui, chat, &mut actions) {
-                        if chat.draft.is_empty() && chat.pending_paste.is_some() {
+                        if chat.draft.trim().is_empty() && chat.pending_paste.is_some() {
                             actions.push(UserAction::SendPastedImage);
                         } else {
                             actions.push(UserAction::SendChat);
@@ -210,7 +230,60 @@ pub fn show(
                     );
                 });
         });
+
+    let hovered_files = ui.ctx().input(|i| i.raw.hovered_files.len());
+    if hovered_files > 0 {
+        drop_overlay(ui.ctx(), hovered_files);
+    }
+
     actions
+}
+
+fn drop_overlay(ctx: &egui::Context, count: usize) {
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("chat_drop_overlay"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            ui.set_min_size(screen.size());
+            ui.set_max_size(screen.size());
+            ui.painter().rect_filled(
+                screen,
+                CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(0x0F, 0x11, 0x15, 190),
+            );
+            ui.allocate_ui_with_layout(
+                screen.size(),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    ui.add_space((screen.height() * 0.5 - 48.0).max(16.0));
+                    egui::Frame::new()
+                        .fill(theme::PANEL)
+                        .stroke(Stroke::new(1.5, theme::ACCENT))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(28, 20))
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("Solte arquivos para enviar no chat")
+                                        .font(theme::display(18.0))
+                                        .color(theme::TEXT),
+                                );
+                                ui.add_space(4.0);
+                                let detail = if count > MAX_DROPPED_FILES_HINT {
+                                    format!("Até {MAX_DROPPED_FILES_HINT} arquivos por vez")
+                                } else if count == 1 {
+                                    "1 arquivo pronto para envio".to_owned()
+                                } else {
+                                    format!("{count} arquivos prontos para envio")
+                                };
+                                ui.weak(detail);
+                            });
+                        });
+                },
+            );
+        });
 }
 
 fn author_color(
@@ -247,6 +320,48 @@ fn notice(ui: &mut egui::Ui, chat: &ChatState, actions: &mut Vec<UserAction>) {
     ui.add_space(4.0);
 }
 
+fn entry_time_ms(entry: &ChatEntry) -> u64 {
+    match entry {
+        ChatEntry::Text(message) => message.sent_at_unix_ms,
+        ChatEntry::File(file) => file.sent_at_unix_ms,
+        ChatEntry::Webhook(post) => post.sent_at_unix_ms,
+    }
+}
+
+fn is_scrolled_up(content_height: f32, viewport_height: f32, offset_y: f32) -> bool {
+    let max_offset = (content_height - viewport_height).max(0.0);
+    max_offset - offset_y.clamp(0.0, max_offset) > SCROLL_TO_BOTTOM_THRESHOLD
+}
+
+fn day_divider(ui: &mut egui::Ui, label: &str) {
+    let avail = ui.available_width();
+    let line_stroke = Stroke::new(1.0, theme::BORDER);
+    let font = egui::FontId::proportional(11.5);
+    let text_w = ui
+        .fonts_mut(|fonts| fonts.layout_no_wrap(label.to_owned(), font.clone(), theme::TEXT_WEAK))
+        .size()
+        .x;
+    let gap = 8.0;
+    let line_w = ((avail - text_w - gap * 2.0) * 0.5).floor().max(0.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        if line_w > 0.0 {
+            let (left_rect, _) =
+                ui.allocate_exact_size(egui::vec2(line_w, 16.0), egui::Sense::hover());
+            ui.painter()
+                .hline(left_rect.x_range(), left_rect.center().y, line_stroke);
+        }
+        ui.label(RichText::new(label).font(font).color(theme::TEXT_WEAK));
+        if line_w > 0.0 {
+            let (right_rect, _) =
+                ui.allocate_exact_size(egui::vec2(line_w, 16.0), egui::Sense::hover());
+            ui.painter()
+                .hline(right_rect.x_range(), right_rect.center().y, line_stroke);
+        }
+    });
+    ui.add_space(6.0);
+}
+
 fn messages(
     ui: &mut egui::Ui,
     chat: &ChatState,
@@ -256,42 +371,97 @@ fn messages(
     images: &mut ChatImages,
     actions: &mut Vec<UserAction>,
 ) {
-    egui::ScrollArea::vertical()
+    let jump_bottom_id = ui.make_persistent_id("chat_jump_to_bottom");
+    let jump_to_bottom = ui.ctx().data_mut(|d| {
+        let pending = d.get_temp::<bool>(jump_bottom_id).unwrap_or(false);
+        d.remove::<bool>(jump_bottom_id);
+        pending
+    });
+
+    let mut scroll = egui::ScrollArea::vertical()
         .stick_to_bottom(true)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            if chat.has_more {
-                if ui
-                    .add_enabled(
-                        !chat.history_loading,
-                        egui::Button::new("Carregar anteriores"),
+        .auto_shrink([false, false]);
+    if jump_to_bottom {
+        scroll = scroll.vertical_scroll_offset(f32::INFINITY);
+    }
+
+    let scroll_out = scroll.show(ui, |ui| {
+        if chat.has_more {
+            if chat.history_loading {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add(egui::Spinner::new().size(16.0));
+                    ui.weak("Carregando…");
+                });
+            } else if ui.button("Carregar anteriores").clicked() {
+                actions.push(UserAction::LoadOlderChat);
+            }
+            ui.add_space(6.0);
+        }
+        if chat.messages.is_empty() {
+            ui.weak("Nenhuma mensagem ainda.");
+        }
+        let today = local_today();
+        let mut last_day = None;
+        for entry in &chat.messages {
+            if let Some(day) = local_day_at(entry_time_ms(entry))
+                && last_day != Some(day)
+            {
+                if last_day.is_some() {
+                    ui.add_space(2.0);
+                }
+                day_divider(ui, &format_day_divider(day, today));
+                last_day = Some(day);
+            }
+            match entry {
+                ChatEntry::Text(message) => {
+                    text_entry(ui, message, local_identity, is_admin, actions);
+                    ui.add_space(10.0);
+                }
+                ChatEntry::File(file) => {
+                    file_entry(ui, file, participants, local_identity, images, actions);
+                    ui.add_space(10.0);
+                }
+                ChatEntry::Webhook(post) => {
+                    webhook_card::card(ui, post);
+                    ui.add_space(10.0);
+                }
+            }
+        }
+    });
+
+    if !chat.messages.is_empty()
+        && !jump_to_bottom
+        && is_scrolled_up(
+            scroll_out.content_size.y,
+            scroll_out.inner_rect.height(),
+            scroll_out.state.clamped_offset().y,
+        )
+    {
+        let anchor = scroll_out.inner_rect;
+        let btn_area = egui::Rect::from_min_max(
+            egui::pos2(anchor.left(), (anchor.bottom() - 36.0).max(anchor.top())),
+            egui::pos2(anchor.right(), (anchor.bottom() - 4.0).max(anchor.top())),
+        );
+        let clicked = ui
+            .scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(btn_area)
+                    .layout(egui::Layout::right_to_left(egui::Align::Max)),
+                |ui| {
+                    let btn = egui::Button::new(
+                        RichText::new("Ir para o fim").size(12.0).color(theme::TEXT),
                     )
-                    .clicked()
-                {
-                    actions.push(UserAction::LoadOlderChat);
-                }
-                ui.add_space(6.0);
-            }
-            if chat.messages.is_empty() {
-                ui.weak("Nenhuma mensagem ainda.");
-            }
-            for entry in &chat.messages {
-                match entry {
-                    ChatEntry::Text(message) => {
-                        text_entry(ui, message, local_identity, is_admin, actions);
-                        ui.add_space(10.0);
-                    }
-                    ChatEntry::File(file) => {
-                        file_entry(ui, file, participants, local_identity, images, actions);
-                        ui.add_space(10.0);
-                    }
-                    ChatEntry::Webhook(post) => {
-                        webhook_card::card(ui, post);
-                        ui.add_space(10.0);
-                    }
-                }
-            }
-        });
+                    .corner_radius(CornerRadius::same(14));
+                    ui.add(btn).clicked()
+                },
+            )
+            .inner;
+        if clicked {
+            ui.ctx().data_mut(|d| d.insert_temp(jump_bottom_id, true));
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 fn text_entry(
@@ -310,10 +480,7 @@ fn text_entry(
                     .font(theme::semibold(14.0))
                     .color(color),
             );
-            ui.weak(format_hhmm(
-                message.sent_at_unix_ms,
-                DISPLAY_UTC_OFFSET_MINUTES,
-            ));
+            ui.weak(format_local_hhmm(message.sent_at_unix_ms));
             if message.saved {
                 let (icon_rect, icon_resp) =
                     ui.allocate_exact_size(egui::Vec2::splat(13.0), egui::Sense::hover());
@@ -325,13 +492,67 @@ fn text_entry(
         });
         linked_text(ui, &message.text, theme::TEXT_SECONDARY);
     });
-    if message.saved && (is_self || is_admin) {
-        entry.response.container_context_menu(|ui| {
-            if ui.button("Apagar mensagem").clicked() {
-                actions.push(UserAction::DeleteChat(message.id.clone()));
+
+    let menu_id = ui.make_persistent_id(("chat_msg_menu", &message.id));
+    let confirm_id = menu_id.with("confirm_delete");
+    let can_delete = message.saved && (is_self || is_admin);
+    let open_cmd = if entry.response.container_secondary_clicked() {
+        ui.ctx().data_mut(|d| d.remove::<bool>(confirm_id));
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if entry.response.container_clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+
+    let popup = egui::Popup::menu(&entry.response)
+        .id(menu_id)
+        .open_memory(open_cmd)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .at_pointer_fixed()
+        .show(|ui| {
+            ui.set_min_width(156.0);
+            if ui.button("Copiar texto").clicked() {
+                ui.ctx().copy_text(message.text.clone());
                 ui.close();
             }
+            if can_delete {
+                let confirming = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(confirm_id).unwrap_or(false));
+                ui.separator();
+                if confirming {
+                    ui.label(
+                        RichText::new("Apagar mensagem salva?")
+                            .size(12.0)
+                            .color(theme::TEXT_WEAK),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(RichText::new("Confirmar").color(theme::ERROR))
+                            .clicked()
+                        {
+                            actions.push(UserAction::DeleteChat(message.id.clone()));
+                            ui.ctx().data_mut(|d| d.remove::<bool>(confirm_id));
+                            ui.close();
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            ui.ctx().data_mut(|d| d.remove::<bool>(confirm_id));
+                            ui.close();
+                        }
+                    });
+                } else if ui
+                    .button(RichText::new("Apagar mensagem").color(theme::ERROR))
+                    .clicked()
+                {
+                    ui.ctx().data_mut(|d| d.insert_temp(confirm_id, true));
+                    ui.ctx().request_repaint();
+                }
+            }
         });
+
+    if popup.is_none() || popup.as_ref().is_some_and(|p| p.response.should_close()) {
+        ui.ctx().data_mut(|d| d.remove::<bool>(confirm_id));
     }
 }
 
@@ -350,10 +571,7 @@ fn file_entry(
                 .font(theme::semibold(14.0))
                 .color(color),
         );
-        ui.weak(format_hhmm(
-            file.sent_at_unix_ms,
-            DISPLAY_UTC_OFFSET_MINUTES,
-        ));
+        ui.weak(format_local_hhmm(file.sent_at_unix_ms));
     });
     ui.add_space(4.0);
 
@@ -377,7 +595,10 @@ fn file_entry(
                     } else {
                         "Recebendo…"
                     };
-                    ui.add(egui::ProgressBar::new(fraction).text(text));
+                    ui.add(
+                        egui::ProgressBar::new(fraction)
+                            .text(RichText::new(text).color(theme::TEXT)),
+                    );
                 }
                 TransferStateView::Failed(message) => {
                     ui.label(RichText::new(&file.name).font(theme::semibold(13.0)));
@@ -389,7 +610,7 @@ fn file_entry(
                     } else {
                         ThumbState::Failed
                     };
-                    match thumb {
+                    let show_caption = match thumb {
                         ThumbState::Ready(texture) => {
                             let size = texture.resolution_vec2();
                             let max_w = THUMB_MAX.0.min(ui.available_width());
@@ -406,29 +627,38 @@ fn file_entry(
                             if response.clicked() {
                                 actions.push(UserAction::OpenImageViewer(file.id.clone()));
                             }
+                            true
                         }
                         ThumbState::Loading => {
                             ui.spinner();
+                            true
                         }
                         ThumbState::Failed => {
                             ui.label(RichText::new(label).font(theme::semibold(13.0)));
+                            false
                         }
-                    }
+                    };
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(format!(
-                                    "{} · {}",
-                                    file.name,
-                                    format_size(file.size)
-                                ))
-                                .color(ui.visuals().weak_text_color()),
-                            )
-                            .truncate(),
-                        );
+                        if show_caption {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        file.name,
+                                        format_size(file.size)
+                                    ))
+                                    .color(ui.visuals().weak_text_color()),
+                                )
+                                .truncate(),
+                            );
+                        }
                         if file.outgoing {
-                            ui.weak("· enviado");
+                            ui.weak(if show_caption {
+                                "· enviado"
+                            } else {
+                                "Enviado"
+                            });
                         } else if ui.small_button("Salvar").clicked() {
                             actions.push(UserAction::SaveReceivedFile {
                                 source: path.clone(),
@@ -492,7 +722,7 @@ fn pending_paste_card(
                     ui.weak(format_size(pending.size));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        if ui.add(theme::accent_button("Enviar")).clicked() {
+                        if theme::accent_button_ui(ui, "Enviar").clicked() {
                             actions.push(UserAction::SendPastedImage);
                         }
                         if ui.button("Cancelar").clicked() {
@@ -505,20 +735,20 @@ fn pending_paste_card(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TemporaryToggleState {
+struct SaveToggleState {
     active: bool,
     tooltip: &'static str,
 }
 
-fn temporary_toggle_state(save: bool) -> TemporaryToggleState {
+fn save_toggle_state(save: bool) -> SaveToggleState {
     if save {
-        TemporaryToggleState {
-            active: false,
+        SaveToggleState {
+            active: true,
             tooltip: "Mensagem será salva",
         }
     } else {
-        TemporaryToggleState {
-            active: true,
+        SaveToggleState {
+            active: false,
             tooltip: "Mensagem temporária (clique para salvar)",
         }
     }
@@ -527,6 +757,7 @@ fn temporary_toggle_state(save: bool) -> TemporaryToggleState {
 fn input(ui: &mut egui::Ui, chat: &mut ChatState, actions: &mut Vec<UserAction>) -> bool {
     let mut submitted = false;
     let button_size = ui.spacing().interact_size.y;
+    let can_send = chat.can_send();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         if icons::icon_button(ui, button_size, icons::paperclip, false, "Anexar arquivo").clicked()
@@ -535,11 +766,23 @@ fn input(ui: &mut egui::Ui, chat: &mut ChatState, actions: &mut Vec<UserAction>)
         }
         submitted = ui
             .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let toggle = temporary_toggle_state(chat.save);
+                let send_clicked = ui
+                    .add_enabled_ui(can_send, |ui| {
+                        icons::accent_icon_button(
+                            ui,
+                            button_size,
+                            icons::send,
+                            can_send,
+                            "Enviar mensagem",
+                        )
+                    })
+                    .inner
+                    .clicked();
+                let toggle = save_toggle_state(chat.save);
                 if icons::accent_icon_button(
                     ui,
                     button_size,
-                    icons::temporary_clock,
+                    icons::bookmark,
                     toggle.active,
                     toggle.tooltip,
                 )
@@ -547,21 +790,23 @@ fn input(ui: &mut egui::Ui, chat: &mut ChatState, actions: &mut Vec<UserAction>)
                 {
                     chat.save = !chat.save;
                 }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut chat.draft)
-                            .hint_text("Mensagem")
-                            .char_limit(MAX_CHAT_MESSAGE_LEN)
-                            .desired_width(f32::INFINITY),
-                    );
-                    let enter =
-                        response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if enter {
-                        response.request_focus();
-                    }
-                    enter
-                })
-                .inner
+                let enter = ui
+                    .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut chat.draft)
+                                .hint_text("Mensagem")
+                                .char_limit(MAX_CHAT_MESSAGE_LEN)
+                                .desired_width(f32::INFINITY),
+                        );
+                        let enter =
+                            response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if enter {
+                            response.request_focus();
+                        }
+                        enter
+                    })
+                    .inner;
+                enter || (can_send && send_clicked)
             })
             .inner;
     });
@@ -573,19 +818,31 @@ fn input(ui: &mut egui::Ui, chat: &mut ChatState, actions: &mut Vec<UserAction>)
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
-    fn temporary_toggle_reflects_save_flag_and_tooltip() {
-        let mut save = false;
-        let active = temporary_toggle_state(save);
-        assert!(active.active);
-        assert_eq!(active.tooltip, "Mensagem temporária (clique para salvar)");
+    fn save_toggle_highlights_only_when_save_enabled() {
+        let temporary = save_toggle_state(false);
+        assert!(!temporary.active);
+        assert_eq!(
+            temporary.tooltip,
+            "Mensagem temporária (clique para salvar)"
+        );
 
-        save = !save;
-        let saved = temporary_toggle_state(save);
-        assert!(!saved.active);
+        let saved = save_toggle_state(true);
+        assert!(saved.active);
         assert_eq!(saved.tooltip, "Mensagem será salva");
+    }
+
+    #[test]
+    fn scrolled_up_helper_requires_distance_above_threshold() {
+        assert!(!is_scrolled_up(200.0, 300.0, 0.0));
+        assert!(!is_scrolled_up(500.0, 300.0, 200.0));
+        assert!(!is_scrolled_up(500.0, 300.0, 180.0));
+        assert!(is_scrolled_up(500.0, 300.0, 100.0));
+        assert!(is_scrolled_up(500.0, 300.0, 0.0));
     }
 
     #[test]
@@ -660,10 +917,12 @@ mod tests {
         let temp = harness
             .get_by_label("Mensagem temporária (clique para salvar)")
             .rect();
+        let send = harness.get_by_label("Enviar mensagem").rect();
 
         assert!((attach.height() - input.height()).abs() <= 1.0);
         assert!(attach.right() < input.left());
         assert!(input.right() < temp.left());
+        assert!(temp.right() < send.left());
 
         let style = harness.ctx.global_style();
         let font_id = egui::TextStyle::Body.resolve(&style);
@@ -681,6 +940,275 @@ mod tests {
             placeholder_width,
             padding_x
         );
+    }
+
+    #[test]
+    fn send_button_respects_draft_and_paste_and_header_close_toggles_chat() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        struct ChatHarness {
+            chat: ChatState,
+            images: ChatImages,
+            actions: Vec<UserAction>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(340.0, 420.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut ChatHarness| {
+                    state.actions.extend(show(
+                        ui,
+                        &mut state.chat,
+                        &[],
+                        "id-self",
+                        false,
+                        &mut state.images,
+                    ));
+                },
+                ChatHarness {
+                    chat: ChatState::new(),
+                    images: ChatImages::default(),
+                    actions: Vec::new(),
+                },
+            );
+        harness.run_steps(2);
+
+        harness.get_by_label("Enviar mensagem").click();
+        harness.run_steps(2);
+        assert!(!harness.state().actions.contains(&UserAction::SendChat));
+
+        harness.state_mut().chat.draft = "oi".to_owned();
+        harness.run_steps(1);
+        harness.get_by_label("Enviar mensagem").click();
+        harness.run_steps(2);
+        assert!(harness.state().actions.contains(&UserAction::SendChat));
+
+        harness.get_by_label("×").click();
+        harness.run_steps(2);
+        assert!(harness.state().actions.contains(&UserAction::ToggleChat));
+    }
+
+    #[test]
+    fn non_image_file_shows_name_once_and_history_loading_shows_spinner_label() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        struct ChatHarness {
+            chat: ChatState,
+            images: ChatImages,
+        }
+
+        let mut chat = ChatState::new();
+        chat.has_more = true;
+        chat.history_loading = true;
+        chat.messages.push_back(ChatEntry::File(FileTransferView {
+            id: "f-1".to_owned(),
+            sender: "Ana".to_owned(),
+            name: "relatorio.pdf".to_owned(),
+            size: 2048,
+            is_image: false,
+            outgoing: false,
+            sent_at_unix_ms: 1_797_125_400_000,
+            state: TransferStateView::Done {
+                path: PathBuf::from("relatorio.pdf"),
+            },
+        }));
+
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(340.0, 420.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut ChatHarness| {
+                    let _ = show(
+                        ui,
+                        &mut state.chat,
+                        &[],
+                        "id-self",
+                        false,
+                        &mut state.images,
+                    );
+                },
+                ChatHarness {
+                    chat,
+                    images: ChatImages::default(),
+                },
+            );
+        harness.run_steps(2);
+
+        harness.get_by_label("Carregando…");
+        assert!(harness.query_by_label("Carregar anteriores").is_none());
+        assert_eq!(
+            harness.query_all_by_label_contains("relatorio.pdf").count(),
+            1
+        );
+        harness.get_by_label("Salvar");
+    }
+
+    #[test]
+    fn message_context_menu_copies_text_and_confirms_delete_for_saved_messages() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        struct ChatHarness {
+            chat: ChatState,
+            images: ChatImages,
+            actions: Vec<UserAction>,
+        }
+
+        let mut chat = ChatState::new();
+        chat.messages.push_back(ChatEntry::Text(ChatMessageView {
+            id: "msg-temp".to_owned(),
+            sender_id: "id-ana".to_owned(),
+            sender: "Ana".to_owned(),
+            sent_at_unix_ms: 1_797_125_400_000,
+            text: "mensagem temporária".to_owned(),
+            saved: false,
+        }));
+        chat.messages.push_back(ChatEntry::Text(ChatMessageView {
+            id: "msg-saved".to_owned(),
+            sender_id: "id-self".to_owned(),
+            sender: "Você".to_owned(),
+            sent_at_unix_ms: 1_797_125_460_000,
+            text: "mensagem salva".to_owned(),
+            saved: true,
+        }));
+
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(360.0, 480.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut ChatHarness| {
+                    state.actions.extend(show(
+                        ui,
+                        &mut state.chat,
+                        &[],
+                        "id-self",
+                        false,
+                        &mut state.images,
+                    ));
+                },
+                ChatHarness {
+                    chat,
+                    images: ChatImages::default(),
+                    actions: Vec::new(),
+                },
+            );
+        harness.run_steps(2);
+
+        harness
+            .get_by_label("mensagem temporária")
+            .click_secondary();
+        harness.run_steps(2);
+        harness.get_by_label("Copiar texto").click();
+        harness.step();
+        assert!(harness.state().actions.is_empty());
+        assert!(harness.output().platform_output.commands.iter().any(|cmd| {
+            matches!(cmd, egui::OutputCommand::CopyText(text) if text == "mensagem temporária")
+        }));
+
+        harness.get_by_label("mensagem salva").click_secondary();
+        harness.run_steps(2);
+        harness.get_by_label("Copiar texto");
+        harness.get_by_label("Apagar mensagem").click();
+        harness.run_steps(2);
+        assert!(harness.state().actions.is_empty());
+
+        harness.get_by_label("Confirmar").click();
+        harness.run_steps(2);
+        assert_eq!(
+            harness.state().actions,
+            vec![UserAction::DeleteChat("msg-saved".to_owned())]
+        );
+    }
+
+    #[test]
+    fn drag_hover_overlay_and_jump_to_bottom_button_work() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        struct ChatHarness {
+            chat: ChatState,
+            images: ChatImages,
+        }
+
+        let mut chat = ChatState::new();
+        for idx in 0_u32..30 {
+            chat.messages.push_back(ChatEntry::Text(ChatMessageView {
+                id: format!("m-{idx}"),
+                sender_id: "id-ana".to_owned(),
+                sender: "Ana".to_owned(),
+                sent_at_unix_ms: 1_797_125_400_000 + u64::from(idx) * 1_000,
+                text: format!("Linha {idx} de conversa no chat"),
+                saved: false,
+            }));
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(360.0, 360.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut ChatHarness| {
+                    let _ = show(
+                        ui,
+                        &mut state.chat,
+                        &[],
+                        "id-self",
+                        false,
+                        &mut state.images,
+                    );
+                },
+                ChatHarness {
+                    chat,
+                    images: ChatImages::default(),
+                },
+            );
+        harness.run_steps(3);
+
+        assert!(harness.query_by_label("Ir para o fim").is_none());
+        assert!(
+            harness
+                .query_by_label("Solte arquivos para enviar no chat")
+                .is_none()
+        );
+
+        harness.input_mut().hovered_files.push(egui::HoveredFile {
+            path: Some(PathBuf::from("teste.png")),
+            mime: String::new(),
+        });
+        harness.run_steps(2);
+        harness.get_by_label("Solte arquivos para enviar no chat");
+        harness.input_mut().hovered_files.clear();
+        harness.run_steps(2);
+        assert!(
+            harness
+                .query_by_label("Solte arquivos para enviar no chat")
+                .is_none()
+        );
+
+        let visible = harness.get_by_label("Linha 29 de conversa no chat").rect();
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(visible.center()));
+        harness.run_steps(1);
+        harness.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 600.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(3);
+
+        harness.get_by_label("Ir para o fim").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Ir para o fim").is_none());
     }
 
     #[test]

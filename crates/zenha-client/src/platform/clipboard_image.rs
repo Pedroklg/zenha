@@ -11,7 +11,7 @@ use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 use zenha_protocol::MAX_FILE_BYTES;
 
-use crate::format::DISPLAY_UTC_OFFSET_MINUTES;
+use crate::format::local_utc_offset_minutes_at;
 
 const PASTE_DIR_NAME: &str = "zenha-colados";
 const FILE_PREFIX: &str = "print-";
@@ -65,7 +65,11 @@ pub fn save_pasted_image(
     let png = encode_rgba_to_png(width, height, &rgba, MAX_FILE_BYTES)?;
     let size = u64::try_from(png.len()).map_err(|_| PasteImageError::PrepareFailed)?;
     let now_secs = current_unix_secs()?;
-    let base_stem = format_paste_stem_at(now_secs, DISPLAY_UTC_OFFSET_MINUTES);
+    let now_ms = u64::try_from(now_secs)
+        .ok()
+        .and_then(|s| s.checked_mul(1_000))
+        .unwrap_or(0);
+    let base_stem = format_paste_stem_at(now_secs, local_utc_offset_minutes_at(now_ms));
     let (path, name) = write_unique_png(dir, &base_stem, &png)?;
     Ok(SavedPastedImage { path, name, size })
 }

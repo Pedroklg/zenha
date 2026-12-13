@@ -1,4 +1,51 @@
-pub const DISPLAY_UTC_OFFSET_MINUTES: i32 = -180;
+//! Formatting helpers for local timestamps, day dividers, file sizes and server hosts.
+
+use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate};
+
+pub fn local_utc_offset_minutes_at(unix_ms: u64) -> i32 {
+    i64::try_from(unix_ms)
+        .ok()
+        .and_then(DateTime::from_timestamp_millis)
+        .map_or_else(local_utc_offset_minutes_now, |utc| {
+            utc.with_timezone(&Local).offset().local_minus_utc() / 60
+        })
+}
+
+pub fn local_utc_offset_minutes_now() -> i32 {
+    Local::now().offset().local_minus_utc() / 60
+}
+
+pub fn local_today() -> NaiveDate {
+    Local::now().date_naive()
+}
+
+pub fn local_day_at(unix_ms: u64) -> Option<NaiveDate> {
+    day_for_offset(unix_ms, local_utc_offset_minutes_at(unix_ms))
+}
+
+pub fn day_for_offset(unix_ms: u64, utc_offset_minutes: i32) -> Option<NaiveDate> {
+    let millis = i64::try_from(unix_ms).ok()?;
+    let utc = DateTime::from_timestamp_millis(millis)?;
+    let offset_secs = utc_offset_minutes.checked_mul(60)?;
+    let offset = FixedOffset::east_opt(offset_secs)?;
+    Some(utc.with_timezone(&offset).date_naive())
+}
+
+pub fn format_day_divider(date: NaiveDate, today: NaiveDate) -> String {
+    if date == today {
+        "Hoje".to_owned()
+    } else if today.pred_opt() == Some(date) {
+        "Ontem".to_owned()
+    } else if date.year() == today.year() {
+        format!("{:02}/{:02}", date.day(), date.month())
+    } else {
+        format!("{:02}/{:02}/{:04}", date.day(), date.month(), date.year())
+    }
+}
+
+pub fn format_local_hhmm(unix_ms: u64) -> String {
+    format_hhmm(unix_ms, local_utc_offset_minutes_at(unix_ms))
+}
 
 pub fn format_hhmm(unix_ms: u64, utc_offset_minutes: i32) -> String {
     let minutes = i64::try_from(unix_ms / 60_000).unwrap_or(0) + i64::from(utc_offset_minutes);
@@ -60,6 +107,9 @@ mod tests {
         let ms = (13 * 60 + 5) * 60_000;
         assert_eq!(format_hhmm(ms, 0), "13:05");
         assert_eq!(format_hhmm(ms, -180), "10:05");
+        assert_eq!(format_hhmm(ms, -240), "09:05");
+        assert_eq!(format_hhmm(ms, -300), "08:05");
+        assert_eq!(format_hhmm(ms, -120), "11:05");
     }
 
     #[test]
@@ -77,5 +127,46 @@ mod tests {
         let ms = 60 * 60_000;
         assert_eq!(format_hhmm(ms, -180), "22:00");
         assert_eq!(format_hhmm(23 * 60 * 60_000, 120), "01:00");
+    }
+
+    #[test]
+    fn local_offset_is_within_valid_timezone_range() {
+        let now_offset = local_utc_offset_minutes_now();
+        assert!((-12 * 60..=14 * 60).contains(&now_offset));
+        let epoch_offset = local_utc_offset_minutes_at(0);
+        assert!((-12 * 60..=14 * 60).contains(&epoch_offset));
+        let overflow_offset = local_utc_offset_minutes_at(u64::MAX);
+        assert_eq!(overflow_offset, now_offset);
+    }
+
+    #[test]
+    fn computes_local_day_across_utc_offset_boundaries() {
+        // 2026-12-13 01:30:00 UTC -> 2026-12-12 22:30:00 in UTC-3, 2026-12-13 01:30:00 in UTC
+        let ms = 1_797_125_400_000;
+        assert_eq!(day_for_offset(ms, 0), NaiveDate::from_ymd_opt(2026, 12, 13));
+        assert_eq!(
+            day_for_offset(ms, -180),
+            NaiveDate::from_ymd_opt(2026, 12, 12)
+        );
+        assert_eq!(day_for_offset(u64::MAX, -180), None);
+        assert_eq!(day_for_offset(ms, 24 * 60), None);
+    }
+
+    #[test]
+    fn formats_day_dividers_for_today_yesterday_same_year_and_past_year() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 13).expect("valid test date");
+        assert_eq!(format_day_divider(today, today), "Hoje");
+
+        let yesterday = NaiveDate::from_ymd_opt(2026, 12, 12).expect("valid test date");
+        assert_eq!(format_day_divider(yesterday, today), "Ontem");
+
+        let earlier_same_year = NaiveDate::from_ymd_opt(2026, 12, 5).expect("valid test date");
+        assert_eq!(format_day_divider(earlier_same_year, today), "05/12");
+
+        let previous_year = NaiveDate::from_ymd_opt(2025, 12, 31).expect("valid test date");
+        assert_eq!(format_day_divider(previous_year, today), "31/12/2025");
+
+        let jan_one = NaiveDate::from_ymd_opt(2026, 1, 1).expect("valid test date");
+        assert_eq!(format_day_divider(previous_year, jan_one), "Ontem");
     }
 }
