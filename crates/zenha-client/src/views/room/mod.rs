@@ -33,6 +33,8 @@ pub(crate) use center::{
 };
 
 pub(super) const HEADER_HEIGHT: f32 = 64.0;
+/// Shared by the sidebar, room and chat footers so their top borders line up.
+pub(super) const FOOTER_HEIGHT: f32 = 64.0;
 const MIN_CENTER_WIDTH: f32 = 340.0;
 const CHAT_MIN_WIDTH: f32 = 240.0;
 const CHAT_MAX_WIDTH: f32 = 480.0;

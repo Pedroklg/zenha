@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, Margin, RichText, Stroke};
 use zenha_protocol::RoomSummary;
 
-use super::room::HEADER_HEIGHT;
+use super::room::{FOOTER_HEIGHT, HEADER_HEIGHT};
 use crate::state::{ConnectionStatus, ShareState, UpdateBanner, UserAction};
 use crate::theme;
 use crate::ui_model::ParticipantView;
@@ -95,10 +95,11 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                         .hline(full.x_range(), bottom, Stroke::new(1.0, theme::BORDER));
                 });
 
+            let footer_pad_y = ((FOOTER_HEIGHT - footer::FOOTER_AVATAR_SIZE) / 2.0) as i8;
             let footer_margin = if compact {
-                Margin::symmetric(10, 10)
+                Margin::symmetric(10, footer_pad_y)
             } else {
-                Margin::same(12)
+                Margin::symmetric(12, footer_pad_y)
             };
             egui::Panel::bottom("sidebar_user_footer")
                 .show_separator_line(false)

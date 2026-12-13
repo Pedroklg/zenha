@@ -12,11 +12,10 @@ use crate::theme;
 use crate::views::room_watch::local_share_preview;
 use crate::views::share::VideoRenderer;
 
-use super::HEADER_HEIGHT;
 use super::banners::{collapsed_chat_notice_banner, share_error_banner};
 use super::participants::participants_grid;
+use super::{FOOTER_HEIGHT, HEADER_HEIGHT};
 
-const FOOTER_HEIGHT: f32 = 72.0;
 const NARROW_CENTER_BREAKPOINT: f32 = 420.0;
 const WARN_BG: Color32 = Color32::from_rgb(0x2B, 0x24, 0x12);
 const DANGER_HOVER_BG: Color32 = Color32::from_rgb(0x3B, 0x1E, 0x1E);

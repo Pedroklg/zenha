@@ -2,6 +2,7 @@ use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 use zenha_protocol::MAX_CHAT_MESSAGE_LEN;
 
 use super::linked_text::linked_text;
+use super::room::FOOTER_HEIGHT;
 use super::webhook_card;
 use crate::chat_images::{ChatImages, ThumbState, ViewerImage, fit_within, pending_paste_thumb_id};
 use crate::format::{
@@ -186,16 +187,17 @@ pub fn show(
                     );
                 });
 
+            let input_pad_y = ((FOOTER_HEIGHT - ui.spacing().interact_size.y) / 2.0).max(0.0) as i8;
             egui::Panel::bottom("chat_input")
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
                         .fill(theme::PANEL)
-                        .inner_margin(Margin::same(12)),
+                        .inner_margin(Margin::symmetric(12, input_pad_y)),
                 )
                 .show(ui, |ui| {
                     let full = ui.clip_rect();
-                    let top = ui.max_rect().top() - 12.0;
+                    let top = ui.max_rect().top() - f32::from(input_pad_y);
                     ui.painter()
                         .hline(full.x_range(), top, Stroke::new(1.0, theme::BORDER));
                     notice(ui, chat, &mut actions);
