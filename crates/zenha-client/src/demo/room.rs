@@ -131,6 +131,7 @@ impl DemoSession {
             join + self.delays.remote_share,
             UiEvent::RemoteScreenShareStarted {
                 identity: "demo-ana".to_owned(),
+                initial: false,
             },
         );
         self.schedule(late, UiEvent::ParticipantJoined(bruno.clone()));

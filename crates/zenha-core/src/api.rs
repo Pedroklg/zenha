@@ -496,6 +496,8 @@ pub enum Event {
     },
     RemoteScreenShareStarted {
         identity: String,
+        /// Already sharing when the user joined.
+        initial: bool,
     },
     RemoteScreenShareStopped {
         identity: String,

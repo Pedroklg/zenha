@@ -86,14 +86,15 @@ impl ChatState {
         self.prune_viewer();
     }
 
-    pub(super) fn push_message(&mut self, message: ChatMessageView, local_identity: &str) {
+    pub(super) fn push_message(&mut self, message: ChatMessageView, local_identity: &str) -> bool {
         if message.saved && !local_identity.is_empty() && message.sender_id == local_identity {
             self.pending_saved_drafts.pop_front();
         }
         if self.contains_text_id(&message.id) {
-            return;
+            return false;
         }
         self.push(ChatEntry::Text(message), true);
+        true
     }
 
     pub(super) fn push_webhook(&mut self, post: WebhookPost) -> bool {

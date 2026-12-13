@@ -41,6 +41,7 @@ pub struct RoomState {
     pub local_identity: String,
     pub participants: Vec<ParticipantView>,
     pub status: ConnectionStatus,
+    pub(super) connection_lost_cued: bool,
     pub muted: bool,
     pub deafened: bool,
     muted_before_deafen: bool,
@@ -65,6 +66,7 @@ impl RoomState {
             local_identity,
             participants,
             status: ConnectionStatus::Connected,
+            connection_lost_cued: false,
             muted: voice.muted,
             deafened: voice.deafened,
             muted_before_deafen: voice.muted_before_deafen,
@@ -136,6 +138,7 @@ impl RoomState {
 
     fn reset_for_room(&mut self, room: String) -> Option<std::path::PathBuf> {
         self.room = room;
+        self.connection_lost_cued = false;
         self.participants.clear();
         self.share = ShareState::default();
         self.chat.clear()
@@ -353,6 +356,7 @@ impl AppState {
                 state.local_identity = local_identity;
                 state.participants = participants;
                 state.status = ConnectionStatus::Connected;
+                state.connection_lost_cued = false;
                 state.share = ShareState::default();
                 if let Some(notice) = self.pending_move_notice.take() {
                     state.chat.set_notice(notice);
@@ -402,20 +406,29 @@ pub(super) struct RoomEventOutcome {
     pub(super) gc_summary: Option<Summary>,
 }
 
-pub(super) fn apply_room_event(state: &mut RoomState, event: UiEvent) -> RoomEventOutcome {
+pub(super) fn apply_room_event(
+    state: &mut RoomState,
+    event: UiEvent,
+    window_focused: bool,
+) -> RoomEventOutcome {
     let mut gc_summary = None;
     let cue = match event {
         UiEvent::Connecting => {
             state.status = ConnectionStatus::Connecting;
+            state.connection_lost_cued = false;
             None
         }
         UiEvent::Reconnecting => {
+            let lost = state.status == ConnectionStatus::Connected;
             state.status = ConnectionStatus::Reconnecting;
-            None
+            lost.then_some(Cue::ConnectionLost)
         }
         UiEvent::Reconnected => {
+            let restored =
+                state.status == ConnectionStatus::Reconnecting && state.connection_lost_cued;
             state.status = ConnectionStatus::Connected;
-            None
+            state.connection_lost_cued = false;
+            restored.then_some(Cue::ConnectionRestored)
         }
         UiEvent::ParticipantJoined(p) => {
             let is_new_peer = state.status == ConnectionStatus::Connected
@@ -443,8 +456,14 @@ pub(super) fn apply_room_event(state: &mut RoomState, event: UiEvent) -> RoomEve
             was_peer.then_some(Cue::PeerLeft)
         }
         UiEvent::ChatReceived(message) => {
-            state.chat.push_message(message, &state.local_identity);
-            None
+            let from_other =
+                !state.local_identity.is_empty() && message.sender_id != state.local_identity;
+            let added = state.chat.push_message(message, &state.local_identity);
+            let live = added
+                && state.status == ConnectionStatus::Connected
+                && from_other
+                && !window_focused;
+            live.then_some(Cue::ChatMessage)
         }
         UiEvent::WebhookPosted(post) => {
             let summary = summary(&post);
@@ -476,12 +495,29 @@ pub(super) fn apply_room_event(state: &mut RoomState, event: UiEvent) -> RoomEve
             state.chat.apply_transfer(view);
             None
         }
+        UiEvent::RemoteScreenShareStarted { identity, initial } => {
+            let started = !initial
+                && state.status == ConnectionStatus::Connected
+                && identity != state.local_identity
+                && !state.share.is_sharing_remote(&identity);
+            state
+                .share
+                .apply(UiEvent::RemoteScreenShareStarted { identity, initial });
+            started.then_some(Cue::ShareStarted)
+        }
+        UiEvent::RemoteScreenShareStopped { identity } => {
+            let stopped = state.status == ConnectionStatus::Connected
+                && identity != state.local_identity
+                && state.share.is_sharing_remote(&identity);
+            state
+                .share
+                .apply(UiEvent::RemoteScreenShareStopped { identity });
+            stopped.then_some(Cue::ShareStopped)
+        }
         share @ (UiEvent::ScreenShareStarted { .. }
         | UiEvent::ScreenShareStopped
         | UiEvent::ShareFpsAdapted { .. }
         | UiEvent::ShareFailed { .. }
-        | UiEvent::RemoteScreenShareStarted { .. }
-        | UiEvent::RemoteScreenShareStopped { .. }
         | UiEvent::WatchingStarted { .. }
         | UiEvent::WatchingStopped) => {
             state.share.apply(share);
@@ -853,5 +889,71 @@ mod tests {
         assert_eq!(room_display_title(&rooms, "sala-1"), "Bate-papo");
         assert_eq!(room_display_title(&rooms, "geral"), "geral");
         assert_eq!(room_display_title(&rooms, "desconhecida"), "desconhecida");
+    }
+
+    #[test]
+    fn reconnecting_and_connecting_suppress_share_and_chat_cues() {
+        let mut state = state_with_code();
+        in_room(&mut state);
+        state.set_window_focused(false);
+        state.take_pending_commands();
+
+        // While reconnecting, share and chat events do not play cues.
+        state.apply_event(UiEvent::Reconnecting);
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ConnectionLost)]
+        );
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "ana".to_owned(),
+            initial: false,
+        });
+        state.apply_event(UiEvent::ChatReceived(message(1)));
+        assert!(state.take_pending_commands().is_empty());
+
+        // Once reconnected, a duplicate RemoteScreenShareStarted for ana's existing share still does not play.
+        state.apply_event(UiEvent::Reconnected);
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ConnectionRestored)]
+        );
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "ana".to_owned(),
+            initial: false,
+        });
+        assert!(state.take_pending_commands().is_empty());
+
+        // Full session reconnect resets share state via Joined and sweeps active shares with initial: true;
+        // none of those initial shares play ShareStarted, and they enter share.remote.
+        state.apply_event(UiEvent::Reconnecting);
+        state.take_pending_commands();
+        state.apply_event(UiEvent::Reconnected);
+        state.take_pending_commands();
+        state.apply_event(UiEvent::Joined {
+            room: "geral".to_owned(),
+            local_identity: "pedro".to_owned(),
+            participants: vec![person("pedro"), person("ana")],
+        });
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "ana".to_owned(),
+            initial: true,
+        });
+        assert!(state.take_pending_commands().is_empty());
+        assert!(room(&state).share.is_sharing_remote("ana"));
+
+        // Switching rooms resets to Connecting: incoming events before Joined must not play live cues.
+        state.handle_action(UserAction::SwitchRoom("jogos".to_owned()));
+        state.take_pending_commands();
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "ana".to_owned(),
+            initial: false,
+        });
+        state.apply_event(UiEvent::RemoteScreenShareStopped {
+            identity: "ana".to_owned(),
+        });
+        state.apply_event(UiEvent::ChatReceived(message(2)));
+        state.apply_event(UiEvent::Reconnecting);
+        state.apply_event(UiEvent::Reconnected);
+        assert!(state.take_pending_commands().is_empty());
     }
 }

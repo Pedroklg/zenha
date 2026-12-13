@@ -503,8 +503,8 @@ pub(super) fn deafen(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
 }
 
 pub(super) fn cue(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
-    const MUTED_HZ: f64 = 880.0;
-    const DEAFENED_HZ: f64 = 440.0;
+    const MUTED_HZ: f64 = 392.0;
+    const DEAFENED_HZ: f64 = 196.0;
     const WINDOW: Duration = Duration::from_millis(1000);
     const CUE_LEAD: Duration = Duration::from_millis(300);
 

@@ -354,20 +354,26 @@ mod tests {
             vec![UiCommand::PlayCue(Cue::PeerLeft)]
         );
 
-        // Reconnect and subsequent ParticipantList/Joined must not emit any join/leave cue.
+        // Reconnect emits connection cues, while participant list changes during/after reconnect emit no join/leave cues.
         state.apply_event(UiEvent::Reconnecting);
         state.apply_event(UiEvent::ParticipantJoined(person("carla")));
         state.apply_event(UiEvent::ParticipantLeft {
             identity: "ana".to_owned(),
         });
-        assert!(state.take_pending_commands().is_empty());
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ConnectionLost)]
+        );
         state.apply_event(UiEvent::Reconnected);
         state.apply_event(UiEvent::Joined {
             room: "geral".to_owned(),
             local_identity: "pedro".to_owned(),
             participants: vec![person("pedro"), person("carla")],
         });
-        assert!(state.take_pending_commands().is_empty());
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ConnectionRestored)]
+        );
 
         // Room switch emits SelfLeft immediately, then SelfJoined once the new room connects.
         let switch_cmds = state.handle_action(UserAction::SwitchRoom("jogos".to_owned()));
@@ -488,5 +494,224 @@ mod tests {
             reloaded.handle_action(UserAction::Leave),
             vec![UiCommand::Leave]
         );
+    }
+
+    #[test]
+    fn share_cues_play_live_only_and_respect_room_sounds_and_deafen() {
+        let mut state = state_with_code();
+        in_room(&mut state);
+        state.take_pending_commands();
+
+        // Initial share already running on room join enters share.remote without playing ShareStarted,
+        // while stopping that initial share still plays ShareStopped.
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "carla".to_owned(),
+            initial: true,
+        });
+        assert!(state.take_pending_commands().is_empty());
+        assert!(room(&state).share.is_sharing_remote("carla"));
+        state.apply_event(UiEvent::RemoteScreenShareStopped {
+            identity: "carla".to_owned(),
+        });
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ShareStopped)]
+        );
+
+        // Live remote share start and stop emit ShareStarted and ShareStopped.
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "ana".to_owned(),
+            initial: false,
+        });
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ShareStarted)]
+        );
+        // Duplicate start for the same participant and local identity do not play.
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "ana".to_owned(),
+            initial: false,
+        });
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "pedro".to_owned(),
+            initial: false,
+        });
+        assert!(state.take_pending_commands().is_empty());
+
+        state.apply_event(UiEvent::RemoteScreenShareStopped {
+            identity: "ana".to_owned(),
+        });
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ShareStopped)]
+        );
+        // Stopping a participant who is not sharing does not play.
+        state.apply_event(UiEvent::RemoteScreenShareStopped {
+            identity: "ana".to_owned(),
+        });
+        assert!(state.take_pending_commands().is_empty());
+
+        // Leaving while sharing plays only PeerLeft.
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "ana".to_owned(),
+            initial: false,
+        });
+        state.take_pending_commands();
+        state.apply_event(UiEvent::ParticipantLeft {
+            identity: "ana".to_owned(),
+        });
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::PeerLeft)]
+        );
+
+        // Suppressed when room_sounds is false or deafened.
+        state.handle_action(UserAction::SetRoomSounds(false));
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "bruno".to_owned(),
+            initial: false,
+        });
+        state.apply_event(UiEvent::RemoteScreenShareStopped {
+            identity: "bruno".to_owned(),
+        });
+        assert!(state.take_pending_commands().is_empty());
+
+        state.handle_action(UserAction::SetRoomSounds(true));
+        state.handle_action(UserAction::ToggleDeafen);
+        state.take_pending_commands();
+        state.apply_event(UiEvent::RemoteScreenShareStarted {
+            identity: "bruno".to_owned(),
+            initial: false,
+        });
+        state.apply_event(UiEvent::RemoteScreenShareStopped {
+            identity: "bruno".to_owned(),
+        });
+        assert!(state.take_pending_commands().is_empty());
+    }
+
+    #[test]
+    fn chat_message_cue_plays_only_live_for_others_when_unfocused() {
+        use crate::state::test_support::{message, saved_message, transfer};
+        use crate::ui_model::TransferStateView;
+
+        let mut state = state_with_code();
+        in_room(&mut state);
+        state.take_pending_commands();
+
+        // Focused window suppresses ChatMessage.
+        state.set_window_focused(true);
+        state.apply_event(UiEvent::ChatReceived(message(1)));
+        assert!(state.take_pending_commands().is_empty());
+
+        // Unfocused window plays ChatMessage for another participant's live message.
+        state.set_window_focused(false);
+        state.apply_event(UiEvent::ChatReceived(message(2)));
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ChatMessage)]
+        );
+
+        // Own message, history, duplicate delivery, delete, and file transfer never play ChatMessage.
+        state.apply_event(UiEvent::ChatReceived(saved_message(
+            "own-1", "pedro", "Pedro", "minha",
+        )));
+        state.apply_event(UiEvent::ChatHistory {
+            messages: vec![saved_message("hist-1", "ana", "Ana", "antiga")],
+            has_more: false,
+            before: None,
+            webhook_posts: Vec::new(),
+        });
+        state.apply_event(UiEvent::ChatReceived(saved_message(
+            "hist-1", "ana", "Ana", "antiga",
+        )));
+        state.apply_event(UiEvent::ChatDeleted {
+            id: "hist-1".to_owned(),
+            sender: "ana".to_owned(),
+        });
+        state.apply_event(UiEvent::FileTransfer(transfer(
+            "f-1",
+            false,
+            TransferStateView::InProgress { bytes: 0 },
+        )));
+        assert!(state.take_pending_commands().is_empty());
+
+        // Webhook post plays IntegrationPost, not ChatMessage.
+        state.apply_event(UiEvent::WebhookPosted(zenha_protocol::WebhookPost {
+            id: "wh-1".to_owned(),
+            name: "GC".to_owned(),
+            sent_at_unix_ms: 10,
+            content: Some("oi".to_owned()),
+            embeds: Vec::new(),
+        }));
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::IntegrationPost)]
+        );
+
+        // Suppressed when room_sounds = false or deafened.
+        state.handle_action(UserAction::SetRoomSounds(false));
+        state.apply_event(UiEvent::ChatReceived(message(3)));
+        assert!(state.take_pending_commands().is_empty());
+
+        state.handle_action(UserAction::SetRoomSounds(true));
+        state.handle_action(UserAction::ToggleDeafen);
+        state.take_pending_commands();
+        state.apply_event(UiEvent::ChatReceived(message(4)));
+        assert!(state.take_pending_commands().is_empty());
+    }
+
+    #[test]
+    fn connection_cues_play_once_per_drop_and_restore_only_after_played_loss() {
+        let mut state = state_with_code();
+        in_room(&mut state);
+        state.take_pending_commands();
+
+        // Repeated Reconnecting emits ConnectionLost only on Connected -> Reconnecting.
+        state.apply_event(UiEvent::Reconnecting);
+        state.apply_event(UiEvent::Reconnecting);
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ConnectionLost)]
+        );
+
+        // Reconnected after played ConnectionLost emits ConnectionRestored once.
+        state.apply_event(UiEvent::Reconnected);
+        state.apply_event(UiEvent::Reconnected);
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ConnectionRestored)]
+        );
+
+        // When ConnectionLost was suppressed (room_sounds = false), Reconnected does not play even if re-enabled.
+        state.handle_action(UserAction::SetRoomSounds(false));
+        state.apply_event(UiEvent::Reconnecting);
+        assert!(state.take_pending_commands().is_empty());
+        state.handle_action(UserAction::SetRoomSounds(true));
+        state.apply_event(UiEvent::Reconnected);
+        assert!(state.take_pending_commands().is_empty());
+
+        // Same when deafened during the drop and undeafened before Reconnected.
+        state.handle_action(UserAction::ToggleDeafen);
+        state.take_pending_commands();
+        state.apply_event(UiEvent::Reconnecting);
+        assert!(state.take_pending_commands().is_empty());
+        state.handle_action(UserAction::ToggleDeafen);
+        state.take_pending_commands();
+        state.apply_event(UiEvent::Reconnected);
+        assert!(state.take_pending_commands().is_empty());
+
+        // If ConnectionLost played, disabling room_sounds before Reconnected suppresses ConnectionRestored
+        // and clears the pending restored state.
+        state.apply_event(UiEvent::Reconnecting);
+        assert_eq!(
+            state.take_pending_commands(),
+            vec![UiCommand::PlayCue(Cue::ConnectionLost)]
+        );
+        state.handle_action(UserAction::SetRoomSounds(false));
+        state.apply_event(UiEvent::Reconnected);
+        assert!(state.take_pending_commands().is_empty());
+        state.handle_action(UserAction::SetRoomSounds(true));
+        state.apply_event(UiEvent::Reconnected);
+        assert!(state.take_pending_commands().is_empty());
     }
 }

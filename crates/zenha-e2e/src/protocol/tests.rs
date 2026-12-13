@@ -42,6 +42,18 @@ fn commands_parse_with_snake_and_kebab_names() {
             cue: "undeafened".into()
         })
     );
+    assert_eq!(
+        parse_command(r#"{"cmd":"play_cue","cue":"share_started"}"#),
+        Ok(BotCommand::PlayCue {
+            cue: "share_started".into()
+        })
+    );
+    assert_eq!(
+        parse_command(r#"{"cmd":"play_cue","cue":"connection_restored"}"#),
+        Ok(BotCommand::PlayCue {
+            cue: "connection_restored".into()
+        })
+    );
     assert!(parse_command(r#"{"cmd":"play_cue","cue":"bogus"}"#).is_err());
     assert_eq!(parse_command(r#"{"cmd":"quit"}"#), Ok(BotCommand::Quit));
     assert!(parse_command(r#"{"cmd":"explode"}"#).is_err());
@@ -109,6 +121,11 @@ fn session_commands_map_and_local_ones_do_not() {
         ("peer_joined", Cue::PeerJoined),
         ("peer_left", Cue::PeerLeft),
         ("integration_post", Cue::IntegrationPost),
+        ("share_started", Cue::ShareStarted),
+        ("share_stopped", Cue::ShareStopped),
+        ("chat_message", Cue::ChatMessage),
+        ("connection_lost", Cue::ConnectionLost),
+        ("connection_restored", Cue::ConnectionRestored),
     ] {
         assert_eq!(
             BotCommand::PlayCue { cue: name.into() }.to_core(),
@@ -241,6 +258,15 @@ fn core_events_are_translated() {
     assert_eq!(
         BotEvent::from_core(&Event::ShareFpsAdapted { fps: 30 }),
         Some(BotEvent::ShareFpsAdapted { fps: 30 })
+    );
+    assert_eq!(
+        BotEvent::from_core(&Event::RemoteScreenShareStarted {
+            identity: "ana".into(),
+            initial: true,
+        }),
+        Some(BotEvent::RemoteScreenShareStarted {
+            identity: "ana".into(),
+        })
     );
     let line = encode_event(42, &BotEvent::ShareFpsAdapted { fps: 30 });
     assert_eq!(

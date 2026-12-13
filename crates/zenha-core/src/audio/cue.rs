@@ -1,17 +1,12 @@
-//! Generation of the short confirmation sounds (mute, deafen and join/leave).
+//! Generation of the short confirmation sounds (mute, deafen, room, share, chat and connection).
 
 use std::f64::consts::TAU;
 
-const SELF_AMPLITUDE: f32 = 0.14;
-const PEER_SCALE: f32 = 0.6;
-const SELF_NOTE_SECONDS: f64 = 0.120;
-const PEER_NOTE_SECONDS: f64 = 0.100;
-const GAP_SECONDS: f64 = 0.015;
 const ATTACK_SECONDS: f64 = 0.005;
-const RELEASE_SECONDS: f64 = 0.008;
-const DECAY_RATE: f64 = 3.5;
-// Peak of sin(x) + 0.3*sin(2x) + 0.1*sin(3x) is ~1.124; keep synthesized peak bounded by target amplitude.
-const HARMONIC_NORM: f64 = 1.125;
+const NOTE_RELEASE_SECONDS: f64 = 0.010;
+const TAIL_SECONDS: f64 = 0.030;
+const END_FADE_SECONDS: f64 = 0.010;
+const FIXED_LOWPASS_HZ: f64 = 3200.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cue {
@@ -24,64 +19,195 @@ pub enum Cue {
     PeerJoined,
     PeerLeft,
     IntegrationPost,
-}
-
-struct CueSpec {
-    notes_hz: &'static [f64],
-    note_seconds: f64,
-    amplitude: f32,
+    ShareStarted,
+    ShareStopped,
+    ChatMessage,
+    ConnectionLost,
+    ConnectionRestored,
 }
 
 impl Cue {
+    pub const ALL: [Self; 14] = [
+        Self::Muted,
+        Self::Unmuted,
+        Self::Deafened,
+        Self::Undeafened,
+        Self::SelfJoined,
+        Self::SelfLeft,
+        Self::PeerJoined,
+        Self::PeerLeft,
+        Self::IntegrationPost,
+        Self::ShareStarted,
+        Self::ShareStopped,
+        Self::ChatMessage,
+        Self::ConnectionLost,
+        Self::ConnectionRestored,
+    ];
+
     fn spec(self) -> CueSpec {
         match self {
-            Self::Unmuted => CueSpec {
-                notes_hz: &[660.0, 880.0],
-                note_seconds: SELF_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE,
-            },
             Self::Muted => CueSpec {
-                notes_hz: &[880.0, 660.0],
-                note_seconds: SELF_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE,
+                timbre: Timbre::Felt,
+                notes: const {
+                    &[
+                        note(0.0, 392.0, 0.09, 1.0),
+                        note(0.09, 293.66, 0.09, 1.0),
+                        note(0.18, 196.0, 0.2, 1.0),
+                    ]
+                },
+                sweep: Some((5000.0, 800.0)),
+                peak: 0.22,
             },
-            Self::Undeafened => CueSpec {
-                notes_hz: &[440.0, 660.0],
-                note_seconds: SELF_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE,
+            Self::Unmuted => CueSpec {
+                timbre: Timbre::Felt,
+                notes: const {
+                    &[
+                        note(0.0, 196.0, 0.09, 0.8),
+                        note(0.09, 293.66, 0.09, 0.9),
+                        note(0.18, 392.0, 0.2, 1.0),
+                    ]
+                },
+                sweep: None,
+                peak: 0.22,
             },
             Self::Deafened => CueSpec {
-                notes_hz: &[660.0, 440.0],
-                note_seconds: SELF_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE,
+                timbre: Timbre::Felt,
+                notes: const { &[note(0.0, 196.0, 0.35, 1.0), note(0.0, 98.0, 0.3, 0.6)] },
+                sweep: Some((2400.0, 220.0)),
+                peak: 0.24,
+            },
+            Self::Undeafened => CueSpec {
+                timbre: Timbre::Felt,
+                notes: const {
+                    &[
+                        note(0.0, 196.0, 0.3, 0.7),
+                        note(0.02, 293.66, 0.3, 0.7),
+                        note(0.04, 392.0, 0.35, 0.8),
+                    ]
+                },
+                sweep: Some((250.0, 5000.0)),
+                peak: 0.22,
             },
             Self::SelfJoined => CueSpec {
-                notes_hz: &[523.25, 659.25, 783.99],
-                note_seconds: SELF_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE,
+                timbre: Timbre::Felt,
+                notes: const {
+                    &[
+                        note(0.0, 523.25, 0.1, 0.8),
+                        note(0.06, 659.25, 0.1, 0.85),
+                        note(0.12, 783.99, 0.1, 0.9),
+                        note(0.18, 1046.5, 0.22, 1.0),
+                    ]
+                },
+                sweep: None,
+                peak: 0.22,
             },
             Self::SelfLeft => CueSpec {
-                notes_hz: &[783.99, 659.25, 523.25],
-                note_seconds: SELF_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE,
+                timbre: Timbre::Felt,
+                notes: const {
+                    &[
+                        note(0.0, 1046.5, 0.1, 1.0),
+                        note(0.07, 783.99, 0.1, 0.9),
+                        note(0.14, 659.25, 0.1, 0.85),
+                        note(0.21, 523.25, 0.2, 0.8),
+                    ]
+                },
+                sweep: None,
+                peak: 0.22,
             },
             Self::PeerJoined => CueSpec {
-                notes_hz: &[329.63, 392.0],
-                note_seconds: PEER_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE * PEER_SCALE,
+                timbre: Timbre::Light,
+                notes: const { &[note(0.0, 659.25, 0.08, 0.8), note(0.08, 880.0, 0.14, 1.0)] },
+                sweep: None,
+                peak: 0.13,
             },
             Self::PeerLeft => CueSpec {
-                notes_hz: &[392.0, 329.63],
-                note_seconds: PEER_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE * PEER_SCALE,
+                timbre: Timbre::Light,
+                notes: const { &[note(0.0, 880.0, 0.08, 1.0), note(0.08, 659.25, 0.14, 0.8)] },
+                sweep: None,
+                peak: 0.13,
             },
             Self::IntegrationPost => CueSpec {
-                notes_hz: &[987.77, 1318.51],
-                note_seconds: PEER_NOTE_SECONDS,
-                amplitude: SELF_AMPLITUDE * PEER_SCALE,
+                timbre: Timbre::Light,
+                notes: const { &[note(0.0, 987.77, 0.08, 0.8), note(0.08, 1318.51, 0.14, 1.0)] },
+                sweep: None,
+                peak: 0.13,
+            },
+            Self::ShareStarted => CueSpec {
+                timbre: Timbre::Light,
+                notes: const { &[note(0.0, 783.99, 0.1, 0.7), note(0.07, 1174.66, 0.18, 1.0)] },
+                sweep: None,
+                peak: 0.11,
+            },
+            Self::ShareStopped => CueSpec {
+                timbre: Timbre::Light,
+                notes: const { &[note(0.0, 1174.66, 0.08, 1.0), note(0.08, 783.99, 0.16, 0.8)] },
+                sweep: None,
+                peak: 0.09,
+            },
+            Self::ChatMessage => CueSpec {
+                timbre: Timbre::Light,
+                notes: const {
+                    &[
+                        note(0.0, 1318.51, 0.05, 0.5),
+                        note(0.05, 1975.53, 0.09, 1.0),
+                    ]
+                },
+                sweep: None,
+                peak: 0.11,
+            },
+            Self::ConnectionLost => CueSpec {
+                timbre: Timbre::Felt,
+                notes: const {
+                    &[
+                        note(0.0, 329.63, 0.06, 1.0),
+                        note(0.06, 311.13, 0.06, 1.0),
+                        note(0.12, 329.63, 0.06, 1.0),
+                        note(0.18, 311.13, 0.06, 1.0),
+                        note(0.24, 329.63, 0.06, 1.0),
+                        note(0.30, 311.13, 0.06, 1.0),
+                    ]
+                },
+                sweep: None,
+                peak: 0.18,
+            },
+            Self::ConnectionRestored => CueSpec {
+                timbre: Timbre::Felt,
+                notes: const { &[note(0.0, 392.0, 0.08, 0.8), note(0.08, 783.99, 0.18, 1.0)] },
+                sweep: None,
+                peak: 0.18,
             },
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Timbre {
+    Felt,
+    Light,
+}
+
+#[derive(Clone, Copy)]
+struct Note {
+    start_s: f64,
+    hz: f64,
+    tau_s: f64,
+    gain: f64,
+}
+
+const fn note(start_s: f64, hz: f64, tau_s: f64, gain: f64) -> Note {
+    Note {
+        start_s,
+        hz,
+        tau_s,
+        gain,
+    }
+}
+
+struct CueSpec {
+    timbre: Timbre,
+    notes: &'static [Note],
+    sweep: Option<(f64, f64)>,
+    peak: f64,
 }
 
 /// Mono samples in -1..1 at the requested rate.
@@ -91,67 +217,101 @@ pub fn cue_samples(cue: Cue, sample_rate: u32) -> Vec<f32> {
     }
     let spec = cue.spec();
     let rate = f64::from(sample_rate);
-    let note_len = (spec.note_seconds * rate).round() as usize;
-    let gap_len = (GAP_SECONDS * rate).round() as usize;
-    let attack_len = (ATTACK_SECONDS * rate).round() as usize;
-    let release_len = (RELEASE_SECONDS * rate).round() as usize;
-
-    let note_count = spec.notes_hz.len();
-    let total_len = note_count * note_len + note_count.saturating_sub(1) * gap_len;
-    let mut out = Vec::with_capacity(total_len);
-    for (idx, &hz) in spec.notes_hz.iter().enumerate() {
-        if idx > 0 {
-            out.resize(out.len() + gap_len, 0.0);
-        }
-        append_note(
-            &mut out,
-            hz,
-            rate,
-            note_len,
-            attack_len,
-            release_len,
-            spec.amplitude,
-        );
+    let max_end = spec
+        .notes
+        .iter()
+        .map(|n| (n.start_s * rate).round() as usize + (6.0 * n.tau_s * rate).round() as usize)
+        .max()
+        .unwrap_or(0);
+    let tail_len = (TAIL_SECONDS * rate).round() as usize;
+    let total_len = max_end + tail_len;
+    if total_len == 0 {
+        return Vec::new();
     }
-    out
+
+    let mut buf = vec![0.0f64; total_len];
+    for &n in spec.notes {
+        add_note(&mut buf, n, spec.timbre, rate);
+    }
+
+    if let Some((from_hz, to_hz)) = spec.sweep {
+        apply_sweep_lowpass(&mut buf, from_hz, to_hz, rate);
+    }
+    apply_two_pole_lowpass(&mut buf, FIXED_LOWPASS_HZ, rate);
+    normalize_and_fade_end(&mut buf, spec.peak, rate);
+
+    buf.into_iter().map(|s| s as f32).collect()
 }
 
-fn append_note(
-    out: &mut Vec<f32>,
-    hz: f64,
-    rate: f64,
-    len: usize,
-    attack_len: usize,
-    release_len: usize,
-    amplitude: f32,
-) {
-    if len == 0 {
+fn add_note(buf: &mut [f64], n: Note, timbre: Timbre, rate: f64) {
+    let start = (n.start_s * rate).round() as usize;
+    let len = (6.0 * n.tau_s * rate).round() as usize;
+    if len == 0 || start >= buf.len() {
         return;
     }
-    let step = TAU * hz / rate;
-    let decay_span = len.saturating_sub(attack_len).max(1) as f64;
-    for i in 0..len {
-        let attack = if attack_len > 0 && i < attack_len {
-            i as f64 / attack_len as f64
-        } else {
-            1.0
-        };
-        let remaining = len - 1 - i;
+    let release_len = ((NOTE_RELEASE_SECONDS * rate).round() as usize).min(len);
+    for j in 0..len {
+        let t = j as f64 / rate;
+        let attack = 1.0 - (-t / ATTACK_SECONDS).exp();
+        let remaining = len - 1 - j;
         let release = if release_len > 0 && remaining < release_len {
             remaining as f64 / release_len as f64
         } else {
             1.0
         };
-        let progress = i.saturating_sub(attack_len) as f64 / decay_span;
-        let fundamental_decay = (-DECAY_RATE * progress).exp();
-        let harmonic_decay = (-2.0 * DECAY_RATE * progress).exp();
+        let v = match timbre {
+            Timbre::Felt => {
+                (TAU * n.hz * t).sin() * (-t / n.tau_s).exp()
+                    + 0.08 * (TAU * 3.99 * n.hz * t).sin() * (-t / 0.03).exp()
+                    + 0.25 * (TAU * 130.0 * t).sin() * (-65.0 * t).exp()
+            }
+            Timbre::Light => {
+                (TAU * n.hz * t).sin() * (-t / n.tau_s).exp()
+                    + 0.12 * (TAU * 3.99 * n.hz * t).sin() * (-t / (0.3 * n.tau_s)).exp()
+            }
+        };
+        buf[start + j] += v * attack * release * n.gain;
+    }
+}
 
-        let phase = step * i as f64;
-        let tone = phase.sin()
-            + 0.3 * harmonic_decay * (2.0 * phase).sin()
-            + 0.1 * harmonic_decay * (3.0 * phase).sin();
-        let envelope = (attack * release * fundamental_decay) as f32;
-        out.push(amplitude * envelope * (tone / HARMONIC_NORM) as f32);
+fn apply_sweep_lowpass(buf: &mut [f64], from_hz: f64, to_hz: f64, rate: f64) {
+    let len_f = buf.len() as f64;
+    let ratio = to_hz / from_hz;
+    let mut y = 0.0f64;
+    for (i, sample) in buf.iter_mut().enumerate() {
+        let fc = from_hz * ratio.powf(i as f64 / len_f);
+        let k = 1.0 - (-TAU * fc / rate).exp();
+        y += k * (*sample - y);
+        *sample = y;
+    }
+}
+
+fn apply_two_pole_lowpass(buf: &mut [f64], cutoff_hz: f64, rate: f64) {
+    let k = 1.0 - (-TAU * cutoff_hz / rate).exp();
+    let mut y1 = 0.0f64;
+    let mut y2 = 0.0f64;
+    for sample in buf {
+        y1 += k * (*sample - y1);
+        y2 += k * (y1 - y2);
+        *sample = y2;
+    }
+}
+
+fn normalize_and_fade_end(buf: &mut [f64], target_peak: f64, rate: f64) {
+    let max_abs = buf.iter().fold(0.0f64, |m, &s| m.max(s.abs()));
+    if max_abs > 0.0 {
+        let scale = target_peak / max_abs;
+        for sample in buf.iter_mut() {
+            *sample *= scale;
+        }
+    }
+    let end_fade = ((END_FADE_SECONDS * rate).round() as usize).min(buf.len());
+    if end_fade > 0 {
+        let fade_start = buf.len() - end_fade;
+        for (offset, sample) in buf[fade_start..].iter_mut().enumerate() {
+            let remaining = end_fade - 1 - offset;
+            *sample *= remaining as f64 / end_fade as f64;
+        }
     }
 }
 
@@ -160,128 +320,140 @@ mod tests {
     use super::*;
 
     const SAMPLE_RATE: u32 = 48_000;
-    const ALL_CUES: [Cue; 9] = [
-        Cue::Muted,
-        Cue::Unmuted,
-        Cue::Deafened,
-        Cue::Undeafened,
-        Cue::SelfJoined,
-        Cue::SelfLeft,
-        Cue::PeerJoined,
-        Cue::PeerLeft,
-        Cue::IntegrationPost,
-    ];
 
     fn peak(samples: &[f32]) -> f32 {
         samples.iter().map(|s| s.abs()).fold(0.0f32, f32::max)
     }
 
-    #[test]
-    fn duration_is_within_expected_range_for_all_cues() {
-        for cue in ALL_CUES {
-            let samples = cue_samples(cue, SAMPLE_RATE);
-            let spec = cue.spec();
-            let note_len = (spec.note_seconds * f64::from(SAMPLE_RATE)).round() as usize;
-            let gap_len = (GAP_SECONDS * f64::from(SAMPLE_RATE)).round() as usize;
-            let expected = spec.notes_hz.len() * note_len + (spec.notes_hz.len() - 1) * gap_len;
-            assert_eq!(samples.len(), expected, "{cue:?}");
-
-            let duration_ms = samples.len() as f64 / f64::from(SAMPLE_RATE) * 1000.0;
-            assert!(
-                (180.0..=500.0).contains(&duration_ms),
-                "{cue:?} duration {duration_ms}ms out of range"
-            );
+    fn goertzel_power(samples: &[f32], stride: usize, hz: f64, sample_rate: u32) -> f64 {
+        let eff_rate = f64::from(sample_rate) / stride as f64;
+        let omega = TAU * hz / eff_rate;
+        let coeff = 2.0 * omega.cos();
+        let count = samples.len().div_ceil(stride);
+        let denom = (count.saturating_sub(1)).max(1) as f64;
+        let mut s1 = 0.0f64;
+        let mut s2 = 0.0f64;
+        for (idx, &sample) in samples.iter().step_by(stride).enumerate() {
+            let hann = 0.5 * (1.0 - (TAU * idx as f64 / denom).cos());
+            let x = f64::from(sample) * hann;
+            let s0 = x + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
         }
-        assert!(
-            cue_samples(Cue::PeerJoined, SAMPLE_RATE).len()
-                < cue_samples(Cue::SelfJoined, SAMPLE_RATE).len()
-        );
-        assert!(
-            cue_samples(Cue::PeerLeft, SAMPLE_RATE).len()
-                < cue_samples(Cue::SelfLeft, SAMPLE_RATE).len()
-        );
+        s1 * s1 + s2 * s2 - coeff * s1 * s2
     }
 
-    #[test]
-    fn peak_amplitude_is_softer_and_peers_are_quieter_than_self() {
-        let mut self_min = f32::MAX;
-        let mut peer_max = 0.0f32;
-        for cue in ALL_CUES {
-            let samples = cue_samples(cue, SAMPLE_RATE);
-            let p = peak(&samples);
-            match cue {
-                Cue::PeerJoined | Cue::PeerLeft | Cue::IntegrationPost => {
-                    assert!((0.06..=0.095).contains(&p), "{cue:?} peak {p}");
-                    peer_max = peer_max.max(p);
-                }
-                _ => {
-                    assert!((0.12..=0.155).contains(&p), "{cue:?} peak {p}");
-                    self_min = self_min.min(p);
-                }
+    fn dominant_hz(samples: &[f32], sample_rate: u32) -> f64 {
+        const STRIDE: usize = 4;
+        let mut best_hz = 50.0;
+        let mut best_power = -1.0f64;
+        let mut f = 50.0;
+        while f <= 2500.0 {
+            let p = goertzel_power(samples, STRIDE, f, sample_rate);
+            if p > best_power {
+                best_power = p;
+                best_hz = f;
             }
+            f += 2.0;
         }
-        assert!(
-            peer_max < self_min * 0.7,
-            "peer_max {peer_max} vs self_min {self_min}"
-        );
+        let mut refined_hz = best_hz;
+        let mut refined_power = best_power;
+        let low = (best_hz - 4.0).max(20.0);
+        let high = best_hz + 4.0;
+        let mut f = low;
+        while f <= high {
+            let p = goertzel_power(samples, STRIDE, f, sample_rate);
+            if p > refined_power {
+                refined_power = p;
+                refined_hz = f;
+            }
+            f += 0.2;
+        }
+        refined_hz
     }
 
     #[test]
-    fn note_edges_and_gaps_are_click_free() {
-        let gap_len = (GAP_SECONDS * f64::from(SAMPLE_RATE)).round() as usize;
-        for cue in ALL_CUES {
+    fn edges_are_click_free_for_all_cues() {
+        for cue in Cue::ALL {
             let samples = cue_samples(cue, SAMPLE_RATE);
-            let spec = cue.spec();
-            let note_len = (spec.note_seconds * f64::from(SAMPLE_RATE)).round() as usize;
+            assert!(!samples.is_empty(), "{cue:?}");
+            assert!(samples.iter().all(|s| s.is_finite()), "{cue:?}");
             assert!(samples[0].abs() < 0.001, "{cue:?} first {}", samples[0]);
             assert!(
                 samples[samples.len() - 1].abs() < 0.001,
                 "{cue:?} last {}",
                 samples[samples.len() - 1]
             );
-            for note_idx in 0..spec.notes_hz.len() - 1 {
-                let gap_start = (note_idx + 1) * note_len + note_idx * gap_len;
-                let gap_end = gap_start + gap_len;
-                assert!(samples[gap_start - 1].abs() < 0.001);
-                assert!(samples[gap_end].abs() < 0.001);
-                assert!(samples[gap_start..gap_end].iter().all(|&s| s == 0.0));
-            }
         }
     }
 
-    fn estimate_hz(note: &[f32], sample_rate: u32) -> f64 {
-        let trim =
-            ((ATTACK_SECONDS.max(RELEASE_SECONDS)) * f64::from(sample_rate)).round() as usize;
-        let middle = &note[trim..note.len() - trim];
-        let crossings = middle
-            .windows(2)
-            .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
-            .count();
-        let duration = middle.len() as f64 / f64::from(sample_rate);
-        (crossings as f64 / 2.0) / duration
+    #[test]
+    fn peak_matches_table_and_other_cues_are_quieter_than_self() {
+        let mut self_min = f32::MAX;
+        let mut other_max = 0.0f32;
+        for cue in Cue::ALL {
+            let samples = cue_samples(cue, SAMPLE_RATE);
+            let p = peak(&samples);
+            let target = cue.spec().peak as f32;
+            assert!(
+                (p - target).abs() <= 0.005,
+                "{cue:?} peak {p} vs target {target}"
+            );
+            match cue {
+                Cue::PeerJoined
+                | Cue::PeerLeft
+                | Cue::IntegrationPost
+                | Cue::ShareStarted
+                | Cue::ShareStopped
+                | Cue::ChatMessage => {
+                    assert!(p <= 0.135, "{cue:?} peak {p}");
+                    other_max = other_max.max(p);
+                }
+                Cue::Muted
+                | Cue::Unmuted
+                | Cue::Deafened
+                | Cue::Undeafened
+                | Cue::SelfJoined
+                | Cue::SelfLeft
+                | Cue::ConnectionLost
+                | Cue::ConnectionRestored => {
+                    assert!(p >= 0.175, "{cue:?} peak {p}");
+                    self_min = self_min.min(p);
+                }
+            }
+        }
+        assert!(
+            other_max < self_min,
+            "other_max {other_max} vs self_min {self_min}"
+        );
     }
 
     #[test]
-    fn note_frequencies_match_table_within_three_percent() {
-        let gap_len = (GAP_SECONDS * f64::from(SAMPLE_RATE)).round() as usize;
-        for cue in ALL_CUES {
+    fn longest_note_frequency_matches_table_within_three_percent() {
+        for cue in Cue::ALL {
             let spec = cue.spec();
-            let note_len = (spec.note_seconds * f64::from(SAMPLE_RATE)).round() as usize;
+            let longest = spec
+                .notes
+                .iter()
+                .copied()
+                .max_by(|a, b| a.tau_s.total_cmp(&b.tau_s))
+                .expect("every cue has at least one note");
             let samples = cue_samples(cue, SAMPLE_RATE);
-            for (idx, &expected_hz) in spec.notes_hz.iter().enumerate() {
-                let start = idx * (note_len + gap_len);
-                let measured = estimate_hz(&samples[start..start + note_len], SAMPLE_RATE);
-                assert!(
-                    (measured - expected_hz).abs() / expected_hz <= 0.03,
-                    "{cue:?} note {idx}: {measured} vs {expected_hz}"
-                );
-            }
+            let rate = f64::from(SAMPLE_RATE);
+            let start = ((longest.start_s + 3.0 * longest.tau_s) * rate).round() as usize;
+            let end = ((longest.start_s + 5.5 * longest.tau_s) * rate).round() as usize;
+            let measured = dominant_hz(&samples[start..end], SAMPLE_RATE);
+            assert!(
+                (measured - longest.hz).abs() / longest.hz <= 0.03,
+                "{cue:?}: measured {measured} Hz vs expected {} Hz",
+                longest.hz
+            );
         }
     }
 
     #[test]
     fn all_cues_produce_distinct_waveforms() {
-        let rendered: Vec<(Cue, Vec<f32>)> = ALL_CUES
+        let rendered: Vec<(Cue, Vec<f32>)> = Cue::ALL
             .iter()
             .map(|&cue| (cue, cue_samples(cue, SAMPLE_RATE)))
             .collect();
@@ -294,7 +466,7 @@ mod tests {
 
     #[test]
     fn zero_sample_rate_returns_empty() {
-        for cue in ALL_CUES {
+        for cue in Cue::ALL {
             assert!(cue_samples(cue, 0).is_empty());
         }
     }

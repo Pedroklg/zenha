@@ -240,7 +240,7 @@ fn ana_shares_and_can_be_watched_until_stop_or_leave() {
     let events = joined(&mut session);
     assert!(events.iter().any(|e| matches!(
         e,
-        UiEvent::RemoteScreenShareStarted { identity } if identity == "demo-ana"
+        UiEvent::RemoteScreenShareStarted { identity, initial: false } if identity == "demo-ana"
     )));
     session.send(UiCommand::WatchScreenShare {
         identity: "demo-ana".to_owned(),

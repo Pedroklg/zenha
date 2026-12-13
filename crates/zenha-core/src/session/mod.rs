@@ -225,8 +225,8 @@ impl Session {
                 level_db,
                 gate_open,
             }),
-            Some(BackendEvent::RemoteScreenShareStarted { identity }) => {
-                self.emit(Event::RemoteScreenShareStarted { identity });
+            Some(BackendEvent::RemoteScreenShareStarted { identity, initial }) => {
+                self.emit(Event::RemoteScreenShareStarted { identity, initial });
             }
             Some(BackendEvent::RemoteScreenShareStopped { identity }) => {
                 let was_watched = self.watching.as_deref() == Some(identity.as_str());

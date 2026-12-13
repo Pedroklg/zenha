@@ -792,6 +792,10 @@ fn integration_post_cue_plays_for_new_live_posts_only_when_room_sounds_enabled()
     // Reconnecting status suppresses the cue as well.
     state.handle_action(UserAction::SetRoomSounds(true));
     state.apply_event(UiEvent::Reconnecting);
+    assert_eq!(
+        state.take_pending_commands(),
+        vec![UiCommand::PlayCue(Cue::ConnectionLost)]
+    );
     state.apply_event(UiEvent::WebhookPosted(webhook_post("w-3")));
     assert!(state.take_pending_commands().is_empty());
 }
