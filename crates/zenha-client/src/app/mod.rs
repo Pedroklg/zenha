@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+#[cfg(windows)]
+use zenha_core::win_platform::foreground::ForegroundWatcher;
+
 use crate::avatars::Avatars;
 use crate::chat_images::{ChatImages, ViewerImage};
 use crate::cli::StartupLink;
@@ -28,7 +31,12 @@ use crate::ui_model::SessionPort;
 use crate::updater::{self, AvailableUpdate, UpdateDownloadEvent};
 use crate::views;
 
+#[cfg(any(windows, test))]
+use elevated_warning::ElevatedWarningState;
+
 mod effects;
+#[cfg(any(windows, test))]
+mod elevated_warning;
 mod frame;
 mod pump;
 #[cfg(test)]
@@ -81,6 +89,10 @@ pub struct App {
     global_keys: Option<GlobalKeys>,
     #[cfg(windows)]
     tray: Option<Tray>,
+    #[cfg(windows)]
+    foreground_watcher: Option<ForegroundWatcher>,
+    #[cfg(any(windows, test))]
+    elevated_warnings: ElevatedWarningState,
     #[cfg(any(windows, test))]
     pending_gc_notification: Option<NotificationAction>,
     hidden_to_tray: bool,
@@ -143,6 +155,10 @@ impl App {
         let global_keys = (!cfg!(test)).then(|| GlobalKeys::new(ctx)).flatten();
         #[cfg(windows)]
         let tray = (!cfg!(test)).then(|| Tray::new(ctx)).flatten();
+        #[cfg(windows)]
+        let foreground_watcher = (!cfg!(test))
+            .then(|| elevated_warning::start_foreground_watcher(ctx))
+            .flatten();
         let mut app = Self {
             state,
             session,
@@ -174,6 +190,10 @@ impl App {
             global_keys,
             #[cfg(windows)]
             tray,
+            #[cfg(windows)]
+            foreground_watcher,
+            #[cfg(any(windows, test))]
+            elevated_warnings: ElevatedWarningState::from_current_process(),
             #[cfg(any(windows, test))]
             pending_gc_notification: None,
             hidden_to_tray: false,

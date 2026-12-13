@@ -182,6 +182,13 @@ impl AppState {
         }
     }
 
+    pub fn is_connected_to_room(&self) -> bool {
+        matches!(
+            &self.screen,
+            Screen::InRoom(room) if room.status == ConnectionStatus::Connected
+        )
+    }
+
     pub fn take_credential_ops(&mut self) -> Vec<CredentialOp> {
         std::mem::take(&mut self.pending_credential_ops)
     }

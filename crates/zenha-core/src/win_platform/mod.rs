@@ -1,6 +1,7 @@
-//! Safe Rust wrappers over Windows platform APIs: Credential Manager, system tray and global hotkeys.
+//! Safe Rust wrappers over Windows platform APIs: Credential Manager, foreground watcher, system tray and global hotkeys.
 
 pub mod credentials;
+pub mod foreground;
 pub mod hotkeys;
 pub mod tray;
 

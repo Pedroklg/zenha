@@ -19,6 +19,8 @@ use crate::views;
 use crate::views::webhook_summary::Summary;
 
 use super::App;
+#[cfg(windows)]
+use super::elevated_warning;
 
 const VIDEO_REPAINT_INTERVAL: Duration = Duration::from_millis(33);
 
@@ -71,9 +73,7 @@ impl eframe::App for App {
                         self.dispatch(ctx, vec![UserAction::ToggleMute]);
                     }
                     TrayAction::NotificationClicked => {
-                        if let Some(action) = self.pending_gc_notification.take() {
-                            execute_gc_notification(ctx, action);
-                        }
+                        click_pending_notification(ctx, &mut self.pending_gc_notification);
                     }
                     TrayAction::Quit => {
                         self.quitting = true;
@@ -89,6 +89,8 @@ impl eframe::App for App {
         self.pump_gc_notifications(ctx);
         #[cfg(not(windows))]
         let _ = self.state.take_pending_gc_notifications();
+        #[cfg(windows)]
+        self.pump_elevated_warnings();
         self.sync_ui_visible(ctx);
         for url in take_steam_urls(ctx) {
             crate::dialogs::open_with_shell(&url);
@@ -361,6 +363,40 @@ impl App {
         tray.notify(&notification.title, &notification.text);
         self.pending_gc_notification = Some(notification.action);
     }
+
+    fn pump_elevated_warnings(&mut self) {
+        let Some(watcher) = &self.foreground_watcher else {
+            return;
+        };
+        let events = watcher.drain_events();
+        if events.is_empty() {
+            return;
+        }
+        let Some(tray) = &self.tray else {
+            return;
+        };
+        let in_room = self.state.is_connected_to_room();
+        let has_hotkey = self.state.hotkeys.has_any();
+        for event in events {
+            if let Some(warning) = self.elevated_warnings.on_elevated_foreground(
+                event.pid,
+                &event.exe_name,
+                in_room,
+                has_hotkey,
+            ) {
+                tracing::info!(
+                    pid = warning.pid,
+                    exe = %warning.exe_name,
+                    "focused process is elevated; global hotkeys blocked"
+                );
+                elevated_warning::dispatch_elevated_warning(
+                    &warning,
+                    &mut self.pending_gc_notification,
+                    |title, text| tray.notify(title, text),
+                );
+            }
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -383,6 +419,16 @@ pub(super) fn execute_gc_notification(ctx: &egui::Context, action: NotificationA
         NotificationAction::OpenLobby { url } => {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn click_pending_notification(
+    ctx: &egui::Context,
+    pending: &mut Option<NotificationAction>,
+) {
+    if let Some(action) = pending.take() {
+        execute_gc_notification(ctx, action);
     }
 }
 

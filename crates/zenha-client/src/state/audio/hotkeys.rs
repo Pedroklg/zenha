@@ -32,6 +32,12 @@ impl HotkeyState {
         }
     }
 
+    pub fn has_any(&self) -> bool {
+        [&self.mute, &self.deafen, &self.ptt]
+            .into_iter()
+            .any(|binding| binding.as_deref().is_some_and(|b| !b.is_empty()))
+    }
+
     pub fn registrations(&self, push_to_talk: bool) -> Vec<(HotkeyAction, String)> {
         if self.capturing.is_some() {
             return Vec::new();

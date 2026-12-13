@@ -83,3 +83,35 @@ fn tray_muted_reflects_room_presence_and_mute_state() {
     state.handle_action(UserAction::Leave);
     assert_eq!(state.tray_muted(), None);
 }
+
+#[test]
+fn is_connected_to_room_requires_connected_room_state() {
+    let mut state = state_with_code();
+    assert!(!state.is_connected_to_room());
+
+    state.handle_action(UserAction::SubmitOnboarding);
+    assert!(!state.is_connected_to_room());
+
+    state.handle_action(UserAction::JoinRoom("geral".to_owned()));
+    assert!(!state.is_connected_to_room());
+
+    state.apply_event(UiEvent::Joined {
+        room: "geral".to_owned(),
+        local_identity: "pedro".to_owned(),
+        participants: vec![person("ana")],
+    });
+    assert!(state.is_connected_to_room());
+
+    if let Screen::InRoom(room) = &mut state.screen {
+        room.status = ConnectionStatus::Reconnecting;
+    }
+    assert!(!state.is_connected_to_room());
+
+    if let Screen::InRoom(room) = &mut state.screen {
+        room.status = ConnectionStatus::Connected;
+    }
+    assert!(state.is_connected_to_room());
+
+    state.handle_action(UserAction::Leave);
+    assert!(!state.is_connected_to_room());
+}
