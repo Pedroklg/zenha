@@ -10,7 +10,7 @@ use crate::icons;
 use crate::state::{ConnectionStatus, UpdateBanner, UpdatePhase, UserAction};
 use crate::theme;
 
-const FOOTER_AVATAR_SIZE: f32 = 28.0;
+pub(super) const FOOTER_AVATAR_SIZE: f32 = 28.0;
 const FOOTER_BUTTON_SIZE: f32 = 28.0;
 const FOOTER_BUTTON_GAP: f32 = 4.0;
 const ACCENT_HOVER_BG: Color32 = Color32::from_rgb(0x52, 0xE0, 0x9B);
