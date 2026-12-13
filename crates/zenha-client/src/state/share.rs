@@ -26,6 +26,13 @@ pub struct SharePicker {
 }
 
 impl SharePicker {
+    pub fn with_preset(preset: SharePresetView) -> Self {
+        Self {
+            preset,
+            ..Self::default()
+        }
+    }
+
     pub fn screens(&self) -> impl Iterator<Item = &CaptureTargetView> {
         self.targets
             .iter()
@@ -686,5 +693,18 @@ mod tests {
 
         state.apply_event(UiEvent::ScreenShareStarted { preview: feed() });
         assert_eq!(room(&state).share.fps_adaptation_notice(), None);
+    }
+
+    #[test]
+    fn share_preset_persists_across_sessions() {
+        let mut state = state_with_code();
+        assert_eq!(state.picker.preset, SharePresetView::P1080F60);
+
+        state.handle_action(UserAction::SelectSharePreset(SharePresetView::P1080F30));
+        let saved = state.take_pending_save().unwrap();
+        assert_eq!(saved.share_preset, SharePresetView::P1080F30);
+
+        let restored = AppState::new(&saved, Some("segredo".to_owned()));
+        assert_eq!(restored.picker.preset, SharePresetView::P1080F30);
     }
 }

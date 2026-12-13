@@ -12,7 +12,7 @@ use crate::state::{PendingPastedImage, Screen, UserAction};
 use crate::ui_model::UiEvent;
 use crate::updater::{self, UpdateDownloadEvent};
 
-use super::App;
+use super::{App, FileDialogResult};
 
 impl App {
     pub(super) fn pump_session(&mut self, ctx: &egui::Context) {
@@ -167,6 +167,34 @@ impl App {
                 self.state
                     .set_image_viewer_error("Não foi possível abrir no Windows.");
             }
+        }
+    }
+
+    pub(super) fn pump_file_dialogs(&mut self, ctx: &egui::Context) {
+        let mut actions = Vec::new();
+        while let Ok(result) = self.file_dialog_rx.try_recv() {
+            self.file_dialog_open = false;
+            match result {
+                FileDialogResult::PickFile(Some(path)) => {
+                    actions.push(UserAction::AttachFile(path));
+                }
+                FileDialogResult::PickAvatar(Some(path)) => {
+                    actions.push(UserAction::SetAvatar(path));
+                }
+                FileDialogResult::SaveFile {
+                    source,
+                    dest: Some(dest),
+                } => {
+                    self.copy_in_background(ctx, source, dest);
+                }
+                FileDialogResult::PickFile(None)
+                | FileDialogResult::PickAvatar(None)
+                | FileDialogResult::SaveFile { dest: None, .. }
+                | FileDialogResult::Cancelled => {}
+            }
+        }
+        if !actions.is_empty() {
+            self.dispatch(ctx, actions);
         }
     }
 

@@ -6,7 +6,8 @@ use super::room::RoomState;
 use super::{AppState, Screen, UserAction};
 use crate::platform::settings::{NoiseMode, Settings, VoiceMode};
 use crate::ui_model::{
-    AudioDeviceView, ChatMessageView, FileTransferView, ParticipantView, TransferStateView, UiEvent,
+    AudioDeviceView, ChatMessageView, FileTransferView, ParticipantView, SharePresetView,
+    TransferStateView, UiEvent,
 };
 
 pub(super) fn valid_settings() -> Settings {
@@ -32,6 +33,9 @@ pub(super) fn valid_settings() -> Settings {
         dismissed_update_version: None,
         avatar_version: None,
         room_keys: Default::default(),
+        chat_open: true,
+        share_preset: SharePresetView::default(),
+        window: None,
     }
 }
 

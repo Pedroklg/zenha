@@ -105,9 +105,11 @@ fn server_url_error(url: &str) -> Option<String> {
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct OnboardingState {
     pub link_open: bool,
+    pub focus_link: bool,
     pub link_input: String,
     pub link_error: Option<String>,
     pub password_rejected: bool,
+    pub password_visible: bool,
     pub(super) link_pasted_server: Option<String>,
 }
 
@@ -115,9 +117,11 @@ impl fmt::Debug for OnboardingState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OnboardingState")
             .field("link_open", &self.link_open)
+            .field("focus_link", &self.focus_link)
             .field("link_input", &"<redacted>")
             .field("link_error", &self.link_error)
             .field("password_rejected", &self.password_rejected)
+            .field("password_visible", &self.password_visible)
             .field("link_pasted_server", &self.link_pasted_server)
             .finish()
     }
@@ -266,8 +270,10 @@ impl AppState {
             self.onboarding.password_rejected = false;
         }
         self.onboarding.link_open = false;
+        self.onboarding.focus_link = false;
         self.onboarding.link_input.clear();
         self.onboarding.link_error = None;
+        self.onboarding.password_visible = false;
     }
 
     pub(super) fn paste_invite_link(&mut self, text: String) {
@@ -313,6 +319,15 @@ impl AppState {
         commands
     }
 
+    pub(super) fn request_change_server(&mut self) -> Vec<UiCommand> {
+        if matches!(self.screen, Screen::InRoom(_) | Screen::Connecting { .. }) {
+            self.settings_confirm = Some(crate::state::SettingsConfirm::ChangeServer);
+            Vec::new()
+        } else {
+            self.change_server()
+        }
+    }
+
     pub(super) fn change_server(&mut self) -> Vec<UiCommand> {
         self.update.on_left_room();
         let was_in_room = matches!(self.screen, Screen::InRoom(_) | Screen::Connecting { .. });
@@ -324,6 +339,7 @@ impl AppState {
         }
         self.picker.close();
         self.audio.open = false;
+        self.settings_confirm = None;
         self.audio.mic_level = None;
         self.hotkeys.capturing = None;
         self.hotkeys.capture_error = None;
@@ -335,8 +351,10 @@ impl AppState {
         self.personal_hook.reset();
         self.onboarding.password_rejected = false;
         self.onboarding.link_open = false;
+        self.onboarding.focus_link = false;
         self.onboarding.link_input.clear();
         self.onboarding.link_error = None;
+        self.onboarding.password_visible = false;
         self.invite_copied = false;
         self.discard_pending_paste();
         self.screen = Screen::Onboarding;

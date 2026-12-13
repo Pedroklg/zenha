@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, RichText};
 
 use crate::platform::hotkeys::{
@@ -8,7 +10,7 @@ use zenha_protocol::RoomSummary;
 
 use crate::state::{
     AdminState, AudioState, DEFAULT_DEVICE_LABEL, HotkeyState, MicLevelView, PersonalHookState,
-    UserAction,
+    SettingsConfirm, SettingsTab, UserAction,
 };
 use crate::theme;
 use crate::ui_model::AudioDeviceView;
@@ -24,12 +26,15 @@ use gamers_club::gamers_club_section;
 use hotkeys::hotkeys_section;
 use mic::noise_gate;
 
-const WINDOW_WIDTH: f32 = 580.0;
+const SETTINGS_MODAL_ID: &str = "settings_modal";
+const SETTINGS_CONFIRM_MODAL_ID: &str = "settings_confirm_modal";
 const WINDOW_MARGIN_X: f32 = 48.0;
-const WINDOW_MARGIN_Y: f32 = 120.0;
 const SCROLLBAR_RESERVE: f32 = 24.0;
 const MIN_WINDOW_WIDTH: f32 = 320.0;
-const MIN_WINDOW_HEIGHT: f32 = 200.0;
+const MODAL_MAX_WIDTH: f32 = 740.0;
+const SIDEBAR_TAB_WIDTH: f32 = 136.0;
+const BODY_MIN_HEIGHT: f32 = 220.0;
+const BODY_MAX_HEIGHT: f32 = 560.0;
 const COMBO_WIDTH: f32 = 340.0;
 const INVITE_INPUT_WIDTH: f32 = 220.0;
 const SECTION_TOP_GAP: f32 = 14.0;
@@ -48,8 +53,12 @@ const GATE_MAX_DB: i8 = -20;
 const GATE_DEFAULT_DB: i8 = crate::platform::settings::DEFAULT_NOISE_GATE_DB;
 const AVATAR_PREVIEW_SIZE: f32 = 48.0;
 const METER_FLOOR_DB: f32 = -70.0;
+const REFRESH_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
+const REFRESH_TIMEOUT_DURATION: Duration = Duration::from_millis(1500);
 
 pub struct SettingsView<'a> {
+    pub tab: SettingsTab,
+    pub settings_confirm: Option<SettingsConfirm>,
     pub server_url: &'a str,
     pub name_draft: &'a mut String,
     pub name_error: Option<String>,
@@ -76,32 +85,190 @@ pub fn show(ctx: &egui::Context, mut view: SettingsView<'_>) -> Vec<UserAction> 
     if !view.audio.open {
         return actions;
     }
-    let mut open = true;
+    let was_capturing = view.hotkeys.capturing.is_some();
+    let had_confirm = view.settings_confirm.is_some();
     let screen = ctx.content_rect().size();
-    let max_height = (screen.y - WINDOW_MARGIN_Y).max(MIN_WINDOW_HEIGHT);
-    let max_width = (screen.x - WINDOW_MARGIN_X).max(MIN_WINDOW_WIDTH);
-    let content_width = WINDOW_WIDTH.min((max_width - SCROLLBAR_RESERVE).max(MIN_WINDOW_WIDTH));
-    egui::Window::new("Configurações")
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .max_width(max_width)
-        .max_height(max_height)
+    let modal_inner_w =
+        (screen.x - WINDOW_MARGIN_X - 32.0).clamp(MIN_WINDOW_WIDTH, MODAL_MAX_WIDTH);
+    let sidebar_w = SIDEBAR_TAB_WIDTH.min((modal_inner_w * 0.28).max(112.0));
+    let content_w = (modal_inner_w - sidebar_w - 25.0 - SCROLLBAR_RESERVE).max(180.0);
+    let body_height = (screen.y - 120.0).clamp(BODY_MIN_HEIGHT, BODY_MAX_HEIGHT);
+    let frame = egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(16));
+    let modal = egui::Modal::new(egui::Id::unique(SETTINGS_MODAL_ID))
+        .backdrop_color(egui::Color32::from_black_alpha(180))
+        .frame(frame)
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(max_height)
-                .min_scrolled_height(max_height)
-                .show(ui, |ui| {
-                    ui.set_min_width(content_width);
-                    ui.set_max_width(content_width);
-                    content(ui, &mut view, &mut actions);
+            ui.set_width(modal_inner_w);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Configurações")
+                        .font(theme::semibold(16.0))
+                        .color(theme::TEXT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new("×").frame(false))
+                        .on_hover_text("Fechar")
+                        .clicked()
+                        && !had_confirm
+                    {
+                        actions.push(UserAction::CloseSettings);
+                    }
                 });
+            });
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(sidebar_w, body_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(sidebar_w);
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        for tab in SettingsTab::ALL {
+                            if tab_button(ui, tab, view.tab == tab, sidebar_w).clicked()
+                                && !had_confirm
+                            {
+                                actions.push(UserAction::SelectSettingsTab(tab));
+                            }
+                        }
+                    },
+                );
+                let (sep_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(1.0, body_height), egui::Sense::hover());
+                ui.painter().vline(
+                    sep_rect.center().x,
+                    sep_rect.y_range(),
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                );
+                let right_w = content_w + SCROLLBAR_RESERVE;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(right_w, body_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(right_w);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("settings_scroll", view.tab))
+                            .max_width(right_w)
+                            .max_height(body_height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_width(content_w);
+                                tab_content(ui, &mut view, content_w, &mut actions);
+                            });
+                    },
+                );
+            });
         });
-    if !open {
+    if !had_confirm
+        && (modal.backdrop_response.clicked() || (modal.should_close() && !was_capturing))
+    {
         actions.push(UserAction::CloseSettings);
     }
+    if let Some(confirm) = view.settings_confirm {
+        confirm_modal(ctx, confirm, &mut actions);
+    }
     actions
+}
+
+fn tab_button(ui: &mut egui::Ui, tab: SettingsTab, selected: bool, width: f32) -> egui::Response {
+    let fill = if selected {
+        theme::ACTIVE_ROOM_BG
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let text_color = if selected {
+        theme::ACCENT_TEXT
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.weak_bg_fill = fill;
+        widgets.inactive.bg_fill = fill;
+        widgets.inactive.bg_stroke = if selected {
+            egui::Stroke::new(1.0, theme::ACCENT)
+        } else {
+            egui::Stroke::NONE
+        };
+        widgets.hovered.weak_bg_fill = theme::CONTROL_HOVER;
+        widgets.hovered.bg_fill = theme::CONTROL_HOVER;
+        widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        widgets.active.weak_bg_fill = theme::CONTROL_HOVER;
+        widgets.active.bg_fill = theme::CONTROL_HOVER;
+        let label = RichText::new(tab.label())
+            .font(if selected {
+                theme::semibold(13.5)
+            } else {
+                egui::FontId::proportional(13.5)
+            })
+            .color(text_color);
+        ui.add(
+            egui::Button::new(label)
+                .corner_radius(egui::CornerRadius::same(6))
+                .min_size(egui::vec2(width, 32.0)),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    })
+    .inner
+}
+
+fn confirm_modal(ctx: &egui::Context, confirm: SettingsConfirm, actions: &mut Vec<UserAction>) {
+    let (title, body, confirm_label, danger) = match confirm {
+        SettingsConfirm::ChangeServer => (
+            "Trocar de servidor?",
+            "Você vai sair da sala atual para conectar em outro servidor.",
+            "Trocar servidor",
+            true,
+        ),
+        SettingsConfirm::RotateInvite => (
+            "Trocar código de convite?",
+            "O código atual deixará de funcionar para novos convites. Quem já estiver conectado continua no servidor.",
+            "Trocar convite",
+            false,
+        ),
+    };
+    let frame = egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(18));
+    let modal = egui::Modal::new(egui::Id::unique(SETTINGS_CONFIRM_MODAL_ID))
+        .backdrop_color(egui::Color32::from_black_alpha(180))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.label(
+                RichText::new(title)
+                    .font(theme::semibold(15.0))
+                    .color(theme::TEXT),
+            );
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(body).color(theme::TEXT_SECONDARY)).wrap());
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let confirmed = if danger {
+                    theme::danger_button(ui, confirm_label)
+                } else {
+                    theme::accent_button_ui(ui, confirm_label)
+                };
+                if confirmed.clicked() {
+                    actions.push(UserAction::ConfirmSettingsAction);
+                }
+                if ui.button("Cancelar").clicked() {
+                    actions.push(UserAction::CancelSettingsConfirm);
+                }
+            });
+        });
+    if modal.should_close() {
+        actions.push(UserAction::CancelSettingsConfirm);
+    }
 }
 
 fn section_heading(ui: &mut egui::Ui, title: &str, with_separator: bool) {
@@ -114,47 +281,99 @@ fn section_heading(ui: &mut egui::Ui, title: &str, with_separator: bool) {
     ui.add_space(SECTION_TITLE_GAP);
 }
 
-fn content(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<UserAction>) {
-    let audio = view.audio;
-    let hotkeys = view.hotkeys;
+fn tab_content(
+    ui: &mut egui::Ui,
+    view: &mut SettingsView<'_>,
+    content_w: f32,
+    actions: &mut Vec<UserAction>,
+) {
+    let combo_width = COMBO_WIDTH.min(content_w);
+    match view.tab {
+        SettingsTab::Audio => audio_tab(ui, view, combo_width, actions),
+        SettingsTab::Hotkeys => {
+            section_heading(ui, "Atalhos globais", false);
+            ui.small("Funcionam com o app minimizado e com um jogo em foco.");
+            ui.add_space(ROW_GAP);
+            hotkeys_section(ui, view.audio.voice_mode, view.hotkeys, actions);
+        }
+        SettingsTab::Profile => profile_tab(ui, view, actions),
+        SettingsTab::General => general_tab(ui, view, actions),
+        SettingsTab::Integrations => {
+            gamers_club_section(ui, view.can_admin, view.personal_hook, actions);
+        }
+        SettingsTab::Server => server_tab(ui, view, actions),
+    }
+}
 
+#[derive(Clone, Copy)]
+struct RefreshFeedback {
+    baseline_seq: u64,
+    clicked_at: Instant,
+    completed_at: Option<Instant>,
+}
+
+fn audio_tab(
+    ui: &mut egui::Ui,
+    view: &SettingsView<'_>,
+    combo_width: f32,
+    actions: &mut Vec<UserAction>,
+) {
+    let audio = view.audio;
     section_heading(ui, "Áudio", false);
 
     ui.label("Microfone");
     ui.add_space(CONTROL_GAP);
+    let input_missing = audio.is_input_missing();
     device_combo(
         ui,
         "input_device",
         &audio.input_label(),
+        input_missing,
+        combo_width,
         &audio.inputs,
         audio.input.as_deref(),
         UserAction::SelectInputDevice,
         actions,
     );
+    if input_missing {
+        ui.add_space(CONTROL_GAP);
+        ui.small(
+            RichText::new("Microfone salvo não encontrado; usando o padrão do sistema.")
+                .color(theme::STATUS_PENDING),
+        );
+    }
     ui.add_space(GROUP_GAP);
 
     ui.label("Saída de áudio");
     ui.add_space(CONTROL_GAP);
+    let output_missing = audio.is_output_missing();
     device_combo(
         ui,
         "output_device",
         &audio.output_label(),
+        output_missing,
+        combo_width,
         &audio.outputs,
         audio.output.as_deref(),
         UserAction::SelectOutputDevice,
         actions,
     );
-    ui.add_space(ROW_GAP);
-    if ui.button("Atualizar lista").clicked() {
-        actions.push(UserAction::RefreshAudioDevices);
+    if output_missing {
+        ui.add_space(CONTROL_GAP);
+        ui.small(
+            RichText::new("Saída salva não encontrada; usando o padrão do sistema.")
+                .color(theme::STATUS_PENDING),
+        );
     }
+    ui.add_space(ROW_GAP);
+    refresh_devices_row(ui, audio, actions);
     ui.add_space(GROUP_GAP);
 
     ui.label("Modo de voz");
     ui.add_space(CONTROL_GAP);
     egui::ComboBox::from_id_salt("voice_mode")
         .selected_text(audio.voice_mode.label())
-        .width(COMBO_WIDTH)
+        .width(combo_width)
         .show_ui(ui, |ui| {
             for mode in VoiceMode::ALL {
                 if ui
@@ -171,7 +390,7 @@ fn content(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<Use
     ui.add_space(CONTROL_GAP);
     egui::ComboBox::from_id_salt("noise_mode")
         .selected_text(audio.noise.label())
-        .width(COMBO_WIDTH)
+        .width(combo_width)
         .show_ui(ui, |ui| {
             for mode in NoiseMode::ALL {
                 if ui
@@ -212,13 +431,80 @@ fn content(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<Use
         }
         NoiseMode::Off => {}
     }
+}
 
-    section_heading(ui, "Atalhos globais", true);
-    ui.small("Funcionam com o app minimizado e com um jogo em foco.");
+fn refresh_devices_row(ui: &mut egui::Ui, audio: &AudioState, actions: &mut Vec<UserAction>) {
+    let feedback_id = ui.make_persistent_id("audio_refresh_feedback");
+    let mut feedback = ui
+        .ctx()
+        .data(|d| d.get_temp::<RefreshFeedback>(feedback_id));
+    if let Some(fb) = &mut feedback {
+        let finished_refresh =
+            !audio.devices_refreshing && audio.devices_refresh_seq != fb.baseline_seq;
+        let timed_out =
+            audio.devices_refreshing && fb.clicked_at.elapsed() >= REFRESH_TIMEOUT_DURATION;
+        if (finished_refresh || timed_out) && fb.completed_at.is_none() {
+            fb.completed_at = Some(Instant::now());
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(feedback_id, *fb));
+    }
+    let waiting = audio.devices_refreshing
+        && feedback.is_none_or(|fb| fb.clicked_at.elapsed() < REFRESH_TIMEOUT_DURATION);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = ROW_GAP;
+        if ui
+            .add_enabled(!waiting, egui::Button::new("Atualizar lista"))
+            .clicked()
+        {
+            actions.push(UserAction::RefreshAudioDevices);
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    feedback_id,
+                    RefreshFeedback {
+                        baseline_seq: audio.devices_refresh_seq,
+                        clicked_at: Instant::now(),
+                        completed_at: None,
+                    },
+                );
+            });
+            ui.ctx().request_repaint_after(REFRESH_TIMEOUT_DURATION);
+        }
+        if waiting {
+            ui.spinner();
+            ui.small("Atualizando…");
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        } else if let Some(done_at) = feedback.and_then(|fb| fb.completed_at) {
+            let elapsed = done_at.elapsed();
+            if elapsed < REFRESH_FEEDBACK_DURATION {
+                ui.small(RichText::new("Lista atualizada.").color(theme::ACCENT_TEXT));
+                ui.ctx()
+                    .request_repaint_after(REFRESH_FEEDBACK_DURATION - elapsed);
+            }
+        }
+    });
+}
+
+fn profile_tab(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<UserAction>) {
+    section_heading(ui, "Perfil", false);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Nome:").color(theme::TEXT_SECONDARY));
+        let response = ui.add(egui::TextEdit::singleline(view.name_draft).desired_width(200.0));
+        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let save = ui.add_enabled(view.can_save_name, egui::Button::new("Salvar nome"));
+        if view.can_save_name && (save.clicked() || enter) {
+            actions.push(UserAction::SaveDisplayName);
+        }
+    });
+    if let Some(error) = &view.name_error {
+        ui.small(RichText::new(error).color(theme::ERROR));
+    }
     ui.add_space(ROW_GAP);
-    hotkeys_section(ui, audio.voice_mode, hotkeys, actions);
+    avatar_row(ui, view, actions);
+}
 
-    section_heading(ui, "Geral", true);
+fn general_tab(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<UserAction>) {
+    section_heading(ui, "Geral", false);
     let mut close = view.close_to_tray;
     if ui
         .checkbox(
@@ -245,27 +531,14 @@ fn content(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<Use
     {
         actions.push(UserAction::SetRoomSounds(room_sounds));
     }
+}
 
-    section_heading(ui, "Servidor", true);
+fn server_tab(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<UserAction>) {
+    section_heading(ui, "Servidor", false);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Servidor:").color(theme::TEXT_SECONDARY));
         ui.label(view.server_url.trim());
     });
-    ui.add_space(CONTROL_GAP);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Nome:").color(theme::TEXT_SECONDARY));
-        let response = ui.add(egui::TextEdit::singleline(view.name_draft).desired_width(200.0));
-        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let save = ui.add_enabled(view.can_save_name, egui::Button::new("Salvar nome"));
-        if view.can_save_name && (save.clicked() || enter) {
-            actions.push(UserAction::SaveDisplayName);
-        }
-    });
-    if let Some(error) = &view.name_error {
-        ui.small(RichText::new(error).color(theme::ERROR));
-    }
-    ui.add_space(ROW_GAP);
-    avatar_row(ui, view, actions);
     ui.add_space(ROW_GAP);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = ROW_GAP;
@@ -273,7 +546,7 @@ fn content(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<Use
             actions.push(UserAction::CopyInviteLink);
         }
         if ui.button("Trocar servidor").clicked() {
-            actions.push(UserAction::ChangeServer);
+            actions.push(UserAction::RequestChangeServer);
         }
     });
     if view.invite_copied {
@@ -281,7 +554,6 @@ fn content(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<Use
         ui.small(RichText::new("Link copiado.").color(theme::ACCENT_TEXT));
     }
 
-    gamers_club_section(ui, view.can_admin, view.personal_hook, actions);
     admin_section(ui, view.can_admin, view.admin, view.rooms, actions);
 }
 
@@ -317,18 +589,29 @@ fn avatar_row(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<User
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "egui view helper needs combo metadata, device slice, and action sink"
+)]
 fn device_combo(
     ui: &mut egui::Ui,
     id_salt: &str,
     selected_text: &str,
+    missing: bool,
+    width: f32,
     devices: &[AudioDeviceView],
     selected: Option<&str>,
     choose: fn(Option<String>) -> UserAction,
     actions: &mut Vec<UserAction>,
 ) {
+    let selected_rich = if missing {
+        RichText::new(selected_text).color(theme::STATUS_PENDING)
+    } else {
+        RichText::new(selected_text)
+    };
     egui::ComboBox::from_id_salt(id_salt)
-        .selected_text(selected_text)
-        .width(COMBO_WIDTH)
+        .selected_text(selected_rich)
+        .width(width)
         .show_ui(ui, |ui| {
             if ui
                 .selectable_label(selected.is_none(), DEFAULT_DEVICE_LABEL)
@@ -350,8 +633,10 @@ fn device_combo(
 
 #[cfg(test)]
 mod tests {
-    use super::mic::{MicMeterView, meter_fraction, mic_meter_view};
+    use super::mic::{MicMeterView, meter_fraction, mic_meter_view, threshold_marker_x};
     use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn remove_avatar_is_enabled_only_with_a_photo() {
@@ -397,5 +682,98 @@ mod tests {
             mic_meter_view(true, false, Some(level)),
             MicMeterView::Level(level)
         );
+    }
+
+    #[test]
+    fn threshold_marker_x_maps_gate_db_onto_meter_bar() {
+        let rect = egui::Rect::from_min_size(egui::pos2(100.0, 10.0), egui::vec2(240.0, 20.0));
+        assert!((threshold_marker_x(rect, -70) - 101.0).abs() < 1e-3);
+        assert!((threshold_marker_x(rect, -35) - 220.0).abs() < 1e-3);
+        assert!((threshold_marker_x(rect, 0) - 339.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn missing_devices_explain_fallback_and_refresh_shows_feedback() {
+        struct AudioHarness {
+            audio: AudioState,
+            hotkeys: HotkeyState,
+            personal_hook: PersonalHookState,
+            admin: AdminState,
+            name_draft: String,
+            actions: Vec<UserAction>,
+        }
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(900.0, 620.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut AudioHarness| {
+                    let actions = show(
+                        ui.ctx(),
+                        SettingsView {
+                            tab: SettingsTab::Audio,
+                            settings_confirm: None,
+                            server_url: "https://voz.exemplo",
+                            name_draft: &mut state.name_draft,
+                            name_error: None,
+                            can_save_name: false,
+                            in_room: false,
+                            mic_muted: false,
+                            audio: &state.audio,
+                            hotkeys: &state.hotkeys,
+                            close_to_tray: true,
+                            room_sounds: true,
+                            muted_on_join: false,
+                            invite_copied: false,
+                            can_admin: true,
+                            personal_hook: &state.personal_hook,
+                            admin: &mut state.admin,
+                            rooms: &[],
+                            avatar_identity: "pedro",
+                            avatar_version: None,
+                            avatar_notice: None,
+                        },
+                    );
+                    for action in &actions {
+                        if matches!(action, UserAction::RefreshAudioDevices) {
+                            state.audio.devices_refreshing = true;
+                        }
+                    }
+                    state.actions.extend(actions);
+                },
+                AudioHarness {
+                    audio: AudioState {
+                        open: true,
+                        input: Some("old-mic".to_owned()),
+                        output: Some("old-out".to_owned()),
+                        loaded: true,
+                        ..AudioState::default()
+                    },
+                    hotkeys: HotkeyState::default(),
+                    personal_hook: PersonalHookState::default(),
+                    admin: AdminState::default(),
+                    name_draft: "Pedro".to_owned(),
+                    actions: Vec::new(),
+                },
+            );
+        harness.run_steps(2);
+        harness.get_by_label("Microfone salvo não encontrado; usando o padrão do sistema.");
+        harness.get_by_label("Saída salva não encontrada; usando o padrão do sistema.");
+
+        harness.get_by_label("Atualizar lista").click();
+        harness.run_steps(2);
+        harness.get_by_label("Atualizando…");
+        assert!(
+            harness
+                .state()
+                .actions
+                .contains(&UserAction::RefreshAudioDevices)
+        );
+
+        let state = harness.state_mut();
+        state.audio.devices_refreshing = false;
+        state.audio.devices_refresh_seq = 1;
+        harness.run_steps(2);
+        harness.get_by_label("Lista atualizada.");
     }
 }

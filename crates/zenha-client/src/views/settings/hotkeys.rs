@@ -21,6 +21,8 @@ pub(super) fn hotkeys_section(
                 } => {
                     let key = physical_key.unwrap_or(key);
                     if key == egui::Key::Escape {
+                        ui.ctx()
+                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                         actions.push(UserAction::CancelHotkeyCapture);
                     } else {
                         match binding_from_key(key, modifiers) {
@@ -102,7 +104,7 @@ pub(super) fn hotkeys_section(
         }
         if let Some(warning) = hotkeys.binding(action).and_then(binding_warning) {
             ui.add_space(CONTROL_GAP);
-            ui.small(RichText::new(warning).color(theme::ACCENT));
+            ui.small(RichText::new(warning).color(theme::STATUS_PENDING));
         }
         if hotkeys.capturing == Some(action)
             && let Some(err) = &hotkeys.capture_error

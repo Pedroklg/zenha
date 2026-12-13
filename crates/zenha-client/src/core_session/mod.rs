@@ -85,9 +85,12 @@ impl SessionPort for CoreSession {
         };
         match SessionHandle::spawn_with_http_tokens(config, backend) {
             Ok(handle) => self.install(handle),
-            Err(err) => self.queued.push_back(UiEvent::Failed {
-                message: describe(&err),
-            }),
+            Err(err) => {
+                tracing::warn!(%err, "could not spawn session handle");
+                self.queued.push_back(UiEvent::Failed {
+                    message: describe(&err),
+                });
+            }
         }
     }
 

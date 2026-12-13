@@ -15,7 +15,7 @@ use crate::state::{ChatEntry, CredentialOp, Screen, UpdateEffect, UserAction};
 use crate::ui_model::UiCommand;
 use crate::updater;
 
-use super::{App, DemoUpdateDownload};
+use super::{App, DemoUpdateDownload, FileDialogResult};
 
 const DEMO_DOWNLOAD_DURATION: Duration = Duration::from_millis(1800);
 const MAX_DROPPED_FILES: usize = 5;
@@ -113,6 +113,18 @@ impl App {
         }
         let credential_ops = self.state.take_credential_ops();
         let pending_save = self.state.take_pending_save();
+        let window_save = if pending_save.is_some() {
+            self.window_save_due = None;
+            None
+        } else if self
+            .window_save_due
+            .is_some_and(|due| Instant::now() >= due)
+        {
+            self.window_save_due = None;
+            Some(self.state.settings_snapshot())
+        } else {
+            None
+        };
         if self.is_demo {
             return;
         }
@@ -126,8 +138,26 @@ impl App {
                 }
             }
         }
-        if let (Some(settings), Some(path)) = (pending_save, self.settings_path.clone()) {
+        if let (Some(settings), Some(path)) =
+            (pending_save.or(window_save), self.settings_path.clone())
+        {
             settings::save_in_background(path, settings);
+        }
+    }
+
+    pub(super) fn flush_window_save(&mut self) {
+        if self.is_demo {
+            return;
+        }
+        let Some(due) = self.window_save_due else {
+            return;
+        };
+        if Instant::now() < due {
+            return;
+        }
+        self.window_save_due = None;
+        if let Some(path) = self.settings_path.clone() {
+            settings::save_in_background(path, self.state.settings_snapshot());
         }
     }
 
@@ -140,15 +170,20 @@ impl App {
         for action in actions {
             match action {
                 UserAction::PickFile => {
-                    resolved.extend(dialogs::pick_file().map(UserAction::AttachFile));
+                    self.spawn_file_dialog(ctx, "pick-file-dialog", || {
+                        FileDialogResult::PickFile(dialogs::pick_file())
+                    });
                 }
                 UserAction::PickAvatar => {
-                    resolved.extend(dialogs::pick_avatar().map(UserAction::SetAvatar));
+                    self.spawn_file_dialog(ctx, "pick-avatar-dialog", || {
+                        FileDialogResult::PickAvatar(dialogs::pick_avatar())
+                    });
                 }
                 UserAction::SaveReceivedFile { source, name } => {
-                    if let Some(dest) = dialogs::pick_save_path(&name) {
-                        self.copy_in_background(ctx, source, dest);
-                    }
+                    self.spawn_file_dialog(ctx, "save-file-dialog", move || {
+                        let dest = dialogs::pick_save_path(&name);
+                        FileDialogResult::SaveFile { source, dest }
+                    });
                 }
                 UserAction::OpenImageExternally(path) => {
                     self.state.clear_image_viewer_error();
@@ -203,6 +238,52 @@ impl App {
         if let Err(err) = spawned {
             tracing::warn!(%err, "could not start save thread");
             let _ = self.save_sender.send(Err(()));
+        }
+    }
+
+    fn spawn_file_dialog<F>(&mut self, ctx: &egui::Context, thread_name: &str, f: F)
+    where
+        F: FnOnce() -> FileDialogResult + Send + 'static,
+    {
+        if self.file_dialog_open {
+            return;
+        }
+        self.file_dialog_open = true;
+        let tx = self.file_dialog_tx.clone();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name(thread_name.to_owned())
+            .spawn(move || {
+                struct ReplyGuard {
+                    tx: std::sync::mpsc::Sender<FileDialogResult>,
+                    ctx: egui::Context,
+                    sent: bool,
+                }
+                impl ReplyGuard {
+                    fn send(&mut self, result: FileDialogResult) {
+                        self.sent = true;
+                        if self.tx.send(result).is_ok() {
+                            self.ctx.request_repaint();
+                        }
+                    }
+                }
+                impl Drop for ReplyGuard {
+                    fn drop(&mut self) {
+                        if !self.sent && self.tx.send(FileDialogResult::Cancelled).is_ok() {
+                            self.ctx.request_repaint();
+                        }
+                    }
+                }
+                let mut guard = ReplyGuard {
+                    tx,
+                    ctx,
+                    sent: false,
+                };
+                guard.send(f());
+            });
+        if let Err(err) = spawned {
+            tracing::warn!(%err, thread_name, "could not start file dialog thread");
+            self.file_dialog_open = false;
         }
     }
 

@@ -23,7 +23,7 @@ pub(super) fn gamers_club_section(
     personal_hook: &PersonalHookState,
     actions: &mut Vec<UserAction>,
 ) {
-    section_heading(ui, "Gamers Club", true);
+    section_heading(ui, "Gamers Club", false);
 
     if !connected {
         ui.weak("Entre em um servidor para ver sua URL pessoal do Gamers Club.");
@@ -48,7 +48,7 @@ pub(super) fn gamers_club_section(
                         .font(egui::TextStyle::Monospace)
                         .desired_width(width),
                 );
-                if ui.add(theme::accent_button("Copiar")).clicked() {
+                if theme::accent_button_ui(ui, "Copiar").clicked() {
                     actions.push(UserAction::CopyPersonalHook);
                 }
             });

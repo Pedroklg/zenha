@@ -12,7 +12,7 @@ use crate::ui_model::{
     TargetKindView, TransferStateView, UiEvent,
 };
 
-use super::errors::{describe, is_admin_error, is_share_error};
+use super::errors::describe;
 use super::feed::feed_handle;
 
 fn target_view(target: CaptureTarget) -> CaptureTargetView {
@@ -114,6 +114,7 @@ impl Translator {
                 }
             }
             Event::Failed(error) => {
+                tracing::warn!(%error, "session failed");
                 self.switch_pending.set(false);
                 self.room = None;
                 self.local_identity.clear();
@@ -287,8 +288,9 @@ impl Translator {
             }
             Event::CommandFailed(error) => {
                 tracing::warn!(%error, "command failed");
-                match &error {
+                match error {
                     SessionError::InviteRejected => vec![UiEvent::InviteRejected],
+                    SessionError::RoomLocked(room) => vec![UiEvent::RoomLocked { room }],
                     SessionError::RoomPasswordRejected | SessionError::RoomUnlockRateLimited => {
                         vec![UiEvent::RoomUnlockFailed {
                             message: describe(&error),
@@ -305,13 +307,28 @@ impl Translator {
                     SessionError::TokenServer(_) => vec![UiEvent::RoomsFailed {
                         message: describe(&error),
                     }],
-                    _ if is_share_error(&error) => vec![UiEvent::ShareFailed {
+                    SessionError::ShareUnavailable
+                    | SessionError::ShareActive
+                    | SessionError::TargetNotFound(_)
+                    | SessionError::CaptureEnded(_)
+                    | SessionError::Video(_) => vec![UiEvent::ShareFailed {
                         message: describe(&error),
                     }],
-                    _ if is_admin_error(&error) => vec![UiEvent::AdminFailed {
+                    SessionError::AdminInvalidPassword
+                    | SessionError::AdminUnauthorized
+                    | SessionError::AdminDisabled
+                    | SessionError::AdminForbidden
+                    | SessionError::AdminRateLimited
+                    | SessionError::AdminTargetNotFound(_)
+                    | SessionError::Admin(_) => vec![UiEvent::AdminFailed {
                         message: describe(&error),
                     }],
-                    _ => Vec::new(),
+                    SessionError::NotInRoom => Vec::new(),
+                    SessionError::Connection(_)
+                    | SessionError::InvalidInput(_)
+                    | SessionError::Internal(_) => vec![UiEvent::CommandFailed {
+                        message: describe(&error),
+                    }],
                 }
             }
         }
