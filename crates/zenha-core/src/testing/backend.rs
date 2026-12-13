@@ -49,6 +49,7 @@ pub enum BackendCall {
         percent: u16,
     },
     SetNoiseGate(Option<i8>),
+    SetMicMeter(bool),
     ListCaptureTargets,
     StartScreenShare {
         target_id: String,
@@ -494,6 +495,12 @@ impl MediaBackend for FakeBackend {
         let mut state = lock(&self.state);
         state.calls.push(BackendCall::SetUiVisible(visible));
         state.ui_hidden = !visible;
+    }
+
+    fn set_mic_meter(&self, enabled: bool) {
+        lock(&self.state)
+            .calls
+            .push(BackendCall::SetMicMeter(enabled));
     }
 
     fn play_cue(&self, cue: Cue) {

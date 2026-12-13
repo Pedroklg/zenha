@@ -71,6 +71,16 @@ impl LevelMeter {
         self.frames = 0;
         Some((peak.round().clamp(SILENCE_DB, 0.0) as i8, reading.open))
     }
+
+    /// Like `push`, but a disabled meter drops the reading and forgets the partial window.
+    pub(crate) fn push_if(&mut self, reading: GateReading, enabled: bool) -> Option<(i8, bool)> {
+        if enabled {
+            self.push(reading)
+        } else {
+            *self = Self::default();
+            None
+        }
+    }
 }
 
 pub(crate) fn display_name(name: String, identity: &str) -> String {
@@ -305,6 +315,28 @@ mod tests {
             assert_eq!(meter.push(reading(-100.0, true)), None);
         }
         assert_eq!(meter.push(reading(3.0, false)), Some((0, false)));
+    }
+
+    #[test]
+    fn disabled_meter_reports_nothing_and_restarts_its_window() {
+        let mut meter = LevelMeter::default();
+        let reading = |level_db| GateReading {
+            level_db,
+            open: true,
+        };
+        for _ in 0..30 {
+            assert_eq!(meter.push_if(reading(-10.0), false), None);
+        }
+        for _ in 0..9 {
+            assert_eq!(meter.push_if(reading(-50.0), true), None);
+        }
+        assert_eq!(meter.push_if(reading(-50.0), true), Some((-50, true)));
+        assert_eq!(meter.push_if(reading(-10.0), true), None);
+        assert_eq!(meter.push_if(reading(-10.0), false), None);
+        for _ in 0..9 {
+            assert_eq!(meter.push_if(reading(-60.0), true), None);
+        }
+        assert_eq!(meter.push_if(reading(-60.0), true), Some((-60, true)));
     }
 
     #[test]

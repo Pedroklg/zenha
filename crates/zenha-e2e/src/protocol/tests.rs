@@ -84,6 +84,7 @@ fn every_command_round_trips() {
         BotCommand::StopWatching,
         BotCommand::CancelCaptureTargets,
         BotCommand::SetUiVisible { visible: false },
+        BotCommand::SetMicMeter { enabled: true },
         BotCommand::MeasureFrames { duration_ms: 10 },
         BotCommand::PlayCue {
             cue: "muted".into(),
@@ -167,6 +168,10 @@ fn session_commands_map_and_local_ones_do_not() {
     assert_eq!(
         BotCommand::SetUiVisible { visible: false }.to_core(),
         Some(Command::SetUiVisible(false))
+    );
+    assert_eq!(
+        BotCommand::SetMicMeter { enabled: true }.to_core(),
+        Some(Command::SetMicMeter(true))
     );
     assert_eq!(BotCommand::Quit.to_core(), None);
     assert_eq!(BotCommand::MeasureFrames { duration_ms: 1 }.to_core(), None);

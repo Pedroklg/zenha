@@ -294,6 +294,7 @@ async fn publish_enhanced(
 ) -> Option<EnhancedMic> {
     let events = speaker.events.clone();
     let noise_gate = speaker.flags.noise_gate.clone();
+    let mic_meter = speaker.flags.mic_meter.clone();
     let echo_test = echo_test_gain();
     let echo = echo_test.is_some() || speaker.flags.echo_cancellation.load(Ordering::SeqCst);
     let source = NativeAudioSource::new(
@@ -353,7 +354,9 @@ async fn publish_enhanced(
             let threshold = gate_threshold(noise_gate.load(Ordering::Relaxed));
             let reading = gate.process(frame, threshold, speech);
             speaker.report(enhanced_voice(reading, threshold));
-            if let Some((level_db, gate_open)) = meter.push(reading) {
+            if let Some((level_db, gate_open)) =
+                meter.push_if(reading, mic_meter.load(Ordering::Relaxed))
+            {
                 let _ = events.send(BackendEvent::MicLevel {
                     level_db,
                     gate_open,

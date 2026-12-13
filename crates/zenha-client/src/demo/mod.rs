@@ -116,6 +116,7 @@ pub struct DemoSession {
     muted: bool,
     noise_gate: Option<i8>,
     mic_meter: Option<DemoMicMeter>,
+    mic_meter_on: bool,
     chat_counter: u64,
     file_counter: u64,
     input: Option<String>,
@@ -181,6 +182,7 @@ impl DemoSession {
             muted: false,
             noise_gate: None,
             mic_meter: None,
+            mic_meter_on: false,
             chat_counter: 0,
             file_counter: 0,
             input: None,
@@ -241,6 +243,7 @@ impl SessionPort for DemoSession {
             return Some(self.scheduled.swap_remove(index).event);
         }
         if self.room.is_some()
+            && self.mic_meter_on
             && !self.delays.mic_level.is_zero()
             && let Some(meter) = &mut self.mic_meter
             && now >= meter.next_due

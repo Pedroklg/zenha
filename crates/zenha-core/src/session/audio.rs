@@ -294,6 +294,29 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn mic_meter_command_reaches_backend_inside_and_outside_a_room() {
+        let mut h = harness();
+        h.send(Command::SetMicMeter(true));
+        h.join("geral").await;
+        h.send(Command::SetMicMeter(false));
+        h.send(Command::RefreshAudioDevices);
+        assert!(matches!(h.next().await, Event::AudioDevicesUpdated(_)));
+        let meter_calls: Vec<_> = h
+            .backend
+            .calls()
+            .into_iter()
+            .filter(|c| matches!(c, BackendCall::SetMicMeter(_)))
+            .collect();
+        assert_eq!(
+            meter_calls,
+            [
+                BackendCall::SetMicMeter(true),
+                BackendCall::SetMicMeter(false),
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn play_cue_reaches_backend_inside_and_outside_a_room() {
         let mut h = harness();
         h.send(Command::PlayCue(Cue::Muted));

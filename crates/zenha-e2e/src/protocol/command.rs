@@ -81,6 +81,10 @@ pub enum BotCommand {
     SetNoiseGate {
         db: Option<i8>,
     },
+    #[serde(alias = "set-mic-meter")]
+    SetMicMeter {
+        enabled: bool,
+    },
     #[serde(alias = "refresh-devices")]
     RefreshDevices,
     #[serde(alias = "start-share")]
@@ -208,6 +212,7 @@ impl BotCommand {
                 percent: *percent,
             },
             Self::SetNoiseGate { db } => Command::SetNoiseGate(*db),
+            Self::SetMicMeter { enabled } => Command::SetMicMeter(*enabled),
             Self::RefreshDevices => Command::RefreshAudioDevices,
             Self::StartShare { preset } => Command::StartScreenShare {
                 target_id: TEST_PATTERN_TARGET_ID.to_owned(),
