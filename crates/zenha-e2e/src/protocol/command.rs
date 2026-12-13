@@ -173,6 +173,11 @@ fn parse_cue(name: &str) -> Option<Cue> {
         "peer_joined" => Some(Cue::PeerJoined),
         "peer_left" => Some(Cue::PeerLeft),
         "integration_post" => Some(Cue::IntegrationPost),
+        "share_started" => Some(Cue::ShareStarted),
+        "share_stopped" => Some(Cue::ShareStopped),
+        "chat_message" => Some(Cue::ChatMessage),
+        "connection_lost" => Some(Cue::ConnectionLost),
+        "connection_restored" => Some(Cue::ConnectionRestored),
         _ => None,
     }
 }

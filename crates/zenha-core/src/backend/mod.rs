@@ -52,6 +52,7 @@ pub enum BackendEvent {
     FileTransfer(FileTransfer),
     RemoteScreenShareStarted {
         identity: String,
+        initial: bool,
     },
     RemoteScreenShareStopped {
         identity: String,

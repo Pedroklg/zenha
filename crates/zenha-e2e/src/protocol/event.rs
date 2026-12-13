@@ -346,7 +346,7 @@ impl BotEvent {
             Event::ScreenShareStarted { .. } => Self::ScreenShareStarted,
             Event::ScreenShareStopped => Self::ScreenShareStopped,
             Event::ShareFpsAdapted { fps } => Self::ShareFpsAdapted { fps: *fps },
-            Event::RemoteScreenShareStarted { identity } => Self::RemoteScreenShareStarted {
+            Event::RemoteScreenShareStarted { identity, .. } => Self::RemoteScreenShareStarted {
                 identity: identity.clone(),
             },
             Event::RemoteScreenShareStopped { identity } => Self::RemoteScreenShareStopped {

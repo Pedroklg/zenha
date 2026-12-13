@@ -181,7 +181,7 @@ impl ShareState {
                     self.adapted_fps = None;
                 }
             }
-            UiEvent::RemoteScreenShareStarted { identity } => {
+            UiEvent::RemoteScreenShareStarted { identity, .. } => {
                 if !self.is_sharing_remote(&identity) {
                     self.remote.push(identity);
                 }
@@ -356,6 +356,7 @@ mod tests {
     fn remote_share(state: &mut AppState, identity: &str) {
         state.apply_event(UiEvent::RemoteScreenShareStarted {
             identity: identity.to_owned(),
+            initial: false,
         });
     }
 

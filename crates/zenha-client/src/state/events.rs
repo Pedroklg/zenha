@@ -1,6 +1,6 @@
 //! State transition for each `UiEvent` coming from the session.
 
-use zenha_core::RemovalReason;
+use zenha_core::{Cue, RemovalReason};
 
 use crate::ui_model::UiEvent;
 
@@ -189,15 +189,23 @@ impl AppState {
                 {
                     self.admin.dialog = None;
                 }
+                let window_focused = self.window_focused;
                 let outcome = if let Screen::InRoom(state) = &mut self.screen {
-                    apply_room_event(state, other)
+                    apply_room_event(state, other, window_focused)
                 } else {
                     RoomEventOutcome::default()
                 };
                 if let Some(summary) = outcome.gc_summary {
                     self.pending_gc_notifications.push(summary);
                 }
-                if let Some(cmd) = outcome.cue.and_then(|cue| self.room_cue(cue)) {
+                if let Some(cue) = outcome.cue
+                    && let Some(cmd) = self.room_cue(cue)
+                {
+                    if cue == Cue::ConnectionLost
+                        && let Screen::InRoom(state) = &mut self.screen
+                    {
+                        state.connection_lost_cued = true;
+                    }
                     self.pending_commands.push(cmd);
                 }
             }

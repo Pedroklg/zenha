@@ -13,7 +13,6 @@ impl App {
         window_is_hidden(self.hidden_to_tray, minimized, visible)
     }
 
-    #[cfg(any(windows, test))]
     pub(super) fn is_unfocused(&self, ctx: &egui::Context) -> bool {
         let (minimized, visible, focused) = ctx.input(|i| {
             (
@@ -86,7 +85,6 @@ pub(super) fn window_is_hidden(
     hidden_to_tray || minimized == Some(true) || visible == Some(false)
 }
 
-#[cfg(any(windows, test))]
 pub(super) fn window_is_unfocused(
     hidden_to_tray: bool,
     minimized: Option<bool>,

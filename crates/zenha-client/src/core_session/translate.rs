@@ -226,8 +226,8 @@ impl Translator {
             }],
             Event::ScreenShareStopped => vec![UiEvent::ScreenShareStopped],
             Event::ShareFpsAdapted { fps } => vec![UiEvent::ShareFpsAdapted { fps }],
-            Event::RemoteScreenShareStarted { identity } => {
-                vec![UiEvent::RemoteScreenShareStarted { identity }]
+            Event::RemoteScreenShareStarted { identity, initial } => {
+                vec![UiEvent::RemoteScreenShareStarted { identity, initial }]
             }
             Event::RemoteScreenShareStopped { identity } => {
                 vec![UiEvent::RemoteScreenShareStopped { identity }]

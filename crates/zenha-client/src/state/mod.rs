@@ -94,6 +94,7 @@ pub struct AppState {
     pending_update_effects: Vec<UpdateEffect>,
     pending_move_notice: Option<String>,
     pending_gc_notifications: Vec<Summary>,
+    window_focused: bool,
 }
 
 impl AppState {
@@ -164,7 +165,12 @@ impl AppState {
             pending_update_effects: Vec::new(),
             pending_move_notice: None,
             pending_gc_notifications: Vec::new(),
+            window_focused: true,
         }
+    }
+
+    pub fn set_window_focused(&mut self, focused: bool) {
+        self.window_focused = focused;
     }
 
     pub fn set_avatar_cache_dir(&mut self, dir: Option<PathBuf>) {

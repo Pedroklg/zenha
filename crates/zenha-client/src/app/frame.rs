@@ -26,6 +26,7 @@ const VIDEO_REPAINT_INTERVAL: Duration = Duration::from_millis(33);
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.state.set_window_focused(!self.is_unfocused(ctx));
         self.pump_session(ctx);
         self.sync_renderers();
         self.prune_avatars(ctx);

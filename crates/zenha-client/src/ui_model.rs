@@ -360,6 +360,7 @@ pub enum UiEvent {
     },
     RemoteScreenShareStarted {
         identity: String,
+        initial: bool,
     },
     RemoteScreenShareStopped {
         identity: String,

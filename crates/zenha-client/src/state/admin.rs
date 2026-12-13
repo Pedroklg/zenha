@@ -571,6 +571,7 @@ mod tests {
         ]));
         state.apply_event(UiEvent::RemoteScreenShareStarted {
             identity: "ana".to_owned(),
+            initial: false,
         });
 
         // Denied without admin.

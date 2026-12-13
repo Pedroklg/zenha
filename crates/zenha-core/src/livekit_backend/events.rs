@@ -181,7 +181,10 @@ fn translate(
                 publication.set_subscribed(true);
             }
             if is_screen_share(&publication) {
-                return vec![BackendEvent::RemoteScreenShareStarted { identity }];
+                return vec![BackendEvent::RemoteScreenShareStarted {
+                    identity,
+                    initial: false,
+                }];
             }
             if publication.source() != TrackSource::Microphone {
                 return Vec::new();

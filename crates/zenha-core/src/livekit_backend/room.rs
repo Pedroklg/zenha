@@ -557,6 +557,7 @@ fn sweep_publications(room: &Room, events: &UnboundedSender<BackendEvent>, flags
             } else if is_screen_share(&publication) {
                 let _ = events.send(BackendEvent::RemoteScreenShareStarted {
                     identity: identity.clone(),
+                    initial: true,
                 });
             }
         }

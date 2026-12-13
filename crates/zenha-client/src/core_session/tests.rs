@@ -368,10 +368,22 @@ fn share_events_are_forwarded_and_share_errors_are_shown_in_portuguese() {
     );
     assert_eq!(
         translator.translate(Event::RemoteScreenShareStarted {
-            identity: "ana".to_owned()
+            identity: "ana".to_owned(),
+            initial: false,
         }),
         vec![UiEvent::RemoteScreenShareStarted {
-            identity: "ana".to_owned()
+            identity: "ana".to_owned(),
+            initial: false,
+        }]
+    );
+    assert_eq!(
+        translator.translate(Event::RemoteScreenShareStarted {
+            identity: "bia".to_owned(),
+            initial: true,
+        }),
+        vec![UiEvent::RemoteScreenShareStarted {
+            identity: "bia".to_owned(),
+            initial: true,
         }]
     );
     let events = translator.translate(Event::CommandFailed(SessionError::CaptureEnded(

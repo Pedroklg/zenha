@@ -482,7 +482,12 @@ mod tests {
         let mut h = harness();
         h.join("geral").await;
         h.backend.emit(BackendEvent::RemoteScreenShareStarted {
+            identity: "bia".to_owned(),
+            initial: true,
+        });
+        h.backend.emit(BackendEvent::RemoteScreenShareStarted {
             identity: "ana".to_owned(),
+            initial: false,
         });
         h.backend.emit(BackendEvent::RemoteScreenShareStopped {
             identity: "ana".to_owned(),
@@ -490,7 +495,15 @@ mod tests {
         assert_eq!(
             h.next().await,
             Event::RemoteScreenShareStarted {
-                identity: "ana".to_owned()
+                identity: "bia".to_owned(),
+                initial: true,
+            }
+        );
+        assert_eq!(
+            h.next().await,
+            Event::RemoteScreenShareStarted {
+                identity: "ana".to_owned(),
+                initial: false,
             }
         );
         assert_eq!(
