@@ -283,6 +283,7 @@ impl LiveKitBackend {
             mic,
         });
         guard.disarm();
+        simulate_full_reconnect_once(&room);
 
         Ok(ConnectedRoom {
             local_identity,
@@ -545,6 +546,32 @@ pub(super) fn set_screen_share_video_subscribed(
 
 /// The room is joined with auto-subscribe off: audio is subscribed explicitly here and
 /// on every later publication, video only when the user chooses to watch it.
+/// `ZENHA_SIMULATE_FULL_RECONNECT_MS` (e2e): the SDK's full reconnect, once per process.
+fn simulate_full_reconnect_once(room: &Arc<Room>) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(after) = std::env::var("ZENHA_SIMULATE_FULL_RECONNECT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis)
+    else {
+        return;
+    };
+    if DONE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let room = room.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        tracing::info!("simulating a full reconnect");
+        if let Err(err) = room
+            .simulate_scenario(livekit::SimulateScenario::FullReconnect)
+            .await
+        {
+            tracing::warn!(%err, "could not simulate a full reconnect");
+        }
+    });
+}
+
 fn sweep_publications(room: &Room, events: &UnboundedSender<BackendEvent>, flags: &super::Flags) {
     for participant in room.remote_participants().into_values() {
         let identity = String::from(participant.identity());

@@ -378,9 +378,24 @@ fn translate(
             Vec::new()
         }
         RoomEvent::Reconnecting => vec![BackendEvent::Reconnecting],
-        RoomEvent::Reconnected => vec![BackendEvent::Reconnected],
+        RoomEvent::Reconnected => {
+            resubscribe_voices(room);
+            vec![BackendEvent::Reconnected]
+        }
         RoomEvent::Disconnected { reason } => vec![disconnect_event(reason.into())],
         _ => Vec::new(),
+    }
+}
+
+/// A full reconnect drops subscriptions, and the requests made while it runs are lost, so
+/// without this the reconnected user hears nobody. Harmless after a plain resume.
+fn resubscribe_voices(room: &Room) {
+    for participant in room.remote_participants().into_values() {
+        for publication in participant.track_publications().into_values() {
+            if wants_audio(&publication) {
+                publication.set_subscribed(true);
+            }
+        }
     }
 }
 

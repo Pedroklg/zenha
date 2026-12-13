@@ -484,6 +484,44 @@ pub(super) fn participant_volume(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The SDK's full reconnect (after a short network drop) rebuilds the peer connections; voice
+/// must keep flowing afterwards, first when the listener reconnects, then when the speaker does.
+pub(super) fn full_reconnect(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
+    const LISTENER_AFTER: Duration = Duration::from_secs(10);
+    const TONE_AFTER: Duration = Duration::from_secs(30);
+    const SETTLE: Duration = Duration::from_secs(2);
+    let room = ctx.room();
+    let baseline = ctx.baseline()?;
+    let invite = ctx.setup.invite.clone();
+    let mut spec = ctx.spec(TONE_BOT, Some(TONE_HZ), false, &invite, None);
+    spec.full_reconnect_after = Some(TONE_AFTER);
+    let tone = ctx.spawn_with(spec)?;
+    let tone_mark = tone.mark();
+    ctx.join(&tone, &room)?;
+    let mut spec = ctx.spec(LISTENER_BOT, None, false, &invite, None);
+    spec.full_reconnect_after = Some(LISTENER_AFTER);
+    let listener = ctx.spawn_with(spec)?;
+    let listener = ctx.setup_listener(listener)?;
+    let listener_mark = listener.mark();
+    let since = ctx.join(&listener, &room)?;
+    ctx.wait_tone_present("initial", &baseline, since, TONE_WITHIN)?;
+
+    for (bot, mark, label) in [
+        (&listener, listener_mark, "listener_reconnected"),
+        (&tone, tone_mark, "speaker_reconnected"),
+    ] {
+        bot.wait(
+            mark,
+            TONE_AFTER + EVENT_TIMEOUT,
+            "the full reconnect",
+            |e| matches!(e, BotEvent::Reconnected),
+        )?;
+        std::thread::sleep(SETTLE);
+        ctx.wait_tone_present(label, &baseline, Instant::now(), TONE_WITHIN)?;
+    }
+    Ok(())
+}
+
 pub(super) fn deafen(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     let AudibleRoom {
         baseline,
