@@ -30,7 +30,7 @@ pub use dialogs::{admin_dialog, room_password_dialog, update_confirm_dialog};
 pub(crate) use banners::{collapsed_chat_notice_banner, share_error_banner};
 pub(crate) use center::{chat_toggle_button, connection_status_banner, missing_device_banner};
 
-pub(super) const HEADER_HEIGHT: f32 = 64.0;
+pub(super) const HEADER_HEIGHT: f32 = 48.0;
 /// Shared by the sidebar and chat footers so their top borders line up.
 pub(super) const FOOTER_HEIGHT: f32 = 64.0;
 const MIN_CENTER_WIDTH: f32 = 340.0;
@@ -133,6 +133,7 @@ pub fn show(
     } else {
         None
     };
+    let chat_visible = chat_limit.is_some();
     let center_rect = if let Some(max_chat) = chat_limit {
         let chat_host_rect = avail.with_min_x((avail.right() - max_chat).max(avail.left()));
         let mut chat_host = ui.new_child(
@@ -175,6 +176,7 @@ pub fn show(
             stream_volume,
             participant_volumes,
             is_admin,
+            chat_visible,
             &mut actions,
         );
     } else {
@@ -185,6 +187,7 @@ pub fn show(
             preview_renderer,
             participant_volumes,
             is_admin,
+            chat_visible,
             &mut actions,
         );
     }

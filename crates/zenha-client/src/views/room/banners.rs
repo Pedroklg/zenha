@@ -26,9 +26,10 @@ pub(crate) fn share_error_banner(
 pub(crate) fn collapsed_chat_notice_banner(
     ui: &mut egui::Ui,
     state: &RoomState,
+    chat_visible: bool,
     actions: &mut Vec<UserAction>,
 ) {
-    if state.chat.open {
+    if chat_visible {
         return;
     }
     if let Some(message) = state.chat.notice.as_deref() {
