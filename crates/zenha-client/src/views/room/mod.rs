@@ -28,12 +28,10 @@ use center::main_center;
 pub use dialogs::{admin_dialog, room_password_dialog, update_confirm_dialog};
 
 pub(crate) use banners::{collapsed_chat_notice_banner, share_error_banner};
-pub(crate) use center::{
-    chat_toggle_button, connection_status_banner, missing_device_banner, room_footer,
-};
+pub(crate) use center::{chat_toggle_button, connection_status_banner, missing_device_banner};
 
 pub(super) const HEADER_HEIGHT: f32 = 64.0;
-/// Shared by the sidebar, room and chat footers so their top borders line up.
+/// Shared by the sidebar and chat footers so their top borders line up.
 pub(super) const FOOTER_HEIGHT: f32 = 64.0;
 const MIN_CENTER_WIDTH: f32 = 340.0;
 const CHAT_MIN_WIDTH: f32 = 240.0;

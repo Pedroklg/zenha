@@ -267,6 +267,68 @@ pub fn send(painter: &Painter, rect: Rect, color: Color32) {
     painter.line_segment([notch, tip], stroke);
 }
 
+pub fn monitor(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let w = rect.width();
+    let h = rect.height();
+
+    let screen = Rect::from_min_max(
+        Pos2::new(rect.left() + w * 0.06, rect.top() + h * 0.12),
+        Pos2::new(rect.right() - w * 0.06, rect.top() + h * 0.72),
+    );
+    let radius = (w * 0.12).round().clamp(1.0, 4.0) as u8;
+    painter.rect_stroke(
+        screen,
+        CornerRadius::same(radius),
+        stroke,
+        StrokeKind::Inside,
+    );
+
+    let base_y = rect.bottom() - h * 0.12;
+    painter.line_segment(
+        [
+            Pos2::new(c.x, screen.bottom() - 0.5),
+            Pos2::new(c.x, base_y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(c.x - w * 0.24, base_y),
+            Pos2::new(c.x + w * 0.24, base_y),
+        ],
+        stroke,
+    );
+}
+
+pub fn phone_off(painter: &Painter, rect: Rect, color: Color32, off: bool) {
+    let w = rect.width();
+    let h = rect.height();
+    let pt = |x: f32, y: f32| Pos2::new(rect.left() + w * x, rect.top() + h * y);
+    let start = pt(0.14, 0.76);
+    let outline = vec![
+        start,
+        pt(0.20, 0.56),
+        pt(0.32, 0.32),
+        pt(0.56, 0.20),
+        pt(0.76, 0.14),
+        pt(0.88, 0.26),
+        pt(0.73, 0.40),
+        pt(0.62, 0.30),
+        pt(0.48, 0.48),
+        pt(0.30, 0.62),
+        pt(0.40, 0.73),
+        pt(0.26, 0.88),
+        start,
+    ];
+    painter.line(outline, Stroke::new(1.5, color));
+
+    if off {
+        draw_slash(painter, rect, Stroke::new(STROKE_WIDTH, color));
+    }
+}
+
 fn button_interaction(ui: &egui::Ui, response: &Response) -> (bool, bool, bool) {
     let enabled = ui.is_enabled();
     let hovered = enabled && response.hovered();
