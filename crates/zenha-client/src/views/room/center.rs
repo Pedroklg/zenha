@@ -203,7 +203,7 @@ pub(crate) fn chat_toggle_button(ui: &mut egui::Ui, chat_visible: bool, unread: 
     if chat_visible {
         return false;
     }
-    let response = icons::icon_button(ui, 32.0, icons::arrow_bar_left, false, "Abrir chat");
+    let response = icons::icon_button(ui, 32.0, icons::chat_bubble, false, "Abrir chat");
     if let Some(badge_text) = unread_badge_text(unread) {
         let font = theme::semibold(10.0);
         let text_width = ui.fonts_mut(|fonts| {

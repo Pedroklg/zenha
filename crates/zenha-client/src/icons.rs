@@ -377,8 +377,23 @@ pub fn arrow_bar_right(painter: &Painter, rect: Rect, color: Color32, _off: bool
     paint_arrow_bar(painter, rect, color, true);
 }
 
-pub fn arrow_bar_left(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
-    paint_arrow_bar(painter, rect, color, false);
+pub fn chat_bubble(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
+    let center = rect.center() + Vec2::new(rect.width() * 0.04, -rect.height() * 0.04);
+    let radius = rect.width().min(rect.height()) * 0.42;
+    let start = 0.80 * PI;
+    let sweep = 1.75 * PI;
+    let steps = 28;
+    let mut points: Vec<Pos2> = (0..=steps)
+        .map(|i| {
+            let angle = start - sweep * i as f32 / steps as f32;
+            center + radius * Vec2::new(angle.cos(), angle.sin())
+        })
+        .collect();
+    points.push(rect.left_bottom() + Vec2::new(rect.width() * 0.06, -rect.height() * 0.06));
+    if let Some(first) = points.first().copied() {
+        points.push(first);
+    }
+    painter.line(points, Stroke::new(STROKE_WIDTH, color));
 }
 
 fn button_interaction(ui: &egui::Ui, response: &Response) -> (bool, bool, bool) {
