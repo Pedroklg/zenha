@@ -9,7 +9,7 @@ The desktop app, built as `zenha.exe` with `eframe`/`egui`. It never imports `li
 | `views/` | Screens and panels: `onboarding`, `room/`, `sidebar/`, `chat`, `share`, `room_watch`, `participant_menu`, `settings` |
 | `core_session/`, `ui_model` | Bridge to `zenha-core` (commands, event translation, errors, video feed) and the UI-side copies of its types |
 | `demo/` | `--demo` mode: simulated rooms, participants, chat and sharing |
-| `platform/` | System integration: `settings`, `credentials` (Windows Credential Manager), `hotkeys`, `global_keys`, `tray`, `single_instance`, `clipboard_image` |
+| `platform/` | System integration: `settings`, `credentials` (Windows Credential Manager), `hotkeys`, `global_keys`, `tray` (tray menu and Windows notifications for Gamers Club cards), `single_instance`, `clipboard_image` |
 | `updater/` | Update check on GitHub Releases, verified download and installer launch |
 | `invite`, `cli` | `zenha://` links and startup arguments |
 | `theme`, `icons`, `chat_images`, `avatars`, `dialogs`, `format` | Look and feel, chat image thumbnails, avatars, file dialogs and formatting helpers |
