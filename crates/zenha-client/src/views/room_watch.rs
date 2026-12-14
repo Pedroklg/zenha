@@ -14,7 +14,7 @@ use super::participant_menu::{
 };
 use super::room::{
     HEADER_HEIGHT, chat_toggle_button, collapsed_chat_notice_banner, connection_status_banner,
-    missing_device_banner, room_footer, share_error_banner,
+    missing_device_banner, share_error_banner,
 };
 use super::share::VideoRenderer;
 use crate::icons;
@@ -311,8 +311,6 @@ pub(super) fn watching_center(
                 Stroke::new(1.0, theme::BORDER),
             );
         });
-
-    room_footer(ui, state.share.local, actions);
 
     egui::CentralPanel::default()
         .frame(

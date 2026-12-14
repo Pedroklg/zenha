@@ -11,7 +11,8 @@ use zenha_protocol::RoomSummary;
 use crate::chat_images::ChatImages;
 use crate::platform::settings::Settings;
 use crate::state::{
-    AppState, ConnectionStatus, LobbyVoiceState, RoomState, Screen, UserAction, WatchState,
+    AppState, ConnectionStatus, LobbyVoiceState, LocalShare, RoomState, Screen, UserAction,
+    WatchState,
 };
 use crate::theme;
 use crate::ui_model::{FeedHandle, FrameFeed, ParticipantView, UiEvent, UiFrame};
@@ -104,7 +105,7 @@ fn chat_budget_and_auto_collapse_protect_center_width() {
 }
 
 #[test]
-fn minimum_window_800x440_keeps_footer_buttons_and_header_count_visible_with_chat_open() {
+fn minimum_window_800x440_keeps_voice_panel_and_header_count_visible_with_chat_open() {
     struct HarnessState {
         room: RoomState,
         rooms: Vec<RoomSummary>,
@@ -163,12 +164,18 @@ fn minimum_window_800x440_keeps_footer_buttons_and_header_count_visible_with_cha
 
     let share_btn = harness.get_by_label("Transmitir tela").rect();
     let leave_btn = harness.get_by_label("Sair da sala").rect();
+    let voice_status = harness.get_by_label("Voz conectada").rect();
+    let mic_btn = harness.get_by_label("Desligar microfone").rect();
     let people_lbl = harness.get_by_label("2 pessoas na sala").rect();
     let chat_btn = harness.get_by_label("Chat").rect();
 
-    assert!(share_btn.left() >= 216.0);
+    assert!(share_btn.left() >= 0.0);
+    assert!(leave_btn.right() <= 216.0);
     assert!(share_btn.right() < leave_btn.left());
-    assert!(leave_btn.right() <= 800.0 - 240.0);
+    assert!(share_btn.bottom() < mic_btn.top());
+    assert!(leave_btn.bottom() < mic_btn.top());
+    assert!(voice_status.left() >= share_btn.right());
+    assert!(voice_status.right() <= leave_btn.left());
     assert!(people_lbl.right() < chat_btn.left());
     assert!(
         harness
@@ -184,7 +191,7 @@ fn minimum_window_800x440_keeps_footer_buttons_and_header_count_visible_with_cha
 }
 
 #[test]
-fn watching_mode_at_150_dpi_keeps_title_and_room_footer_controls_visible() {
+fn watching_mode_at_150_dpi_keeps_title_and_voice_controls_visible() {
     struct WatchHarness {
         room: RoomState,
         rooms: Vec<RoomSummary>,
@@ -250,8 +257,12 @@ fn watching_mode_at_150_dpi_keeps_title_and_room_footer_controls_visible() {
     assert!(harness.query_by_label("AO VIVO").is_some());
     assert!(harness.query_by_label("Tela de Ana").is_some());
     assert!(harness.query_by_label("Parar de assistir").is_some());
-    assert!(harness.query_by_label("Sair da sala").is_some());
-    assert!(harness.query_by_label("Transmitir tela").is_some());
+    let share_btn = harness.get_by_label("Transmitir tela").rect();
+    let leave_btn = harness.get_by_label("Sair da sala").rect();
+    let gear_btn = harness.get_by_label("Configurações").rect();
+    assert!(share_btn.right() < leave_btn.left());
+    assert!(leave_btn.right() <= 256.0);
+    assert!(share_btn.bottom() < gear_btn.top());
     assert!(harness.query_by_label("Mutado").is_some());
 
     harness.get_by_label("Ativar som da transmissão").click();
@@ -361,4 +372,135 @@ fn participant_card_shows_sharing_and_muted_status_together() {
             .next()
             .is_some()
     );
+}
+
+#[test]
+fn lobby_hides_voice_panel_and_leave_button() {
+    let rooms = vec![RoomSummary {
+        name: "geral".to_owned(),
+        title: "Geral".to_owned(),
+        ..RoomSummary::default()
+    }];
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::new(900.0, 500.0))
+        .with_accessibility_check(false)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, actions: &mut Vec<UserAction>| {
+                actions.extend(show_lobby(
+                    ui,
+                    "Lucas",
+                    ("id-self", None),
+                    LobbyVoiceState::default(),
+                    &rooms,
+                    "voz.exemplo",
+                    None,
+                    None,
+                    None,
+                    false,
+                ));
+            },
+            Vec::new(),
+        );
+    harness.run_steps(2);
+
+    assert!(harness.query_by_label("Sair da sala").is_none());
+    assert!(harness.query_by_label("Transmitir tela").is_none());
+    assert!(harness.query_by_label("Voz conectada").is_none());
+    assert!(harness.query_by_label("Configurações").is_some());
+}
+
+#[test]
+fn sidebar_voice_panel_reflects_all_local_share_states() {
+    struct VoiceHarness {
+        room: RoomState,
+        rooms: Vec<RoomSummary>,
+        renderer: VideoRenderer,
+        preview: VideoRenderer,
+        images: ChatImages,
+        volumes: BTreeMap<String, u16>,
+        actions: Vec<UserAction>,
+    }
+
+    let mut room = room_state_with(vec![participant("id-self", "Lucas")]);
+    room.room = "jogos".to_owned();
+    let rooms = vec![RoomSummary {
+        name: "jogos".to_owned(),
+        title: "Jogos".to_owned(),
+        participant_count: 1,
+        ..RoomSummary::default()
+    }];
+
+    let mut harness = Harness::builder()
+        .with_size(egui::Vec2::new(900.0, 500.0))
+        .with_accessibility_check(false)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, state: &mut VoiceHarness| {
+                state.actions.extend(show(
+                    ui,
+                    &mut state.room,
+                    &state.rooms,
+                    "voz.exemplo",
+                    &mut state.renderer,
+                    &mut state.preview,
+                    &mut state.images,
+                    100,
+                    &state.volumes,
+                    None,
+                    None,
+                    false,
+                ));
+            },
+            VoiceHarness {
+                room,
+                rooms,
+                renderer: VideoRenderer::default(),
+                preview: VideoRenderer::default(),
+                images: ChatImages::default(),
+                volumes: BTreeMap::new(),
+                actions: Vec::new(),
+            },
+        );
+    harness.run_steps(2);
+
+    let gear_top = harness.get_by_label("Configurações").rect().top();
+    assert!(harness.query_by_label("Voz conectada").is_some());
+    assert!(
+        harness
+            .query_all_by_label("Jogos")
+            .any(|node| node.rect().bottom() < gear_top && node.rect().top() > 350.0)
+    );
+    harness.get_by_label("Transmitir tela").click();
+    harness.run_steps(2);
+    assert!(
+        harness
+            .state()
+            .actions
+            .contains(&UserAction::OpenSharePicker)
+    );
+
+    harness.state_mut().actions.clear();
+    harness.state_mut().room.share.local = LocalShare::Starting;
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Iniciando…").is_some());
+    harness.get_by_label("Iniciando transmissão...").click();
+    harness.run_steps(2);
+    assert!(harness.state().actions.is_empty());
+
+    harness.state_mut().room.share.local = LocalShare::Active;
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_all_by_label("Transmitindo")
+            .any(|node| node.rect().bottom() < gear_top && node.rect().top() > 350.0)
+    );
+    harness.get_by_label("Parar transmissão").click();
+    harness.run_steps(2);
+    assert!(harness.state().actions.contains(&UserAction::StopShare));
+
+    harness.state_mut().actions.clear();
+    harness.get_by_label("Sair da sala").click();
+    harness.run_steps(2);
+    assert!(harness.state().actions.contains(&UserAction::Leave));
 }

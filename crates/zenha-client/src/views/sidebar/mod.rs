@@ -9,10 +9,12 @@ use eframe::egui::{self, Margin, RichText, Stroke};
 use zenha_protocol::RoomSummary;
 
 use super::room::{FOOTER_HEIGHT, HEADER_HEIGHT};
-use crate::state::{ConnectionStatus, ShareState, UpdateBanner, UserAction};
+use crate::state::{
+    ConnectionStatus, LocalShare, ShareState, UpdateBanner, UserAction, room_display_title,
+};
 use crate::theme;
 use crate::ui_model::ParticipantView;
-use footer::{update_footer, user_footer};
+use footer::{VOICE_PANEL_HEIGHT, update_footer, user_footer, voice_panel};
 use rooms::{RoomsListView, rooms_list};
 
 const SIDEBAR_WIDTH: f32 = 256.0;
@@ -119,6 +121,31 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                         update_footer(ui, banner, actions);
                     }
                 });
+
+            if let Some(room_id) = args.current_room {
+                let room_title = room_display_title(args.rooms, room_id);
+                let local_share = args.share.map_or(LocalShare::Idle, |s| s.local);
+                let voice_margin = if compact {
+                    Margin::symmetric(10, 8)
+                } else {
+                    Margin::symmetric(12, 8)
+                };
+                egui::Panel::bottom("sidebar_voice_panel")
+                    .exact_size(VOICE_PANEL_HEIGHT)
+                    .show_separator_line(false)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(theme::PANEL_DARK)
+                            .inner_margin(voice_margin),
+                    )
+                    .show(ui, |ui| {
+                        let full = ui.clip_rect();
+                        let top = ui.max_rect().top() - f32::from(voice_margin.top);
+                        ui.painter()
+                            .hline(full.x_range(), top, Stroke::new(1.0, theme::BORDER));
+                        voice_panel(ui, room_title, local_share, actions);
+                    });
+            }
 
             egui::CentralPanel::default()
                 .frame(

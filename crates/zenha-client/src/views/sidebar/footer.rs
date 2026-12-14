@@ -1,4 +1,4 @@
-//! Sidebar footer: update notice and local user.
+//! Sidebar footer: voice connection block, update notice and local user.
 
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Layout, Margin, RichText, Sense, Stroke, Vec2,
@@ -7,10 +7,13 @@ use eframe::egui::{
 use super::SidebarUser;
 use crate::format::format_size;
 use crate::icons;
-use crate::state::{ConnectionStatus, UpdateBanner, UpdatePhase, UserAction};
+use crate::state::{ConnectionStatus, LocalShare, UpdateBanner, UpdatePhase, UserAction};
 use crate::theme;
 
 pub(super) const FOOTER_AVATAR_SIZE: f32 = 28.0;
+pub(super) const VOICE_PANEL_HEIGHT: f32 = 52.0;
+const VOICE_BUTTON_SIZE: f32 = 32.0;
+const VOICE_BUTTON_GAP: f32 = 8.0;
 const FOOTER_BUTTON_SIZE: f32 = 28.0;
 const FOOTER_BUTTON_GAP: f32 = 4.0;
 const ACCENT_HOVER_BG: Color32 = Color32::from_rgb(0x52, 0xE0, 0x9B);
@@ -238,6 +241,138 @@ fn footer_identity_tooltip(name: &str, status_tooltip: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VoiceShareView {
+    status_label: &'static str,
+    tooltip: &'static str,
+    enabled: bool,
+    active: bool,
+    click_action: Option<UserAction>,
+}
+
+fn voice_share_view(local_share: LocalShare) -> VoiceShareView {
+    match local_share {
+        LocalShare::Idle => VoiceShareView {
+            status_label: "Voz conectada",
+            tooltip: "Transmitir tela",
+            enabled: true,
+            active: false,
+            click_action: Some(UserAction::OpenSharePicker),
+        },
+        LocalShare::Starting => VoiceShareView {
+            status_label: "Iniciando…",
+            tooltip: "Iniciando transmissão...",
+            enabled: false,
+            active: false,
+            click_action: None,
+        },
+        LocalShare::Active => VoiceShareView {
+            status_label: "Transmitindo",
+            tooltip: "Parar transmissão",
+            enabled: true,
+            active: true,
+            click_action: Some(UserAction::StopShare),
+        },
+    }
+}
+
+pub(super) fn voice_panel(
+    ui: &mut egui::Ui,
+    room_title: &str,
+    local_share: LocalShare,
+    actions: &mut Vec<UserAction>,
+) {
+    let share_view = voice_share_view(local_share);
+    let row_width = ui.available_width();
+    let row_height = ui.available_height().max(VOICE_BUTTON_SIZE);
+
+    ui.allocate_ui_with_layout(
+        Vec2::new(row_width, row_height),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = VOICE_BUTTON_GAP;
+            let share_resp = ui.add_enabled_ui(share_view.enabled, |ui| {
+                icons::accent_icon_button(
+                    ui,
+                    VOICE_BUTTON_SIZE,
+                    icons::monitor,
+                    share_view.active,
+                    share_view.tooltip,
+                )
+            });
+            let share_resp = share_resp.inner.on_disabled_hover_text(share_view.tooltip);
+            if let Some(action) = share_view.click_action
+                && share_resp.clicked()
+            {
+                actions.push(action);
+            }
+
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), row_height),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = VOICE_BUTTON_GAP;
+                    if icons::icon_button(
+                        ui,
+                        VOICE_BUTTON_SIZE,
+                        icons::phone_off,
+                        true,
+                        "Sair da sala",
+                    )
+                    .clicked()
+                    {
+                        actions.push(UserAction::Leave);
+                    }
+
+                    let text_width = ui.available_width().max(24.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(text_width, VOICE_BUTTON_SIZE),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_max_width(text_width);
+                            let mut clip = ui.clip_rect();
+                            clip.min.x = clip.min.x.max(ui.max_rect().left());
+                            clip.max.x = clip.max.x.min(ui.max_rect().right());
+                            ui.set_clip_rect(clip);
+                            ui.spacing_mut().interact_size.y = 0.0;
+                            ui.spacing_mut().item_spacing.y = 1.0;
+
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                let (dot_rect, _) =
+                                    ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
+                                if ui.is_rect_visible(dot_rect) {
+                                    ui.painter().circle_filled(
+                                        dot_rect.center(),
+                                        3.5,
+                                        theme::ACCENT,
+                                    );
+                                }
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(share_view.status_label)
+                                            .font(theme::semibold(12.5))
+                                            .color(theme::ACCENT),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                );
+                            });
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(room_title).size(12.0).color(theme::TEXT_WEAK),
+                                )
+                                .truncate()
+                                .selectable(false),
+                            );
+                        },
+                    );
+                },
+            );
+        },
+    );
+}
+
 pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mut Vec<UserAction>) {
     let status = footer_status(user.connection, user.ptt_hint);
     let identity_tooltip = footer_identity_tooltip(user.name, &status.tooltip);
@@ -460,6 +595,40 @@ mod tests {
         assert_eq!(
             footer_identity_tooltip("  ", "Fora de sala"),
             "Fora de sala"
+        );
+    }
+
+    #[test]
+    fn voice_share_view_maps_all_local_share_states() {
+        assert_eq!(
+            voice_share_view(LocalShare::Idle),
+            VoiceShareView {
+                status_label: "Voz conectada",
+                tooltip: "Transmitir tela",
+                enabled: true,
+                active: false,
+                click_action: Some(UserAction::OpenSharePicker),
+            }
+        );
+        assert_eq!(
+            voice_share_view(LocalShare::Starting),
+            VoiceShareView {
+                status_label: "Iniciando…",
+                tooltip: "Iniciando transmissão...",
+                enabled: false,
+                active: false,
+                click_action: None,
+            }
+        );
+        assert_eq!(
+            voice_share_view(LocalShare::Active),
+            VoiceShareView {
+                status_label: "Transmitindo",
+                tooltip: "Parar transmissão",
+                enabled: true,
+                active: true,
+                click_action: Some(UserAction::StopShare),
+            }
         );
     }
 }

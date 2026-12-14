@@ -263,7 +263,7 @@ fn room_row(
             lock_resp.on_hover_text("Sala protegida por senha");
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
-            ui.set_clip_rect(left_rect);
+            ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(
                     egui::Label::new(RichText::new(name).font(name_font).color(name_color))
