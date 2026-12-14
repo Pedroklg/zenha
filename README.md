@@ -4,11 +4,11 @@ Zenha is a Windows desktop app for voice rooms, text chat, file sharing and scre
 
 > The public docs are in English. The app UI is in Brazilian Portuguese.
 
-![A voice room with the participant cards and the room chat](docs/images/room.png)
+![A voice room with the participant cards, the room chat and the voice controls at the bottom of the sidebar](docs/images/room.png)
 
 | Watching a screen share | Settings |
 | --- | --- |
-| ![Watching a screen share with the stream volume slider](docs/images/screen-share.png) | ![Audio devices, voice mode, noise suppression and global hotkeys](docs/images/settings.png) |
+| ![Watching a screen share with the stream volume slider](docs/images/screen-share.png) | ![Settings with tabs, open on audio devices, voice mode, noise suppression and the noise gate](docs/images/settings.png) |
 | **Gamers Club cards and an image in the chat** | **Image viewer** |
 | ![Gamers Club lobby and match cards with the Connect button, an image in the chat, and a friend with the microphone and headphones off in the sidebar](docs/images/chat.png) | ![An image from the chat opened in the viewer](docs/images/image-viewer.png) |
 
@@ -16,13 +16,13 @@ Zenha is a Windows desktop app for voice rooms, text chat, file sharing and scre
 
 ## Features
 
-- **Voice rooms**: live occupant lists, active-speaker highlight, mute and deafen (visible to everyone, in every room), device selection, automatic reconnection.
+- **Voice rooms**: live occupant lists, active-speaker highlight, mute and deafen (visible to everyone, in every room), device selection, and screen share and leave controls at the bottom of the sidebar. Voice comes back on its own after a network drop.
 - **Noise suppression**: Off, WebRTC default, Enhanced (RNNoise) or Strong (RNNoise plus WebRTC suppression), optional echo cancellation, plus a noise gate (on by default) with a level meter.
-- **Hotkeys**: global mute, deafen and push-to-talk, with audio cues.
-- **Screen sharing**: a monitor or window at 720p30, 1080p30 or 1080p60, captured and H.264-encoded on the GPU, with per-app or system audio and a viewer volume slider.
-- **Chat and files**: room chat with unread badge, image thumbnails and viewer, saved messages and file transfers up to 50 MB.
-- **Gamers Club integration**: each user gets a personal webhook URL in Settings that posts lobby links and match cards to whichever room they are currently in (admins can also create room webhooks), with buttons to copy the connect command or join the server through Steam.
-- **Invites and tray**: `zenha://` invite links, passwords in Windows Credential Manager, minimize to tray without leaving the call.
+- **Hotkeys and sounds**: global mute, deafen and push-to-talk, with soft audio cues for them and for someone starting or stopping a share, a new message while Zenha is in the background, and the connection dropping or coming back. Zenha warns when the game in focus runs as administrator, since Windows then blocks the hotkeys.
+- **Screen sharing**: a monitor or window at 720p30, 1080p30 or 1080p60, captured and H.264-encoded on the GPU, with per-app or system audio and a viewer volume slider. The video goes straight to the first viewer (peer to peer) when the network allows it, and through the server otherwise.
+- **Chat and files**: collapsible room chat with unread badge, image thumbnails and viewer, saved messages and file transfers up to 50 MB.
+- **Gamers Club integration**: each user gets a personal webhook URL in Settings that posts lobby links and match cards to whichever room they are currently in (admins can also create room webhooks), with buttons to copy the connect command or join the server through Steam. While Zenha is in the background, new cards show up as a Windows notification; clicking it opens the lobby or joins the match.
+- **Invites and tray**: `zenha://` invite links, passwords in Windows Credential Manager, minimize to tray without leaving the call (the tray menu can also deafen), with little CPU and memory use while hidden.
 - **Admin** (optional): manage rooms, mute, stop shares, kick and rotate the invite code.
 
 ## Download
