@@ -380,12 +380,9 @@ fn messages(
         pending
     });
 
-    let mut scroll = egui::ScrollArea::vertical()
+    let scroll = egui::ScrollArea::vertical()
         .stick_to_bottom(true)
         .auto_shrink([false, false]);
-    if jump_to_bottom {
-        scroll = scroll.vertical_scroll_offset(f32::INFINITY);
-    }
 
     let scroll_out = scroll.show(ui, |ui| {
         if chat.has_more {
@@ -429,6 +426,13 @@ fn messages(
                     ui.add_space(10.0);
                 }
             }
+        }
+        // An infinite offset breaks egui's rubber-band spring, so scroll to the end explicitly.
+        if jump_to_bottom {
+            ui.scroll_to_cursor_animation(
+                Some(egui::Align::BOTTOM),
+                egui::style::ScrollAnimation::none(),
+            );
         }
     });
 
@@ -1209,8 +1213,13 @@ mod tests {
         harness.run_steps(3);
 
         harness.get_by_label("Ir para o fim").click();
-        harness.run_steps(3);
+        harness.run_steps(10);
         assert!(harness.query_by_label("Ir para o fim").is_none());
+        let last = harness.get_by_label("Linha 29 de conversa no chat").rect();
+        assert!(
+            last.top().is_finite() && last.bottom() <= 360.0 && last.top() >= 0.0,
+            "{last:?}"
+        );
     }
 
     #[test]
