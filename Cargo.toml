@@ -118,7 +118,7 @@ debug = false
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = "debuginfo"
 
 [patch.crates-io]
