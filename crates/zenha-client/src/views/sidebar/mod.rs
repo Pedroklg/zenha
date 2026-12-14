@@ -70,21 +70,32 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                 .frame(
                     egui::Frame::new()
                         .fill(theme::PANEL)
-                        .inner_margin(Margin::symmetric(16, 10)),
+                        .inner_margin(Margin::symmetric(16, 0)),
                 )
                 .show(ui, |ui| {
+                    let rect = ui.max_rect();
+                    let brand_font = theme::display(20.0);
+                    let host_font = egui::FontId::proportional(12.0);
+                    let line_gap = 1.0;
+                    let (brand_h, host_h) = ui.fonts_mut(|fonts| {
+                        (fonts.row_height(&brand_font), fonts.row_height(&host_font))
+                    });
+                    let content_h = if args.server_host.is_empty() {
+                        brand_h
+                    } else {
+                        brand_h + line_gap + host_h
+                    };
+                    let top_pad = ((rect.height() - content_h) * 0.5).max(0.0);
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(
-                            RichText::new("Zenha")
-                                .font(theme::display(20.0))
-                                .color(theme::TEXT),
-                        );
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.add_space(top_pad);
+                        ui.label(RichText::new("Zenha").font(brand_font).color(theme::TEXT));
                         if !args.server_host.is_empty() {
+                            ui.add_space(line_gap);
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(args.server_host)
-                                        .size(12.0)
+                                        .font(host_font)
                                         .color(theme::TEXT_WEAK),
                                 )
                                 .truncate(),
@@ -92,9 +103,11 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                         }
                     });
                     let full = ui.clip_rect();
-                    let bottom = ui.max_rect().bottom() + 10.0;
-                    ui.painter()
-                        .hline(full.x_range(), bottom, Stroke::new(1.0, theme::BORDER));
+                    ui.painter().hline(
+                        full.x_range(),
+                        rect.bottom(),
+                        Stroke::new(1.0, theme::BORDER),
+                    );
                 });
 
             let footer_pad_y = ((FOOTER_HEIGHT - footer::FOOTER_AVATAR_SIZE) / 2.0) as i8;

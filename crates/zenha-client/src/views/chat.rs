@@ -2,7 +2,7 @@ use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 use zenha_protocol::MAX_CHAT_MESSAGE_LEN;
 
 use super::linked_text::linked_text;
-use super::room::FOOTER_HEIGHT;
+use super::room::{FOOTER_HEIGHT, HEADER_HEIGHT};
 use super::webhook_card;
 use crate::chat_images::{ChatImages, ThumbState, ViewerImage, fit_within, pending_paste_thumb_id};
 use crate::format::{
@@ -120,7 +120,6 @@ pub fn viewer(
 
 const THUMB_MAX: (f32, f32) = (240.0, 180.0);
 const PASTE_THUMB_MAX: (f32, f32) = (64.0, 48.0);
-const HEADER_HEIGHT: f32 = 64.0;
 const SCROLL_TO_BOTTOM_THRESHOLD: f32 = 24.0;
 const MAX_DROPPED_FILES_HINT: usize = 5;
 
@@ -145,37 +144,36 @@ pub fn show(
             egui::Panel::top("chat_header")
                 .exact_size(HEADER_HEIGHT)
                 .show_separator_line(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::PANEL)
-                        .inner_margin(Margin::symmetric(16, 0)),
-                )
+                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(Margin {
+                    left: 10,
+                    right: 16,
+                    top: 0,
+                    bottom: 0,
+                }))
                 .show(ui, |ui| {
                     let rect = ui.max_rect();
                     ui.allocate_ui_with_layout(
                         rect.size(),
-                        egui::Layout::right_to_left(egui::Align::Center),
+                        egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            let close_btn = egui::Button::new(
-                                RichText::new("×").size(18.0).color(theme::TEXT_WEAK),
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if icons::frameless_icon_button(
+                                ui,
+                                28.0,
+                                icons::arrow_bar_right,
+                                "Recolher chat",
                             )
-                            .frame_when_inactive(false)
-                            .min_size(egui::Vec2::splat(28.0));
-                            if ui.add(close_btn).on_hover_text("Recolher chat").clicked() {
+                            .clicked()
+                            {
                                 actions.push(UserAction::ToggleChat);
                             }
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new("Chat da sala")
-                                                .font(theme::display(16.0))
-                                                .color(theme::TEXT),
-                                        )
-                                        .truncate(),
-                                    );
-                                },
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new("Chat da sala")
+                                        .font(theme::display(16.0))
+                                        .color(theme::TEXT),
+                                )
+                                .truncate(),
                             );
                         },
                     );
@@ -992,7 +990,7 @@ mod tests {
         harness.run_steps(2);
         assert!(harness.state().actions.contains(&UserAction::SendChat));
 
-        harness.get_by_label("×").click();
+        harness.get_by_label("Recolher chat").click();
         harness.run_steps(2);
         assert!(harness.state().actions.contains(&UserAction::ToggleChat));
     }

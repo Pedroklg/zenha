@@ -26,7 +26,7 @@ use crate::ui_model::FeedHandle;
 
 pub(super) const FULLSCREEN_OVERLAY_TIMEOUT: Duration = Duration::from_secs(2);
 const COMPACT_HEADER_BREAKPOINT: f32 = 480.0;
-const COMPACT_HEADER_HEIGHT: f32 = 92.0;
+const COMPACT_HEADER_HEIGHT: f32 = 76.0;
 const SPEAKER_HOVER_BG: Color32 = Color32::from_rgb(0x28, 0x2D, 0x3A);
 const SPEAKER_ACTIVE_BG: Color32 = Color32::from_rgb(0x32, 0x38, 0x48);
 const DANGER_HOVER_BG: Color32 = Color32::from_rgb(0x3B, 0x1E, 0x1E);
@@ -249,6 +249,7 @@ pub(super) fn watching_center(
     stream_volume: u8,
     participant_volumes: &BTreeMap<String, u16>,
     is_admin: bool,
+    chat_visible: bool,
     actions: &mut Vec<UserAction>,
 ) {
     let presenter_name = state
@@ -277,10 +278,11 @@ pub(super) fn watching_center(
             let rect = ui.max_rect();
             if compact_header {
                 ui.allocate_ui_with_layout(rect.size(), Layout::top_down(Align::Min), |ui| {
-                    ui.add_space(8.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(6.0);
                     let width = ui.available_width();
                     ui.allocate_ui_with_layout(
-                        Vec2::new(width, 40.0),
+                        Vec2::new(width, 28.0),
                         Layout::left_to_right(Align::Center),
                         |ui| watching_header_title(ui, presenter_name),
                     );
@@ -288,15 +290,16 @@ pub(super) fn watching_center(
                     ui.allocate_ui_with_layout(
                         Vec2::new(width, 32.0),
                         Layout::right_to_left(Align::Center),
-                        |ui| watching_header_buttons(ui, state, actions),
+                        |ui| watching_header_buttons(ui, chat_visible, state.chat.unread, actions),
                     );
+                    ui.add_space(6.0);
                 });
             } else {
                 ui.allocate_ui_with_layout(
                     rect.size(),
                     Layout::right_to_left(Align::Center),
                     |ui| {
-                        watching_header_buttons(ui, state, actions);
+                        watching_header_buttons(ui, chat_visible, state.chat.unread, actions);
                         ui.add_space(8.0);
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             watching_header_title(ui, presenter_name);
@@ -322,7 +325,7 @@ pub(super) fn watching_center(
             connection_status_banner(ui, state.status);
             missing_device_banner(ui, state, actions);
             share_error_banner(ui, state.share.error.as_deref(), actions);
-            collapsed_chat_notice_banner(ui, state, actions);
+            collapsed_chat_notice_banner(ui, state, chat_visible, actions);
             stream_volume_box(ui, stream_volume, actions);
             ui.add_space(8.0);
             local_share_preview(ui, &state.share, renderers.preview, true, actions);
@@ -349,12 +352,17 @@ pub(super) fn watching_center(
         });
 }
 
-fn watching_header_buttons(ui: &mut egui::Ui, state: &RoomState, actions: &mut Vec<UserAction>) {
+fn watching_header_buttons(
+    ui: &mut egui::Ui,
+    chat_visible: bool,
+    unread: usize,
+    actions: &mut Vec<UserAction>,
+) {
     ui.spacing_mut().item_spacing.x = 6.0;
     if ui.button("Parar de assistir").clicked() {
         actions.push(UserAction::StopWatching);
     }
-    if chat_toggle_button(ui, state.chat.open, state.chat.unread) {
+    if chat_toggle_button(ui, chat_visible, unread) {
         actions.push(UserAction::ToggleChat);
     }
     if ui.button("Tela cheia").clicked() {
@@ -381,6 +389,7 @@ fn live_badge(ui: &mut egui::Ui) {
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = 0.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());

@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Stroke, Vec2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, RichText, Stroke, Vec2,
 };
 use zenha_protocol::RoomSummary;
+
+use crate::icons;
 
 use crate::state::{ConnectionStatus, RoomState, UserAction, room_display_title};
 use crate::theme;
@@ -98,6 +100,10 @@ pub(crate) fn missing_device_banner(
     ui.add_space(10.0);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "egui view takes room state, renderers, volumes and chat visibility directly"
+)]
 pub(super) fn main_center(
     ui: &mut egui::Ui,
     state: &RoomState,
@@ -105,6 +111,7 @@ pub(super) fn main_center(
     preview_renderer: &mut VideoRenderer,
     participant_volumes: &BTreeMap<String, u16>,
     is_admin: bool,
+    chat_visible: bool,
     actions: &mut Vec<UserAction>,
 ) {
     let title = room_display_title(rooms, &state.room);
@@ -124,10 +131,12 @@ pub(super) fn main_center(
         .show(ui, |ui| {
             let rect = ui.max_rect();
             ui.allocate_ui_with_layout(rect.size(), Layout::right_to_left(Align::Center), |ui| {
-                if chat_toggle_button(ui, state.chat.open, state.chat.unread) {
+                if chat_toggle_button(ui, chat_visible, state.chat.unread) {
                     actions.push(UserAction::ToggleChat);
                 }
-                ui.add_space(8.0);
+                if !chat_visible {
+                    ui.add_space(8.0);
+                }
                 let count_text = people_count_label(state.participants.len());
                 let count_width = ui.fonts_mut(|fonts| {
                     fonts
@@ -174,50 +183,71 @@ pub(super) fn main_center(
             connection_status_banner(ui, state.status);
             missing_device_banner(ui, state, actions);
             share_error_banner(ui, state.share.error.as_deref(), actions);
-            collapsed_chat_notice_banner(ui, state, actions);
+            collapsed_chat_notice_banner(ui, state, chat_visible, actions);
             local_share_preview(ui, &state.share, preview_renderer, false, actions);
             participants_grid(ui, state, rooms, participant_volumes, is_admin, actions);
         });
 }
 
-pub(crate) fn chat_toggle_button(ui: &mut egui::Ui, open: bool, unread: usize) -> bool {
-    let border = if open { theme::ACCENT } else { theme::BORDER };
-    let mut text = egui::text::LayoutJob::default();
-    RichText::new("Chat")
-        .font(theme::semibold(13.0))
-        .color(theme::TEXT)
-        .append_to(
-            &mut text,
-            ui.style(),
-            egui::FontSelection::Default,
-            Align::Center,
-        );
-    if unread > 0 {
-        RichText::new(format!("  {unread}"))
-            .font(theme::semibold(13.0))
-            .color(theme::ACCENT)
-            .append_to(
-                &mut text,
-                ui.style(),
-                egui::FontSelection::Default,
-                Align::Center,
-            );
+pub(super) fn unread_badge_text(unread: usize) -> Option<String> {
+    if unread == 0 {
+        None
+    } else if unread > 9 {
+        Some("9+".to_owned())
+    } else {
+        Some(unread.to_string())
     }
-    ui.scope(|ui| {
-        let visuals = &mut ui.style_mut().visuals.widgets;
-        visuals.inactive.bg_stroke = Stroke::new(1.0, border);
-        visuals.hovered.bg_stroke = Stroke::new(
-            1.0,
-            if open {
-                theme::ACCENT
-            } else {
-                theme::TEXT_WEAK
-            },
+}
+
+pub(crate) fn chat_toggle_button(ui: &mut egui::Ui, chat_visible: bool, unread: usize) -> bool {
+    if chat_visible {
+        return false;
+    }
+    let response = icons::icon_button(ui, 32.0, icons::arrow_bar_left, false, "Abrir chat");
+    if let Some(badge_text) = unread_badge_text(unread) {
+        let font = theme::semibold(10.0);
+        let text_width = ui.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(badge_text.clone(), font.clone(), theme::ON_ACCENT)
+                .size()
+                .x
+        });
+        let badge_h = 15.0;
+        let badge_w = (text_width + 8.0).max(badge_h);
+        let badge_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                response.rect.right() + 2.0 - badge_w,
+                response.rect.top() - 2.0,
+            ),
+            Vec2::new(badge_w, badge_h),
         );
-        visuals.active.bg_stroke = Stroke::new(1.0, theme::ACCENT);
-        ui.add(egui::Button::new(text)).clicked()
-    })
-    .inner
+        if ui.is_rect_visible(badge_rect) {
+            let painter = ui.painter();
+            let radius = CornerRadius::same(8);
+            painter.rect_filled(badge_rect, radius, theme::ACCENT);
+            painter.rect_stroke(
+                badge_rect,
+                radius,
+                Stroke::new(1.5, theme::PANEL),
+                egui::StrokeKind::Outside,
+            );
+            painter.text(
+                badge_rect.center(),
+                Align2::CENTER_CENTER,
+                &badge_text,
+                font,
+                theme::ON_ACCENT,
+            );
+        }
+        let badge_resp = ui.interact(
+            badge_rect,
+            response.id.with("unread_badge"),
+            egui::Sense::empty(),
+        );
+        badge_resp
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, badge_text.clone()));
+    }
+    response.clicked()
 }
 
 pub(super) fn people_count_label(count: usize) -> String {
@@ -225,5 +255,19 @@ pub(super) fn people_count_label(count: usize) -> String {
         "1 pessoa na sala".to_owned()
     } else {
         format!("{count} pessoas na sala")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unread_badge_text;
+
+    #[test]
+    fn unread_badge_text_caps_at_nine_plus() {
+        assert_eq!(unread_badge_text(0), None);
+        assert_eq!(unread_badge_text(1), Some("1".to_owned()));
+        assert_eq!(unread_badge_text(9), Some("9".to_owned()));
+        assert_eq!(unread_badge_text(10), Some("9+".to_owned()));
+        assert_eq!(unread_badge_text(42), Some("9+".to_owned()));
     }
 }

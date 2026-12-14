@@ -329,6 +329,58 @@ pub fn phone_off(painter: &Painter, rect: Rect, color: Color32, off: bool) {
     }
 }
 
+fn paint_arrow_bar(painter: &Painter, rect: Rect, color: Color32, point_right: bool) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let w = rect.width();
+    let h = rect.height();
+    let cy = rect.center().y;
+    let head_dx = w * 0.24;
+    let head_dy = h * 0.24;
+
+    let (bar_x, tail_x, tip_x, wing_x) = if point_right {
+        let tip = rect.right() - w * 0.30;
+        (
+            rect.right() - w * 0.10,
+            rect.left() + w * 0.08,
+            tip,
+            tip - head_dx,
+        )
+    } else {
+        let tip = rect.left() + w * 0.30;
+        (
+            rect.left() + w * 0.10,
+            rect.right() - w * 0.08,
+            tip,
+            tip + head_dx,
+        )
+    };
+
+    painter.line_segment(
+        [
+            Pos2::new(bar_x, rect.top() + h * 0.12),
+            Pos2::new(bar_x, rect.bottom() - h * 0.12),
+        ],
+        stroke,
+    );
+    painter.line_segment([Pos2::new(tail_x, cy), Pos2::new(tip_x, cy)], stroke);
+    painter.line(
+        vec![
+            Pos2::new(wing_x, cy - head_dy),
+            Pos2::new(tip_x, cy),
+            Pos2::new(wing_x, cy + head_dy),
+        ],
+        stroke,
+    );
+}
+
+pub fn arrow_bar_right(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
+    paint_arrow_bar(painter, rect, color, true);
+}
+
+pub fn arrow_bar_left(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
+    paint_arrow_bar(painter, rect, color, false);
+}
+
 fn button_interaction(ui: &egui::Ui, response: &Response) -> (bool, bool, bool) {
     let enabled = ui.is_enabled();
     let hovered = enabled && response.hovered();
@@ -409,6 +461,53 @@ fn icon_button_colors(
     }
 }
 
+fn frameless_icon_button_colors(
+    enabled: bool,
+    hovered: bool,
+    pressed: bool,
+    visuals: &egui::Visuals,
+) -> (Option<(Color32, Color32)>, Color32) {
+    if !enabled {
+        return (None, visuals.disable(theme::TEXT_WEAK));
+    }
+    if pressed {
+        (Some((theme::CONTROL_PRESSED, theme::ACCENT)), theme::TEXT)
+    } else if hovered {
+        (
+            Some((theme::CONTROL_HOVER, theme::BORDER_HOVER)),
+            theme::TEXT,
+        )
+    } else {
+        (None, theme::TEXT_WEAK)
+    }
+}
+
+fn paint_icon_button_contents(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    size: f32,
+    frame: Option<(Color32, Color32)>,
+    fg: Color32,
+    icon: fn(&Painter, Rect, Color32, bool),
+    off: bool,
+) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let painter = ui.painter();
+    if let Some((bg, border)) = frame {
+        painter.rect_filled(rect, CornerRadius::same(8), bg);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+    }
+    let icon_rect = rect.shrink(size * 0.27);
+    icon(painter, icon_rect, fg, off);
+}
+
 pub fn accent_icon_button(
     ui: &mut egui::Ui,
     size: f32,
@@ -443,19 +542,23 @@ pub fn icon_button(
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let (enabled, hovered, pressed) = button_interaction(ui, &response);
-    if ui.is_rect_visible(rect) {
-        let (bg, border, fg) = icon_button_colors(off, enabled, hovered, pressed, ui.visuals());
-        let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(8), bg);
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0, border),
-            StrokeKind::Inside,
-        );
-        let icon_rect = rect.shrink(size * 0.27);
-        icon(painter, icon_rect, fg, off);
-    }
+    let (bg, border, fg) = icon_button_colors(off, enabled, hovered, pressed, ui.visuals());
+    paint_icon_button_contents(ui, rect, size, Some((bg, border)), fg, icon, off);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip));
+    response.on_hover_text(tooltip)
+}
+
+pub fn frameless_icon_button(
+    ui: &mut egui::Ui,
+    size: f32,
+    icon: fn(&Painter, Rect, Color32, bool),
+    tooltip: &str,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let (enabled, hovered, pressed) = button_interaction(ui, &response);
+    let (frame, fg) = frameless_icon_button_colors(enabled, hovered, pressed, ui.visuals());
+    paint_icon_button_contents(ui, rect, size, frame, fg, icon, false);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip));
     response.on_hover_text(tooltip)
 }
 
@@ -499,5 +602,25 @@ mod tests {
         assert_ne!(idle_active, idle_inactive);
         assert_ne!(idle_active, hover_active);
         assert_ne!(hover_active, press_active);
+    }
+
+    #[test]
+    fn frameless_icon_button_hides_frame_when_idle_and_shows_on_hover_and_press() {
+        let visuals = egui::Visuals::dark();
+
+        let (idle_frame, idle_fg) = frameless_icon_button_colors(true, false, false, &visuals);
+        let (hover_frame, hover_fg) = frameless_icon_button_colors(true, true, false, &visuals);
+        let (press_frame, press_fg) = frameless_icon_button_colors(true, true, true, &visuals);
+        let (disabled_frame, disabled_fg) =
+            frameless_icon_button_colors(false, true, false, &visuals);
+
+        assert_eq!(idle_frame, None);
+        assert!(hover_frame.is_some());
+        assert!(press_frame.is_some());
+        assert_ne!(hover_frame, press_frame);
+        assert_ne!(idle_fg, hover_fg);
+        assert_eq!(hover_fg, press_fg);
+        assert_eq!(disabled_frame, None);
+        assert_ne!(disabled_fg, idle_fg);
     }
 }
