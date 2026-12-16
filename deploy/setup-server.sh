@@ -6,7 +6,7 @@ ENV_FILE="${ZENHA_DIR}/.env"
 LIVEKIT_FILE="${ZENHA_DIR}/livekit.yaml"
 COMPOSE_FILE="${ZENHA_DIR}/docker-compose.yml"
 CADDY_FILE="${ZENHA_DIR}/Caddyfile"
-LIVEKIT_IMAGE="livekit/livekit-server:v1.13.11"
+LIVEKIT_IMAGE="livekit/livekit-server:v1.14.0"
 
 for arg in "$@"; do
   case "${arg}" in
@@ -51,6 +51,12 @@ for i in $(seq 1 60); do
   fi
   sleep 5
 done
+
+cat <<'EOF' >/etc/sysctl.d/60-livekit-udp.conf
+net.core.rmem_max = 5000000
+net.core.wmem_max = 5000000
+EOF
+sysctl -q -p /etc/sysctl.d/60-livekit-udp.conf
 
 install -d -m 0750 -o root -g root "${ZENHA_DIR}"
 
@@ -157,7 +163,7 @@ else
   cat <<'EOF' >"${COMPOSE_FILE}"
 services:
   livekit:
-    image: livekit/livekit-server:v1.13.11
+    image: livekit/livekit-server:v1.14.0
     command: --config /etc/livekit.yaml
     network_mode: host
     restart: unless-stopped
