@@ -18,26 +18,25 @@ const FILE_NAME: &str = "settings.json";
 #[serde(rename_all = "snake_case")]
 pub enum NoiseMode {
     Off,
-    Standard,
+    #[serde(alias = "standard")]
+    Reduced,
     #[default]
-    #[serde(alias = "maximum")]
+    #[serde(alias = "maximum", alias = "strong")]
     Enhanced,
-    Strong,
 }
 
 impl NoiseMode {
-    pub const ALL: [NoiseMode; 4] = [Self::Off, Self::Standard, Self::Enhanced, Self::Strong];
+    pub const ALL: [NoiseMode; 3] = [Self::Off, Self::Reduced, Self::Enhanced];
 
     pub fn uses_own_capture(self) -> bool {
-        matches!(self, Self::Enhanced | Self::Strong)
+        matches!(self, Self::Reduced | Self::Enhanced)
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "Desligada",
-            Self::Standard => "Reduzida",
+            Self::Reduced => "Reduzida",
             Self::Enhanced => "Reforçada",
-            Self::Strong => "Intensa",
         }
     }
 }
@@ -164,7 +163,7 @@ pub fn centered_default_position(monitor: MonitorBounds) -> (i32, i32) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, remote = "Self")]
 pub struct Settings {
     pub client_id: String,
     pub display_name: String,
@@ -202,6 +201,28 @@ pub struct Settings {
     pub share_preset: SharePresetView,
     /// Last position and size of the main window.
     pub window: Option<WindowGeometry>,
+}
+
+impl Serialize for Settings {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Settings::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        // Legacy WebRTC `standard` mode had AEC built in, so migrating it to `reduced` enables AEC.
+        let legacy_standard = value
+            .get("noise_suppression")
+            .and_then(serde_json::Value::as_str)
+            == Some("standard");
+        let mut settings = Settings::deserialize(value).map_err(serde::de::Error::custom)?;
+        if legacy_standard {
+            settings.echo_cancellation = true;
+        }
+        Ok(settings)
+    }
 }
 
 /// Access keys for password-protected rooms, by server and room; never stores the password.
@@ -516,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn noise_mode_defaults_to_enhanced_and_keeps_serde_compatibility() {
+    fn noise_mode_defaults_to_enhanced_and_migrates_legacy_values() {
         assert_eq!(NoiseMode::default(), NoiseMode::Enhanced);
         assert_eq!(Settings::default().noise_suppression, NoiseMode::Enhanced);
         assert_eq!(
@@ -524,45 +545,70 @@ mod tests {
             NoiseMode::Enhanced
         );
         assert_eq!(
-            serde_json::from_str::<Settings>(r#"{"noise_suppression":"maximum"}"#)
-                .unwrap()
-                .noise_suppression,
+            serde_json::from_str::<NoiseMode>("\"strong\"").unwrap(),
             NoiseMode::Enhanced
+        );
+        assert_eq!(
+            serde_json::from_str::<NoiseMode>("\"standard\"").unwrap(),
+            NoiseMode::Reduced
+        );
+        assert_eq!(
+            serde_json::from_str::<NoiseMode>("\"reduced\"").unwrap(),
+            NoiseMode::Reduced
         );
         assert_eq!(
             serde_json::to_string(&NoiseMode::Enhanced).unwrap(),
             "\"enhanced\""
         );
         assert_eq!(
-            serde_json::from_str::<NoiseMode>("\"standard\"").unwrap(),
-            NoiseMode::Standard
-        );
-        assert_eq!(
-            serde_json::to_string(&NoiseMode::Standard).unwrap(),
-            "\"standard\""
+            serde_json::to_string(&NoiseMode::Reduced).unwrap(),
+            "\"reduced\""
         );
         assert_eq!(NoiseMode::Off.label(), "Desligada");
-        assert_eq!(NoiseMode::Standard.label(), "Reduzida");
+        assert_eq!(NoiseMode::Reduced.label(), "Reduzida");
         assert_eq!(NoiseMode::Enhanced.label(), "Reforçada");
-        assert_eq!(NoiseMode::Strong.label(), "Intensa");
-        assert_eq!(
-            serde_json::from_str::<NoiseMode>("\"strong\"").unwrap(),
-            NoiseMode::Strong
-        );
         assert_eq!(
             NoiseMode::ALL,
-            [
-                NoiseMode::Off,
-                NoiseMode::Standard,
-                NoiseMode::Enhanced,
-                NoiseMode::Strong
-            ]
+            [NoiseMode::Off, NoiseMode::Reduced, NoiseMode::Enhanced]
         );
         let own: Vec<_> = NoiseMode::ALL
             .into_iter()
             .filter(|mode| mode.uses_own_capture())
             .collect();
-        assert_eq!(own, [NoiseMode::Enhanced, NoiseMode::Strong]);
+        assert_eq!(own, [NoiseMode::Reduced, NoiseMode::Enhanced]);
+
+        // Legacy `standard` (WebRTC mode with built-in AEC) migrates to `reduced` with AEC on,
+        // even when older settings files explicitly wrote `"echo_cancellation": false`.
+        let from_standard: Settings =
+            serde_json::from_str(r#"{"noise_suppression":"standard","echo_cancellation":false}"#)
+                .unwrap();
+        assert_eq!(from_standard.noise_suppression, NoiseMode::Reduced);
+        assert!(from_standard.echo_cancellation);
+
+        // Once saved as `reduced`, turning AEC off stays off on reload.
+        let from_reduced: Settings =
+            serde_json::from_str(r#"{"noise_suppression":"reduced","echo_cancellation":false}"#)
+                .unwrap();
+        assert_eq!(from_reduced.noise_suppression, NoiseMode::Reduced);
+        assert!(!from_reduced.echo_cancellation);
+
+        // Legacy `strong`, `maximum` and `enhanced` all map to the new `enhanced` (DPDFNet)
+        // without changing the user's echo cancellation choice.
+        for legacy in ["strong", "maximum", "enhanced"] {
+            let parsed: Settings = serde_json::from_str(&format!(
+                r#"{{"noise_suppression":"{legacy}","echo_cancellation":false}}"#
+            ))
+            .unwrap();
+            assert_eq!(parsed.noise_suppression, NoiseMode::Enhanced);
+            assert!(!parsed.echo_cancellation);
+
+            let parsed_aec: Settings = serde_json::from_str(&format!(
+                r#"{{"noise_suppression":"{legacy}","echo_cancellation":true}}"#
+            ))
+            .unwrap();
+            assert_eq!(parsed_aec.noise_suppression, NoiseMode::Enhanced);
+            assert!(parsed_aec.echo_cancellation);
+        }
     }
 
     #[test]

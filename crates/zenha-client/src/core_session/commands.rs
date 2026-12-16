@@ -30,9 +30,8 @@ pub(super) fn to_core(command: UiCommand) -> Command {
         UiCommand::SetNoiseGate(threshold) => Command::SetNoiseGate(threshold),
         UiCommand::SetNoiseSuppression(mode) => Command::SetNoiseSuppression(match mode {
             NoiseMode::Off => NoiseSuppression::Off,
-            NoiseMode::Standard => NoiseSuppression::Standard,
+            NoiseMode::Reduced => NoiseSuppression::Reduced,
             NoiseMode::Enhanced => NoiseSuppression::Enhanced,
-            NoiseMode::Strong => NoiseSuppression::Strong,
         }),
         UiCommand::SetEchoCancellation(enabled) => Command::SetEchoCancellation(enabled),
         UiCommand::RefreshCaptureTargets => Command::RefreshCaptureTargets,

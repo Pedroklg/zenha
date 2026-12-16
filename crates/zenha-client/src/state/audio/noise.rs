@@ -104,15 +104,13 @@ mod tests {
             })
         );
 
-        state.handle_action(UserAction::SelectNoiseMode(NoiseMode::Standard));
-        assert_eq!(state.audio.mic_level, None);
-        state.apply_event(level.clone());
-        assert_eq!(state.audio.mic_level, None);
-
-        state.handle_action(UserAction::SelectNoiseMode(NoiseMode::Enhanced));
+        state.handle_action(UserAction::SelectNoiseMode(NoiseMode::Reduced));
         state.apply_event(level.clone());
         assert!(state.audio.mic_level.is_some());
+
         state.handle_action(UserAction::SelectNoiseMode(NoiseMode::Off));
+        assert_eq!(state.audio.mic_level, None);
+        state.apply_event(level.clone());
         assert_eq!(state.audio.mic_level, None);
 
         state.handle_action(UserAction::SelectNoiseMode(NoiseMode::Enhanced));
@@ -169,20 +167,20 @@ mod tests {
     fn noise_mode_is_sent_saved_and_restored_on_join() {
         let mut state = AppState::new(&valid_settings(), None);
         assert_eq!(
-            state.handle_action(UserAction::SelectNoiseMode(NoiseMode::Standard)),
-            vec![UiCommand::SetNoiseSuppression(NoiseMode::Standard)]
+            state.handle_action(UserAction::SelectNoiseMode(NoiseMode::Reduced)),
+            vec![UiCommand::SetNoiseSuppression(NoiseMode::Reduced)]
         );
         assert!(
             state
-                .handle_action(UserAction::SelectNoiseMode(NoiseMode::Standard))
+                .handle_action(UserAction::SelectNoiseMode(NoiseMode::Reduced))
                 .is_empty()
         );
         let saved = state.take_pending_save().unwrap();
-        assert_eq!(saved.noise_suppression, NoiseMode::Standard);
+        assert_eq!(saved.noise_suppression, NoiseMode::Reduced);
 
         let mut restored = AppState::new(&saved, Some("segredo".to_owned()));
         let commands = restored.handle_action(UserAction::JoinRoom("geral".to_owned()));
-        assert!(commands.contains(&UiCommand::SetNoiseSuppression(NoiseMode::Standard)));
+        assert!(commands.contains(&UiCommand::SetNoiseSuppression(NoiseMode::Reduced)));
     }
 
     #[test]

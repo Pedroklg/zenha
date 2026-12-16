@@ -168,9 +168,10 @@ pub(in crate::livekit_backend) fn stop_engine_output() {
     }
 }
 
-pub(super) fn processing_for(mode: NoiseSuppression) -> AudioProcessingOptions {
+pub(super) fn processing_for(_mode: NoiseSuppression) -> AudioProcessingOptions {
+    // Platform capture is only used for `Off` (or fallback if own capture fails to publish).
     AudioProcessingOptions {
-        noise_suppression: mode == NoiseSuppression::Standard,
+        noise_suppression: false,
         ..AudioProcessingOptions::default()
     }
 }

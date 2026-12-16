@@ -9,7 +9,7 @@ use zenha_core::{
 #[serde(rename_all = "snake_case")]
 pub enum NoiseKind {
     Off,
-    Standard,
+    Reduced,
     Enhanced,
 }
 
@@ -203,7 +203,7 @@ impl BotCommand {
             Self::SetInputDevice { id } => Command::SetInputDevice(id.clone()),
             Self::SetNoiseSuppression { mode } => Command::SetNoiseSuppression(match mode {
                 NoiseKind::Off => NoiseSuppression::Off,
-                NoiseKind::Standard => NoiseSuppression::Standard,
+                NoiseKind::Reduced => NoiseSuppression::Reduced,
                 NoiseKind::Enhanced => NoiseSuppression::Enhanced,
             }),
             Self::SetStreamVolume { percent } => Command::SetStreamVolume(*percent),

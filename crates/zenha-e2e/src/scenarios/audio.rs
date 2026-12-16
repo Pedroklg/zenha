@@ -174,10 +174,10 @@ pub(super) fn enhanced_mic(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     speaker.send(&BotCommand::SetNoiseGate { db: Some(-40) })?;
     ctx.join(&speaker, &room)?;
     let listener = ctx.spawn_listener(LISTENER_BOT)?;
-    // Enhanced is the default mode, so keep the listener on Standard and muted to avoid
+    // Enhanced is the default mode, so keep the listener on Off and muted to avoid
     // publishing the diagnostic enhanced tone back to the speaker.
     listener.send(&BotCommand::SetNoiseSuppression {
-        mode: NoiseKind::Standard,
+        mode: NoiseKind::Off,
     })?;
     listener.send(&BotCommand::SetMuted { muted: true })?;
     let since = ctx.join(&listener, &room)?;
@@ -204,8 +204,8 @@ pub(super) fn enhanced_mic(ctx: &mut Ctx<'_>) -> anyhow::Result<()> {
     };
 
     let since = Instant::now();
-    switch_mode(NoiseKind::Standard)?;
-    ctx.wait_tone_absent("standard", &baseline, &present, since, ABSENT_WITHIN)?;
+    switch_mode(NoiseKind::Off)?;
+    ctx.wait_tone_absent("off", &baseline, &present, since, ABSENT_WITHIN)?;
 
     let since = Instant::now();
     let (switch_mark, unsub_end) = switch_mode(NoiseKind::Enhanced)?;

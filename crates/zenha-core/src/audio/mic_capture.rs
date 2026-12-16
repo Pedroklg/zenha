@@ -19,7 +19,7 @@ const BUFFER_DURATION_HNS: i64 = 1_000_000;
 const BYTES_PER_SAMPLE: usize = 4;
 const FRAME_BYTES: usize = DENOISE_FRAME * BYTES_PER_SAMPLE;
 // Past this backlog the oldest audio is dropped so a stall never turns into lasting delay.
-const MAX_BACKLOG_BYTES: usize = FRAME_BYTES * 20;
+const MAX_BACKLOG_BYTES: usize = FRAME_BYTES * 6;
 
 /// Capture thread; dropping it stops the capture.
 pub(crate) struct MicCapture {

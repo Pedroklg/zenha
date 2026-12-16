@@ -16,8 +16,9 @@ use tokio::time::MissedTickBehavior;
 
 use super::{EnhancedMic, Microphone, Selection};
 use crate::api::NoiseSuppression;
+use crate::audio::dpdfnet::{BudgetGuard, DpdfnetDenoiser};
 use crate::audio::mic_capture::{CAPTURE_SAMPLE_RATE, MicCapture};
-use crate::audio::noise::{Denoiser, NoiseGate, RnnoiseDenoiser};
+use crate::audio::noise::{Denoiser, GateProfile, NoiseGate, RnnoiseDenoiser};
 use crate::audio::share_audio::{
     AudioScope, SHARE_AUDIO_CHANNELS, SHARE_AUDIO_SAMPLE_RATE, ShareAudioCapture,
 };
@@ -26,12 +27,13 @@ use crate::backend::options::{TONE_FRAME_SAMPLES, TONE_SAMPLE_RATE, ToneGenerato
 use crate::backend::support::{
     LevelMeter, LocalSpeech, SPEAKING_AUDIO_LEVEL, enhanced_voice, gate_threshold,
 };
+use crate::livekit_backend::room::blocking;
 use crate::livekit_backend::{Flags, TaskGuard};
 
 const MICROPHONE_TRACK_NAME: &str = "microphone";
 const TONE_QUEUE_MS: u32 = 100;
-const ENHANCED_QUEUE_MS: u32 = 60;
-const ENHANCED_BACKLOG_FRAMES: usize = 20;
+const ENHANCED_QUEUE_MS: u32 = 20;
+const ENHANCED_BACKLOG_FRAMES: usize = 4;
 const SPEECH_POLL: Duration = Duration::from_millis(100);
 
 pub(in crate::livekit_backend) async fn publish_selected_microphone(
@@ -46,7 +48,7 @@ pub(in crate::livekit_backend) async fn publish_selected_microphone(
         if let Some(mic) = publish_enhanced(
             room,
             selection.input.clone(),
-            selection.noise == NoiseSuppression::Strong,
+            selection.noise,
             LocalSpeaker::new(room, events, flags),
         )
         .await
@@ -146,12 +148,84 @@ fn enhanced_test_tone() -> Option<ToneGenerator> {
     ))
 }
 
-fn build_denoiser() -> Box<dyn Denoiser> {
-    tracing::info!(
-        engine = "rnnoise-v0.2-little",
-        "noise suppression engine ready"
-    );
-    Box::new(RnnoiseDenoiser::new())
+enum MicDenoiser {
+    Rnnoise(Box<RnnoiseDenoiser>),
+    Dpdfnet {
+        engine: Box<DpdfnetDenoiser>,
+        budget: BudgetGuard,
+    },
+}
+
+impl MicDenoiser {
+    fn build(mode: NoiseSuppression) -> (Self, GateProfile) {
+        if mode == NoiseSuppression::Enhanced {
+            let started = Instant::now();
+            match DpdfnetDenoiser::new() {
+                Ok(engine) => {
+                    tracing::info!(
+                        engine = "dpdfnet2-48khz-hr",
+                        load_ms = format!("{:.1}", started.elapsed().as_secs_f64() * 1000.0),
+                        "noise suppression engine ready"
+                    );
+                    return (
+                        Self::Dpdfnet {
+                            engine: Box::new(engine),
+                            budget: BudgetGuard::new(),
+                        },
+                        GateProfile::DPDFNET,
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        reason = "model_load_failed",
+                        measured_ms = format!("{:.2}", started.elapsed().as_secs_f64() * 1000.0),
+                        %err,
+                        "dpdfnet unavailable, falling back to rnnoise"
+                    );
+                }
+            }
+        }
+        tracing::info!(
+            engine = "rnnoise-v0.2-little",
+            "noise suppression engine ready"
+        );
+        (Self::Rnnoise(Box::default()), GateProfile::RNNOISE)
+    }
+
+    fn process(&mut self, frame: &mut [i16], gate: &mut NoiseGate) -> Option<f32> {
+        match self {
+            Self::Rnnoise(rnnoise) => rnnoise.process(frame),
+            Self::Dpdfnet { engine, budget } => {
+                let started = Instant::now();
+                let outcome = engine.process_i16(frame);
+                let elapsed = started.elapsed();
+                match outcome {
+                    Ok(()) => {
+                        if let Some(trigger) = budget.record(elapsed) {
+                            tracing::warn!(
+                                reason = trigger.reason(),
+                                measured_ms = format!("{:.2}", trigger.measured_ms()),
+                                "dpdfnet exceeded frame budget, falling back to rnnoise"
+                            );
+                            *self = Self::Rnnoise(Box::default());
+                            gate.set_profile(GateProfile::RNNOISE);
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            reason = "inference_error",
+                            measured_ms = format!("{:.2}", elapsed.as_secs_f64() * 1000.0),
+                            %err,
+                            "dpdfnet inference failed, falling back to rnnoise"
+                        );
+                        *self = Self::Rnnoise(Box::default());
+                        gate.set_profile(GateProfile::RNNOISE);
+                    }
+                }
+                None
+            }
+        }
+    }
 }
 
 /// `ZENHA_ECHO_TEST=gain` (diagnostic) turns echo cancellation on and replaces the microphone with
@@ -285,11 +359,10 @@ impl EchoCanceller {
 }
 
 /// Own capture, gain control and neural noise suppression, pushed as a manual audio source.
-/// `strong` adds the WebRTC suppression after the neural one.
 async fn publish_enhanced(
     room: &Room,
     input: Option<String>,
-    strong: bool,
+    mode: NoiseSuppression,
     mut speaker: LocalSpeaker,
 ) -> Option<EnhancedMic> {
     let events = speaker.events.clone();
@@ -321,17 +394,29 @@ async fn publish_enhanced(
         return None;
     }
 
+    // Build and optimize the neural model off the real-time capture thread.
+    let (mut denoiser, gate_profile) = blocking(move || MicDenoiser::build(mode))
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(
+                reason = "engine_init_task_failed",
+                measured_ms = "0.00",
+                %err,
+                "could not initialize noise engine on background worker, falling back to rnnoise"
+            );
+            (MicDenoiser::Rnnoise(Box::default()), GateProfile::RNNOISE)
+        });
+
     let (tx, mut rx) = mpsc::channel::<Vec<i16>>(ENHANCED_BACKLOG_FRAMES);
     let mut tone = enhanced_test_tone();
     if tone.is_some() {
         tracing::info!("enhanced microphone replaced by the diagnostic tone");
     }
     let capture = MicCapture::start(input, move || {
-        let mut apm = AudioProcessingModule::new(false, true, true, strong);
+        let mut apm = AudioProcessingModule::new(false, true, true, false);
         let canceller = echo.then(EchoCanceller::start);
         let mut leak = echo_test.map(EchoTest::start);
-        let mut denoiser = build_denoiser();
-        let mut gate = NoiseGate::new();
+        let mut gate = NoiseGate::with_profile(gate_profile);
         let mut meter = LevelMeter::default();
         move |frame: &mut [i16]| {
             if speaker.silenced() {
@@ -347,7 +432,7 @@ async fn publish_enhanced(
             if let Some(leak) = &mut leak {
                 leak.measure(frame);
             }
-            let speech = denoiser.process(frame);
+            let speech = denoiser.process(frame, &mut gate);
             if let Err(err) = apm.process_stream(frame, CAPTURE_SAMPLE_RATE as i32, 1) {
                 tracing::debug!(%err, "gain control failed for a frame");
             }
