@@ -39,7 +39,7 @@ flowchart LR
 ```
 
 - **VM**: `Standard_B2ats_v2` (2 vCPU, 1 GiB), Ubuntu 24.04 LTS, 30 GiB Standard SSD, static Standard public IPv4, region `chilecentral` by default.
-- **Containers** ([`deploy/docker-compose.yml`](../deploy/docker-compose.yml), host networking): `livekit/livekit-server:v1.13.11`, `ghcr.io/<owner>/zenha-token-server:<tag>`, `caddy:2.11.9-alpine`. Caddy serves `TOKEN_DOMAIN` from `127.0.0.1:8787` and `RTC_DOMAIN` from `127.0.0.1:7880`.
+- **Containers** ([`deploy/docker-compose.yml`](../deploy/docker-compose.yml), host networking): `livekit/livekit-server:v1.14.0`, `ghcr.io/<owner>/zenha-token-server:<tag>`, `caddy:2.11.9-alpine`. Caddy serves `TOKEN_DOMAIN` from `127.0.0.1:8787` and `RTC_DOMAIN` from `127.0.0.1:7880`.
 - **Secrets**: the LiveKit key and secret and the Argon2 hashes (`ZENHA_INVITE_CODE_HASH`, optional `ZENHA_ADMIN_CODE_HASH`) exist only on the VM, in `/opt/zenha/.env` and `/opt/zenha/livekit.yaml` (mode `0600`). CI only changes `ZENHA_IMAGE` and restarts the stack.
 - **Inbound ports** (NSG):
 
