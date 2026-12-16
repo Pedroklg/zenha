@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding};
+use livekit::options::{FecProtection, TrackPublishOptions, VideoCodec, VideoEncoding};
 use livekit::prelude::{LocalTrack, LocalVideoTrack, Room, TrackSid, TrackSource};
 use livekit::webrtc::rtp_sender::VideoEncoderBackend;
 use livekit::webrtc::video_frame::{I420Buffer, VideoFrame as RtcFrame, VideoRotation};
@@ -307,6 +307,7 @@ pub(crate) async fn publish_share(
             max_framerate: f64::from(preset.fps()),
         }),
         simulcast: false,
+        fec: FecProtection::adaptive(),
         ..Default::default()
     };
     let published = timeout(
@@ -395,6 +396,7 @@ async fn publish_gpu_share(
             max_framerate: f64::from(preset.fps()),
         }),
         simulcast: false,
+        fec: FecProtection::adaptive(),
         video_encoder: VideoEncoderBackend::PreEncoded,
         ..Default::default()
     };
