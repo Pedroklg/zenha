@@ -24,6 +24,8 @@ const LIVEKIT_ADDR: ([u8; 4], u16) = ([127, 0, 0, 1], 7880);
 const LIVEKIT_KEY: &str = "devkey";
 const LIVEKIT_SECRET: &str = "secret";
 const LIVEKIT_START_TIMEOUT: Duration = Duration::from_secs(30);
+const DEV_CONFIG: &str =
+    "rtc:\n  flexfec:\n    upstream_enabled: true\n    downstream_enabled: true\n";
 const TOKEN_SERVER_START_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn select(filters: &[String]) -> Vec<&'static ScenarioDef> {
@@ -96,7 +98,11 @@ fn start_livekit(
         );
     }
     let mut command = Command::new(&exe);
-    command.arg("--dev").current_dir(work_dir);
+    command
+        .arg("--dev")
+        .arg("--config-body")
+        .arg(DEV_CONFIG)
+        .current_dir(work_dir);
     let process = ManagedProcess::spawn(
         "livekit-server",
         &mut command,

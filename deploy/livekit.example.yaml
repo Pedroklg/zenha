@@ -8,6 +8,9 @@ rtc:
   # uncomment node_ip below (use_external_ip: true overrides node_ip):
   use_external_ip: true
   # node_ip: 203.0.113.10
+  flexfec:
+    upstream_enabled: true
+    downstream_enabled: true
 keys:
   CHAVE_DE_PRODUCAO: SEGREDO_DE_PRODUCAO
 room:

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::p2p_signal::decode_p2p_signal;
+use livekit::options::FecProtection;
 use livekit::prelude::{
     DataPacketKind, DisconnectReason, LocalTrack, Participant as SdkParticipant, RemoteTrack, Room,
     RoomEvent, TrackPublication, TrackSource,
@@ -244,6 +245,7 @@ fn translate(
             {
                 let identity = String::from(participant.identity());
                 tracing::info!(%identity, "remote screen share track subscribed");
+                publication.set_fec_protection(FecProtection::adaptive());
                 watch.start_stream(
                     &identity,
                     video.rtc_track(),

@@ -235,6 +235,9 @@ port: 7880
 rtc:
   tcp_port: 7881
   udp_port: 7882
+  flexfec:
+    upstream_enabled: true
+    downstream_enabled: true
 ${RTC_IP_CONFIG}
 keys:
   ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
