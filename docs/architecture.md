@@ -80,7 +80,7 @@ sequenceDiagram
 
 ## Audio
 
-1. The microphone is captured by the SDK's platform audio (Off and WebRTC default modes) or by WASAPI plus RNNoise or DeepFilterNet (Enhanced and Maximum modes), then encoded to Opus.
+1. The microphone is captured by the SDK's platform audio (Off mode) or by WASAPI plus RNNoise (Reduced) or DPDFNet-2 with automatic RNNoise fallback (Enhanced, default), then encoded to Opus.
 2. LiveKit forwards the track without transcoding.
 3. Each receiver decodes, mixes and plays it.
 
@@ -100,7 +100,7 @@ Game audio for a share comes from a per-process or system WASAPI loopback and is
 | UI | Draws frames and reads pending events every frame | Never blocks or does I/O |
 | Tokio runtime | Session, networking, chat, file transfers | Talks to the UI only through channels |
 | Capture | Produces video frames (GPU share: captures, converts and encodes) | Drops late frames |
-| WASAPI capture | Microphone (Enhanced/Maximum) and share audio | Fixed 10 ms frames |
+| WASAPI capture | Microphone (Reduced/Enhanced) and share audio | Fixed 10 ms frames |
 | SDK audio | Microphone and playout in the default modes | Managed by `libwebrtc` |
 
 Server-side deployment is described in [deploy.md](deploy.md).
