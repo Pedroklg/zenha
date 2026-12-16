@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use livekit::options::{self, TrackPublishOptions};
+use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::{LocalAudioTrack, LocalTrack, PlatformAudio, Room, TrackSource};
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
@@ -34,6 +34,9 @@ const MICROPHONE_TRACK_NAME: &str = "microphone";
 const TONE_QUEUE_MS: u32 = 100;
 const ENHANCED_QUEUE_MS: u32 = 20;
 const ENHANCED_BACKLOG_FRAMES: usize = 4;
+const MIC_ENCODING: AudioEncoding = AudioEncoding {
+    max_bitrate: 32_000,
+};
 const SPEECH_POLL: Duration = Duration::from_millis(100);
 
 pub(in crate::livekit_backend) async fn publish_selected_microphone(
@@ -382,7 +385,7 @@ async fn publish_enhanced(
     );
     let publish_options = TrackPublishOptions {
         source: TrackSource::Microphone,
-        audio_encoding: Some(options::audio::SPEECH.encoding),
+        audio_encoding: Some(MIC_ENCODING),
         ..Default::default()
     };
     if let Err(err) = room
@@ -482,7 +485,7 @@ async fn publish_microphone(room: &Room, audio: &PlatformAudio) -> Option<LocalA
     let track = LocalAudioTrack::create_audio_track(MICROPHONE_TRACK_NAME, audio.rtc_source());
     let publish_options = TrackPublishOptions {
         source: TrackSource::Microphone,
-        audio_encoding: Some(options::audio::SPEECH.encoding),
+        audio_encoding: Some(MIC_ENCODING),
         ..Default::default()
     };
     match room
@@ -516,7 +519,7 @@ pub(in crate::livekit_backend) async fn publish_tone(
     );
     let publish_options = TrackPublishOptions {
         source: TrackSource::Microphone,
-        audio_encoding: Some(options::audio::SPEECH.encoding),
+        audio_encoding: Some(MIC_ENCODING),
         // Opus treats a steady tone as background noise and stops sending under DTX.
         dtx: false,
         red: false,
