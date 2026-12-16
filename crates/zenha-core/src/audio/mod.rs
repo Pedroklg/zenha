@@ -5,6 +5,7 @@ pub(crate) mod audio_render;
 pub(crate) mod cue;
 #[cfg(windows)]
 pub(crate) mod default_device;
+pub(crate) mod dpdfnet;
 #[cfg(windows)]
 pub mod loopback;
 #[cfg(windows)]

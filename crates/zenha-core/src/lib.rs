@@ -26,7 +26,10 @@ pub use api::{
     Participant, RemovalReason, RoomKey, SessionConfig, SessionError, TransferState,
 };
 pub use audio::cue::{Cue, cue_samples};
-pub use audio::noise::{DENOISE_FRAME, Denoiser, GateReading, NoiseGate, RnnoiseDenoiser};
+pub use audio::dpdfnet::{BudgetGuard, DpdfnetDenoiser, DpdfnetError, FallbackTrigger};
+pub use audio::noise::{
+    DENOISE_FRAME, Denoiser, GateProfile, GateReading, NoiseGate, RnnoiseDenoiser,
+};
 pub use backend::no_media::NoMediaBackend;
 pub use backend::options::{
     LiveKitBackendOptions, MicrophoneSource, P2pTiming, ShareAudioSource, TEST_PATTERN_SIZE,

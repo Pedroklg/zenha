@@ -15,12 +15,14 @@ test-util = []
 
 [dependencies]
 async-trait.workspace = true
+realfft.workspace = true
 reqwest.workspace = true
 zenha-protocol.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tract-onnx.workspace = true
 uuid.workspace = true
 
 [build-dependencies]
