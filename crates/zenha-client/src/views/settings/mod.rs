@@ -402,12 +402,12 @@ fn audio_tab(
             }
         });
     match audio.noise {
-        NoiseMode::Enhanced | NoiseMode::Strong => {
+        NoiseMode::Reduced | NoiseMode::Enhanced => {
             ui.add_space(CONTROL_GAP);
-            ui.small(if audio.noise == NoiseMode::Strong {
-                "Intensa: a Reforçada com um filtro extra, para ambiente barulhento. Pode abafar um pouco a voz."
+            ui.small(if audio.noise == NoiseMode::Enhanced {
+                "Reforçada (padrão): remove teclado, ruído de fundo e parte de vozes distantes."
             } else {
-                "Reforçada (padrão): melhor contra teclado e ventilador."
+                "Reduzida: supressão mais leve, usa menos processador."
             });
             ui.add_space(ROW_GAP);
             let mut echo = audio.echo_cancellation;
@@ -423,13 +423,10 @@ fn audio_tab(
             ui.add_space(ROW_GAP);
             noise_gate(ui, audio, view.in_room, view.mic_muted, actions);
         }
-        NoiseMode::Standard => {
+        NoiseMode::Off => {
             ui.add_space(CONTROL_GAP);
-            ui.small(
-                "Reduzida: supressão leve com cancelamento de eco. Recomendada para caixa de som.",
-            );
+            ui.small("Desligada: envia o som do microfone sem supressão de ruído.");
         }
-        NoiseMode::Off => {}
     }
 }
 

@@ -68,18 +68,16 @@ pub struct AudioDevice {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum NoiseSuppression {
     Off,
-    /// Built-in WebRTC suppression with echo cancellation.
-    Standard,
-    /// Neural network (RNNoise) on a dedicated capture path; echo cancellation is optional.
+    /// Neural network (RNNoise) on a dedicated capture path; lighter on CPU.
+    Reduced,
+    /// Neural network (DPDFNet) on a dedicated capture path, with RNNoise fallback.
     #[default]
     Enhanced,
-    /// `Enhanced` followed by the WebRTC suppression, for loud rooms.
-    Strong,
 }
 
 impl NoiseSuppression {
     pub fn uses_own_capture(self) -> bool {
-        matches!(self, Self::Enhanced | Self::Strong)
+        matches!(self, Self::Reduced | Self::Enhanced)
     }
 }
 
@@ -292,7 +290,7 @@ pub enum Command {
     SetInputDevice(Option<String>),
     SetOutputDevice(Option<String>),
     SetNoiseSuppression(NoiseSuppression),
-    /// Echo cancellation of the own capture modes (`Enhanced` and `Strong`).
+    /// Echo cancellation of the own capture modes (`Reduced` and `Enhanced`).
     SetEchoCancellation(bool),
     /// Volume of the watched stream's sound, from 0 to 100.
     SetStreamVolume(u8),
@@ -606,12 +604,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_enhanced_uses_its_own_capture_and_is_the_default() {
+    fn reduced_and_enhanced_use_own_capture_and_enhanced_is_default() {
         assert_eq!(NoiseSuppression::default(), NoiseSuppression::Enhanced);
         assert!(!NoiseSuppression::Off.uses_own_capture());
-        assert!(!NoiseSuppression::Standard.uses_own_capture());
+        assert!(NoiseSuppression::Reduced.uses_own_capture());
         assert!(NoiseSuppression::Enhanced.uses_own_capture());
-        assert!(NoiseSuppression::Strong.uses_own_capture());
     }
 
     #[test]

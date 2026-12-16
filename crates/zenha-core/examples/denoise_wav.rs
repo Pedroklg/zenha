@@ -1,11 +1,13 @@
-//! Offline A/B denoiser for 16-bit PCM mono 48 kHz WAV files using RNNoise and the noise gate.
+//! Offline A/B denoiser for 16-bit PCM mono 48 kHz WAV files using RNNoise or DPDFNet and the noise gate.
 
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use zenha_core::{DENOISE_FRAME, Denoiser, NoiseGate, RnnoiseDenoiser};
+use zenha_core::{
+    DENOISE_FRAME, Denoiser, DpdfnetDenoiser, GateProfile, NoiseGate, RnnoiseDenoiser,
+};
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u16 = 1;
@@ -13,20 +15,53 @@ const BITS_PER_SAMPLE: u16 = 16;
 const PCM_FORMAT: u16 = 1;
 const SPEECH_THRESHOLD: f32 = 0.55;
 const SILENCE_DB: f64 = -100.0;
-const USAGE: &str = "usage: denoise_wav <input.wav> <output.wav> [--gate <db>]";
+const USAGE: &str =
+    "usage: denoise_wav <input.wav> <output.wav> [--engine rnnoise|dpdfnet] [--gate <db>]";
+
+#[derive(Clone, Copy)]
+enum Engine {
+    Rnnoise,
+    Dpdfnet,
+}
+
+impl Engine {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Rnnoise => "rnnoise",
+            Self::Dpdfnet => "dpdfnet",
+        }
+    }
+}
 
 struct Args {
     input: PathBuf,
     output: PathBuf,
+    engine: Engine,
     gate_db: Option<f32>,
 }
 
 fn parse_args() -> Result<Args, Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
     let mut positional = Vec::new();
+    let mut engine = Engine::Dpdfnet;
     let mut gate_db = None;
     while let Some(arg) = args.next() {
-        if arg == "--gate" {
+        if arg == "--engine" {
+            let Some(raw) = args.next() else {
+                return Err("missing value for --engine".into());
+            };
+            let text = raw.to_str().ok_or("--engine value must be valid UTF-8")?;
+            engine = match text {
+                "rnnoise" => Engine::Rnnoise,
+                "dpdfnet" => Engine::Dpdfnet,
+                _ => {
+                    return Err(format!(
+                        "invalid --engine value: {text} (expected rnnoise or dpdfnet)"
+                    )
+                    .into());
+                }
+            };
+        } else if arg == "--gate" {
             let Some(raw) = args.next() else {
                 return Err("missing value for --gate".into());
             };
@@ -55,6 +90,7 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
     Ok(Args {
         input,
         output,
+        engine,
         gate_db,
     })
 }
@@ -182,8 +218,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut samples = read_wav(&args.input)?;
     let input_db = rms_dbfs(&samples);
 
-    let mut denoiser = RnnoiseDenoiser::new();
-    let mut gate = NoiseGate::new();
+    let init_start = Instant::now();
+    let (mut denoiser, gate_profile): (Box<dyn Denoiser>, GateProfile) = match args.engine {
+        Engine::Rnnoise => (Box::new(RnnoiseDenoiser::new()), GateProfile::RNNOISE),
+        Engine::Dpdfnet => (Box::new(DpdfnetDenoiser::new()?), GateProfile::DPDFNET),
+    };
+    let init_ms = init_start.elapsed().as_secs_f64() * 1000.0;
+    let mut gate = NoiseGate::with_profile(gate_profile);
     let mut total_frames = 0u64;
     let mut speech_frames = 0u64;
     let mut gate_open_frames = 0u64;
@@ -222,6 +263,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         0.0
     };
 
+    println!("engine: {} (init {init_ms:.1} ms)", args.engine.name());
     println!(
         "frames: {total_frames} ({:.2} s)",
         total_frames as f64 * 0.01
@@ -229,7 +271,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("avg time: {avg_ms:.3} ms/frame ({budget_pct:.1}% of 10 ms budget)");
     println!("input RMS: {input_db:.1} dBFS");
     println!("output RMS: {output_db:.1} dBFS");
-    println!("speech >= {SPEECH_THRESHOLD:.2}: {speech_pct:.1}% ({speech_frames}/{total_frames})");
+    if matches!(args.engine, Engine::Rnnoise) {
+        println!(
+            "speech >= {SPEECH_THRESHOLD:.2}: {speech_pct:.1}% ({speech_frames}/{total_frames})"
+        );
+    }
     match args.gate_db {
         Some(db) => {
             println!(

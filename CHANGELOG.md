@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows desktop client (`zenha`) built with `eframe`/`egui` (`wgpu`), dark theme, embedded Inter and Space Grotesk fonts, and Brazilian Portuguese UI.
 - First-access onboarding screen, `zenha://` invite link parsing, room lobby, and Windows Credential Manager (`keyring`) password storage.
 - Voice rooms powered by `zenha-core` and LiveKit Rust SDK (`livekit`/`libwebrtc`) with active-speaker indicators, mute/deafen, audio device selection, and automatic reconnection with backoff.
-- Multi-tier microphone noise suppression: Off, WebRTC Default, Enhanced (RNNoise via `nnnoiseless` over WASAPI capture), and Maximum (DeepFilterNet 3 with automatic fallback to RNNoise), plus an adjustable noise gate and live microphone level meter.
+- Multi-tier microphone noise suppression: Off, Reduced (RNNoise over WASAPI capture with click-resistant noise gate), and Enhanced (DPDFNet-2 48 kHz via `tract-onnx` with automatic fallback to RNNoise), plus optional echo cancellation, an adjustable noise gate, and a live microphone level meter.
 - Global hotkeys (`global-hotkey`) for mute, deafen, and push-to-talk (with release delay and synthesized audio feedback cues).
 - System tray integration (`tray-icon`) with close-to-tray call persistence and tray menu actions.
 - Screen and window sharing (`DesktopCapturer`, VP9, 720p30 / 1080p30 / experimental 1080p60 presets, fullscreen viewer) with per-process or system WASAPI loopback audio capture and an independent viewer volume slider.
