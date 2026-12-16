@@ -11,7 +11,7 @@ const HYSTERESIS_DB: f32 = 6.0;
 const SPEECH_OPEN: f32 = 0.55;
 const SPEECH_KEEP: f32 = 0.30;
 const HOLD_FRAMES: u32 = 25;
-const LOOKAHEAD_FRAMES: usize = 2;
+const MAX_LOOKAHEAD_FRAMES: usize = 2;
 const ATTACK_SAMPLES: f32 = 240.0;
 const RELEASE_SAMPLES: f32 = 3840.0;
 
@@ -170,31 +170,77 @@ pub struct GateReading {
     pub open: bool,
 }
 
-/// Noise gate with hysteresis, hold and a short lookahead, driven by level and speech probability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GateProfile {
+    /// Consecutive frames meeting the open condition before a closed gate opens.
+    pub open_frames: u32,
+    /// Lookahead delay in frames (`1..=2`).
+    pub lookahead_frames: usize,
+    /// Whether the engine's speech probability must also meet the speech threshold.
+    pub use_speech_prob: bool,
+}
+
+impl GateProfile {
+    /// RNNoise profile (`Reduzida` and automatic fallback): rejects isolated clicks.
+    pub const RNNOISE: Self = Self {
+        open_frames: 3,
+        lookahead_frames: 2,
+        use_speech_prob: true,
+    };
+
+    /// DPDFNet profile (`Reforçada`): level-only with 1-frame lookahead to cut 10 ms of delay.
+    pub const DPDFNET: Self = Self {
+        open_frames: 1,
+        lookahead_frames: 1,
+        use_speech_prob: false,
+    };
+}
+
+/// Noise gate with hysteresis, hold and configurable lookahead/open streak per engine.
 pub struct NoiseGate {
+    profile: GateProfile,
     open: bool,
+    open_streak: u32,
     hold: u32,
     gain: f32,
-    delay: [[i16; DENOISE_FRAME]; LOOKAHEAD_FRAMES],
+    delay: [[i16; DENOISE_FRAME]; MAX_LOOKAHEAD_FRAMES],
     head: usize,
 }
 
 impl NoiseGate {
     pub fn new() -> Self {
+        Self::with_profile(GateProfile::DPDFNET)
+    }
+
+    pub fn with_profile(profile: GateProfile) -> Self {
         Self {
+            profile,
             open: false,
+            open_streak: 0,
             hold: 0,
             gain: 0.0,
-            delay: [[0; DENOISE_FRAME]; LOOKAHEAD_FRAMES],
+            delay: [[0; DENOISE_FRAME]; MAX_LOOKAHEAD_FRAMES],
             head: 0,
+        }
+    }
+
+    pub fn profile(&self) -> GateProfile {
+        self.profile
+    }
+
+    pub fn set_profile(&mut self, profile: GateProfile) {
+        if self.profile != profile {
+            self.profile = profile;
+            self.reset();
         }
     }
 
     fn reset(&mut self) {
         self.open = false;
+        self.open_streak = 0;
         self.hold = 0;
         self.gain = 0.0;
-        self.delay = [[0; DENOISE_FRAME]; LOOKAHEAD_FRAMES];
+        self.delay = [[0; DENOISE_FRAME]; MAX_LOOKAHEAD_FRAMES];
         self.head = 0;
     }
 
@@ -225,14 +271,26 @@ impl NoiseGate {
         } else {
             (threshold, SPEECH_OPEN)
         };
-        let present = level_db >= level_floor && speech.is_none_or(|p| p >= speech_floor);
-        if present {
-            self.open = true;
-            self.hold = HOLD_FRAMES;
-        } else if self.hold > 0 {
-            self.hold -= 1;
+        let speech_ok = !self.profile.use_speech_prob || speech.is_none_or(|p| p >= speech_floor);
+        let present = level_db >= level_floor && speech_ok;
+        if self.open {
+            if present {
+                self.hold = HOLD_FRAMES;
+            } else if self.hold > 0 {
+                self.hold -= 1;
+            } else {
+                self.open = false;
+                self.open_streak = 0;
+            }
+        } else if present {
+            self.open_streak += 1;
+            if self.open_streak >= self.profile.open_frames.max(1) {
+                self.open = true;
+                self.hold = HOLD_FRAMES;
+                self.open_streak = 0;
+            }
         } else {
-            self.open = false;
+            self.open_streak = 0;
         }
 
         let (target, step) = if self.open {
@@ -240,6 +298,7 @@ impl NoiseGate {
         } else {
             (0.0, -1.0 / RELEASE_SAMPLES)
         };
+        let lookahead = self.profile.lookahead_frames.clamp(1, MAX_LOOKAHEAD_FRAMES);
         let slot = &mut self.delay[self.head];
         for (sample, old) in frame.iter_mut().zip(slot.iter_mut()) {
             std::mem::swap(sample, old);
@@ -250,7 +309,7 @@ impl NoiseGate {
             };
             *sample = (f32::from(*sample) * self.gain).round() as i16;
         }
-        self.head = (self.head + 1) % LOOKAHEAD_FRAMES;
+        self.head = (self.head + 1) % lookahead;
 
         GateReading {
             level_db,
@@ -378,19 +437,19 @@ mod tests {
 
     #[test]
     fn loud_speech_opens_and_output_is_delayed_by_the_lookahead() {
-        let mut gate = NoiseGate::new();
+        let mut gate = NoiseGate::with_profile(GateProfile::DPDFNET);
         let original = sine(20, 10_000.0);
         let mut audio = original.clone();
-        let readings = run(&mut gate, &mut audio, Some(THRESHOLD), Some(0.9));
+        let readings = run(&mut gate, &mut audio, Some(THRESHOLD), None);
         assert!(readings.iter().all(|r| r.open));
-        let delay = LOOKAHEAD_FRAMES * N;
+        let delay = GateProfile::DPDFNET.lookahead_frames * N;
         assert!(audio[..delay].iter().all(|s| *s == 0));
         assert_eq!(audio[delay..], original[..original.len() - delay]);
     }
 
     #[test]
     fn loud_non_speech_does_not_open() {
-        let mut gate = NoiseGate::new();
+        let mut gate = NoiseGate::with_profile(GateProfile::RNNOISE);
         let mut audio = sine(30, 10_000.0);
         let readings = run(&mut gate, &mut audio, Some(THRESHOLD), Some(0.1));
         assert!(readings.iter().all(|r| !r.open));
@@ -399,18 +458,72 @@ mod tests {
 
     #[test]
     fn without_a_speech_probability_only_the_level_decides() {
-        let mut gate = NoiseGate::new();
+        let mut gate = NoiseGate::with_profile(GateProfile::DPDFNET);
         let mut loud = sine(5, 10_000.0);
         assert!(run(&mut gate, &mut loud, Some(THRESHOLD), None)[0].open);
 
-        let mut gate = NoiseGate::new();
+        let mut gate = NoiseGate::with_profile(GateProfile::DPDFNET);
         let mut quiet = sine(5, 20.0);
         assert!(!run(&mut gate, &mut quiet, Some(THRESHOLD), None)[0].open);
+
+        // Even if a low speech probability is passed, DPDFNet profile ignores it.
+        let mut gate = NoiseGate::with_profile(GateProfile::DPDFNET);
+        let mut loud_ignoring_prob = sine(5, 10_000.0);
+        assert!(
+            run(
+                &mut gate,
+                &mut loud_ignoring_prob,
+                Some(THRESHOLD),
+                Some(0.0)
+            )[0]
+            .open
+        );
+    }
+
+    #[test]
+    fn rnnoise_profile_rejects_isolated_clicks_and_opens_on_sustained_speech() {
+        let mut gate = NoiseGate::with_profile(GateProfile::RNNOISE);
+        // 1-frame and 2-frame loud clicks surrounded by silence must not open the gate.
+        let mut one_click = [sine(1, 10_000.0), vec![0i16; N * 5]].concat();
+        let readings = run(&mut gate, &mut one_click, Some(THRESHOLD), Some(0.95));
+        assert!(readings.iter().all(|r| !r.open));
+        assert!(one_click.iter().all(|&s| s == 0));
+
+        let mut two_clicks = [sine(2, 10_000.0), vec![0i16; N * 5]].concat();
+        let readings = run(&mut gate, &mut two_clicks, Some(THRESHOLD), Some(0.95));
+        assert!(readings.iter().all(|r| !r.open));
+        assert!(two_clicks.iter().all(|&s| s == 0));
+
+        // 3+ consecutive voiced frames open on frame index 2 (the 3rd frame) with 2-frame lookahead.
+        let original = sine(10, 10_000.0);
+        let mut speech = original.clone();
+        let readings = run(&mut gate, &mut speech, Some(THRESHOLD), Some(0.9));
+        assert!(!readings[0].open);
+        assert!(!readings[1].open);
+        assert!(readings[2..].iter().all(|r| r.open));
+        let delay = GateProfile::RNNOISE.lookahead_frames * N;
+        assert!(speech[..delay].iter().all(|&s| s == 0));
+        // After attack completes (240 samples inside frame 2), delayed audio matches input.
+        assert_eq!(speech[delay + N..], original[N..original.len() - delay]);
+    }
+
+    #[test]
+    fn switching_profile_resets_state_and_applies_new_lookahead() {
+        let mut gate = NoiseGate::with_profile(GateProfile::DPDFNET);
+        let mut loud = sine(3, 10_000.0);
+        assert!(run(&mut gate, &mut loud, Some(THRESHOLD), None)[0].open);
+
+        gate.set_profile(GateProfile::RNNOISE);
+        assert_eq!(gate.profile(), GateProfile::RNNOISE);
+        let mut click = [sine(1, 10_000.0), vec![0i16; N * 3]].concat();
+        let readings = run(&mut gate, &mut click, Some(THRESHOLD), Some(0.9));
+        assert!(readings.iter().all(|r| !r.open));
+        assert!(click.iter().all(|&s| s == 0));
     }
 
     #[test]
     fn gate_holds_then_closes_with_a_smooth_release() {
-        let mut gate = NoiseGate::new();
+        let mut gate = NoiseGate::with_profile(GateProfile::RNNOISE);
         let mut audio = vec![8000i16; N * 80];
         let (voiced, rest) = audio.split_at_mut(N * 10);
         run(&mut gate, voiced, Some(THRESHOLD), Some(0.9));
@@ -420,7 +533,7 @@ mod tests {
         assert!(readings[open_frames..].iter().all(|r| !r.open));
 
         let gains: Vec<f32> = rest.iter().map(|s| f32::from(*s) / 8000.0).collect();
-        let tail = &gains[(HOLD_FRAMES as usize + LOOKAHEAD_FRAMES) * N - 1..];
+        let tail = &gains[(HOLD_FRAMES as usize + GateProfile::RNNOISE.lookahead_frames) * N - 1..];
         assert!(tail.windows(2).all(|w| w[1] <= w[0]));
         let max_step = tail.windows(2).map(|w| w[0] - w[1]).fold(0.0, f32::max);
         assert!(max_step <= 1.0 / RELEASE_SAMPLES + 0.001, "step {max_step}");
