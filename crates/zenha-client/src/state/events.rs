@@ -182,7 +182,6 @@ impl AppState {
             self.admin.active = true;
             self.admin.is_global_admin = is_admin;
             self.admin.moderated_rooms = moderated_rooms;
-            self.admin.logging_in = false;
             self.admin.error = None;
             if self.audio.open && is_admin {
                 if let Some(command) = self.request_webhooks() {
@@ -249,7 +248,6 @@ impl AppState {
     }
 
     fn on_admin_failed(&mut self, message: String) {
-        self.admin.logging_in = false;
         self.admin.webhooks.creating = false;
         self.admin.people.loading = false;
         self.admin.set_error(message.clone());

@@ -46,8 +46,6 @@ pub(super) fn to_core(command: UiCommand) -> Command {
         UiCommand::SetUiVisible(visible) => Command::SetUiVisible(visible),
         UiCommand::SetMicMeter(enabled) => Command::SetMicMeter(enabled),
         UiCommand::PlayCue(cue) => Command::PlayCue(cue),
-        UiCommand::AdminLogin { password } => Command::AdminLogin { password },
-        UiCommand::AdminLogout => Command::AdminLogout,
         UiCommand::Admin(action) => Command::Admin(action),
         UiCommand::RecoverAccount { code } => Command::RecoverAccount { code },
         UiCommand::ManageDevices { cached, unlink } => Command::ManageDevices { cached, unlink },

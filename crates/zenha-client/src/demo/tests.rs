@@ -20,6 +20,9 @@ fn joined(session: &mut DemoSession) -> Vec<UiEvent> {
     drain(session)
 }
 
+const DEMO_ADMIN_CODE: &str = "ADM22-22222-22222-22222";
+const DEMO_MOD_CODE: &str = "MOD22-22222-22222-22222";
+
 #[test]
 fn join_yields_connecting_then_joined() {
     let mut session = DemoSession::with_delays(DemoDelays::instant());
@@ -345,8 +348,8 @@ fn cancel_capture_targets_drops_scheduled_thumbnails_and_ui_visible_is_accepted(
 #[test]
 fn demo_admin_commands_emit_simulated_events() {
     let mut session = DemoSession::with_delays(DemoDelays::instant());
-    session.send(UiCommand::AdminLogin {
-        password: "admin".to_owned(),
+    session.send(UiCommand::RecoverAccount {
+        code: DEMO_ADMIN_CODE.to_owned(),
     });
     let login_events = drain(&mut session);
     assert!(login_events.contains(&UiEvent::AdminChanged {
@@ -387,14 +390,6 @@ fn demo_admin_commands_emit_simulated_events() {
             sender: String::new(),
         }]
     );
-
-    session.send(UiCommand::AdminLogout);
-    let logout_events = drain(&mut session);
-    assert!(logout_events.contains(&UiEvent::AdminChanged {
-        active: false,
-        is_admin: false,
-        moderated_rooms: Vec::new(),
-    }));
 }
 
 #[test]
@@ -420,9 +415,9 @@ fn demo_initial_account_moderator_scope_and_people_management_work() {
     session.configure(creds);
     assert!(drain(&mut session).is_empty());
 
-    // Moderator login with "mod" restricts scope to "geral".
-    session.send(UiCommand::AdminLogin {
-        password: DEMO_MOD_PASSWORD.to_owned(),
+    // A "MOD" recovery code restricts scope to "geral".
+    session.send(UiCommand::RecoverAccount {
+        code: DEMO_MOD_CODE.to_owned(),
     });
     let mod_events = drain(&mut session);
     assert!(mod_events.contains(&UiEvent::AdminChanged {
@@ -456,8 +451,8 @@ fn demo_initial_account_moderator_scope_and_people_management_work() {
     );
 
     // Global admin can list users, manage roles, generate tickets and unlink devices.
-    session.send(UiCommand::AdminLogin {
-        password: "admin".to_owned(),
+    session.send(UiCommand::RecoverAccount {
+        code: DEMO_ADMIN_CODE.to_owned(),
     });
     let _ = drain(&mut session);
     session.send(UiCommand::Admin(AdminAction::ListUsers));
@@ -673,8 +668,8 @@ fn join_posts_a_lobby_card_and_a_match_card() {
 
 fn admin_session() -> DemoSession {
     let mut session = DemoSession::with_delays(DemoDelays::instant());
-    session.send(UiCommand::AdminLogin {
-        password: "x".to_owned(),
+    session.send(UiCommand::RecoverAccount {
+        code: DEMO_ADMIN_CODE.to_owned(),
     });
     drain(&mut session);
     session
@@ -758,8 +753,8 @@ fn demo_admin_can_moderate_other_rooms_from_lobby_and_from_a_room() {
     assert!(vip.participants.is_empty());
 
     // Log in as admin while in Lobby: identities and locked rooms become visible.
-    session.send(UiCommand::AdminLogin {
-        password: "admin".to_owned(),
+    session.send(UiCommand::RecoverAccount {
+        code: DEMO_ADMIN_CODE.to_owned(),
     });
     drain(&mut session);
     session.send(UiCommand::RefreshRooms);

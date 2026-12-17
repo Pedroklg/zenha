@@ -9,8 +9,7 @@ use crate::ui_model::{UiCommand, UiEvent};
 
 use super::fixtures::demo_targets;
 use super::{
-    DEMO_AVATAR_IDENTITY, DEMO_AVATAR_VERSION, DEMO_MOD_PASSWORD, DemoOccupant, DemoRoom,
-    DemoSession, SELF_IDENTITY,
+    DEMO_AVATAR_IDENTITY, DEMO_AVATAR_VERSION, DemoOccupant, DemoRoom, DemoSession, SELF_IDENTITY,
 };
 
 impl DemoSession {
@@ -106,59 +105,6 @@ impl DemoSession {
                 let rooms = self.rooms();
                 self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
             }
-            UiCommand::AdminLogin { password } => {
-                if password.is_empty() {
-                    self.schedule(
-                        Duration::ZERO,
-                        UiEvent::AdminFailed {
-                            message: "Senha de administrador incorreta.".to_owned(),
-                        },
-                    );
-                } else if password == DEMO_MOD_PASSWORD {
-                    self.admin_active = true;
-                    self.admin_is_global = false;
-                    self.admin_moderated_rooms = vec!["geral".to_owned()];
-                    self.schedule(
-                        Duration::ZERO,
-                        UiEvent::AdminChanged {
-                            active: true,
-                            is_admin: false,
-                            moderated_rooms: self.admin_moderated_rooms.clone(),
-                        },
-                    );
-                    let rooms = self.rooms();
-                    self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
-                } else {
-                    self.admin_active = true;
-                    self.admin_is_global = true;
-                    self.admin_moderated_rooms.clear();
-                    self.schedule(
-                        Duration::ZERO,
-                        UiEvent::AdminChanged {
-                            active: true,
-                            is_admin: true,
-                            moderated_rooms: Vec::new(),
-                        },
-                    );
-                    let rooms = self.rooms();
-                    self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
-                }
-            }
-            UiCommand::AdminLogout => {
-                self.admin_active = false;
-                self.admin_is_global = false;
-                self.admin_moderated_rooms.clear();
-                self.schedule(
-                    Duration::ZERO,
-                    UiEvent::AdminChanged {
-                        active: false,
-                        is_admin: false,
-                        moderated_rooms: Vec::new(),
-                    },
-                );
-                let rooms = self.rooms();
-                self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
-            }
             UiCommand::Admin(action) => self.handle_admin(action),
             UiCommand::RecoverAccount { code } => self.handle_recover_account(&code),
             UiCommand::ManageDevices { cached, unlink } => {
@@ -191,7 +137,7 @@ impl DemoSession {
                 recovery_code: RecoveryCode(next_code),
             },
         );
-        if normalized.starts_with("MOD") {
+        if normalized.starts_with("M0D") {
             self.admin_active = true;
             self.admin_is_global = false;
             self.admin_moderated_rooms = vec!["geral".to_owned()];

@@ -257,8 +257,6 @@ impl AppState {
                 self.lobby_error = None;
                 vec![UiCommand::RefreshRooms]
             }
-            UserAction::AdminLogin => self.admin_login(),
-            UserAction::AdminLogout => self.admin_logout(),
             #[cfg(test)]
             UserAction::RotateInvite => self.rotate_invite(),
             UserAction::RequestRotateInvite => self.request_rotate_invite(),

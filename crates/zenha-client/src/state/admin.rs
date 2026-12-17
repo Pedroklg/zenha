@@ -108,9 +108,7 @@ pub struct AdminState {
     pub active: bool,
     pub is_global_admin: bool,
     pub moderated_rooms: Vec<String>,
-    pub logging_in: bool,
     pub tab: AdminTab,
-    pub password_input: String,
     pub new_invite_input: String,
     pub error: Option<String>,
     pub notice: Option<String>,
@@ -149,9 +147,7 @@ impl fmt::Debug for AdminState {
             .field("active", &self.active)
             .field("is_global_admin", &self.is_global_admin)
             .field("moderated_rooms", &self.moderated_rooms)
-            .field("logging_in", &self.logging_in)
             .field("tab", &self.tab)
-            .field("password_input", &"<redacted>")
             .field("new_invite_input", &"<redacted>")
             .field("error", &self.error)
             .field("notice", &self.notice)
@@ -163,33 +159,6 @@ impl fmt::Debug for AdminState {
 }
 
 impl AppState {
-    pub(super) fn admin_login(&mut self) -> Vec<UiCommand> {
-        let password = std::mem::take(&mut self.admin.password_input);
-        if password.is_empty() {
-            self.admin
-                .set_error("Digite a senha de administrador.".to_owned());
-            return Vec::new();
-        }
-        self.admin.logging_in = true;
-        self.admin.error = None;
-        self.admin.notice = None;
-        vec![UiCommand::AdminLogin { password }]
-    }
-
-    pub(super) fn admin_logout(&mut self) -> Vec<UiCommand> {
-        if !self.admin.active && !self.admin.logging_in {
-            return Vec::new();
-        }
-        self.admin.new_invite_input.clear();
-        self.admin.dialog = None;
-        self.settings_confirm = None;
-        self.admin.webhooks.created = None;
-        self.admin.people.close_session();
-        self.admin.error = None;
-        self.admin.notice = None;
-        vec![UiCommand::AdminLogout]
-    }
-
     pub(super) fn request_admin_users(&mut self, force: bool) -> Option<UiCommand> {
         if !self.admin.is_global_admin() {
             return None;
@@ -619,24 +588,13 @@ mod tests {
     use crate::ui_model::UiEvent;
 
     #[test]
-    fn admin_login_clears_password_redacts_debug_and_logout_resets_state() {
+    fn admin_state_redacts_debug_and_losing_the_role_resets_it() {
         let mut state = state_with_code();
         state.handle_action(UserAction::SubmitOnboarding);
-        state.admin.password_input = "super-secret-admin".to_owned();
         state.admin.new_invite_input = "secret-invite-1234".to_owned();
 
         let debug_text = format!("{:?}", state.admin);
-        assert!(!debug_text.contains("super-secret-admin"));
         assert!(!debug_text.contains("secret-invite-1234"));
-
-        assert_eq!(
-            state.handle_action(UserAction::AdminLogin),
-            vec![UiCommand::AdminLogin {
-                password: "super-secret-admin".to_owned(),
-            }]
-        );
-        assert!(state.admin.password_input.is_empty());
-        assert!(state.admin.logging_in);
 
         state.apply_event(UiEvent::AdminChanged {
             active: true,
@@ -644,20 +602,14 @@ mod tests {
             moderated_rooms: Vec::new(),
         });
         assert!(state.admin.active);
-        assert!(!state.admin.logging_in);
         assert!(state.admin.error.is_none());
 
-        assert_eq!(
-            state.handle_action(UserAction::AdminLogout),
-            vec![UiCommand::AdminLogout]
-        );
         state.apply_event(UiEvent::AdminChanged {
             active: false,
             is_admin: false,
             moderated_rooms: Vec::new(),
         });
         assert!(!state.admin.active);
-        assert!(!state.admin.logging_in);
         assert!(state.admin.new_invite_input.is_empty());
         assert!(state.admin.dialog.is_none());
     }
