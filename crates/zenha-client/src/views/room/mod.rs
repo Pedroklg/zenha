@@ -3,6 +3,7 @@
 mod banners;
 mod center;
 mod dialogs;
+mod lobby_rooms;
 mod streams;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,7 @@ use crate::theme;
 use crate::ui_model::ParticipantView;
 use banners::dismissible_banner;
 use center::{Renderers, room_center};
+use lobby_rooms::occupied_rooms;
 
 pub use dialogs::{admin_dialog, room_password_dialog, update_confirm_dialog};
 
@@ -272,6 +274,9 @@ pub fn show_lobby(
                     || UserAction::DismissLobbyNotice,
                     &mut actions,
                 );
+            }
+            if occupied_rooms(ui, rooms, &mut actions) {
+                return;
             }
             let empty_text = if rooms.is_empty() && error.is_some() {
                 "Não foi possível carregar as salas."

@@ -213,7 +213,7 @@ fn bottom_border(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 /// Short visible text, full name for tooltips and screen readers.
-fn name_button(response: &egui::Response, label: &str) {
+pub(super) fn name_button(response: &egui::Response, label: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     response.clone().on_hover_text(label);
 }
