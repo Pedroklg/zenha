@@ -1188,7 +1188,7 @@ async fn admin_sets_room_password_and_parent_without_exposing_the_hash() {
     let unlock = sent.and_then(|mv| mv.unlock).unwrap();
     assert_eq!(unlock.room, "filha");
     let token_body = serde_json::to_string(&zenha_protocol::TokenRequest {
-        client_id: "client-ana".to_owned(),
+        client_id: "ana-1".to_owned(),
         display_name: "Ana".to_owned(),
         room: "filha".to_owned(),
         invite_code: INVITE.to_owned(),

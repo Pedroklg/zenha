@@ -182,14 +182,19 @@ impl Session {
                 if let Ok(mv) = serde_json::from_slice::<AdminMove>(payload)
                     && validate_room_name(&mv.to_room).is_ok()
                 {
+                    self.move_key = None;
                     if let Some(unlock) = mv.unlock {
-                        self.config
-                            .room_keys
-                            .insert(unlock.room.clone(), unlock.room_key.clone());
-                        self.emit(Event::RoomUnlocked {
-                            room: unlock.room,
-                            key: RoomKey(unlock.room_key),
-                        });
+                        if unlock.room_key.starts_with("move.") {
+                            self.move_key = Some((mv.to_room.clone(), unlock.room_key));
+                        } else {
+                            self.config
+                                .room_keys
+                                .insert(unlock.room.clone(), unlock.room_key.clone());
+                            self.emit(Event::RoomUnlocked {
+                                room: unlock.room,
+                                key: RoomKey(unlock.room_key),
+                            });
+                        }
                     }
                     self.emit(Event::MovedByAdmin {
                         to_room: mv.to_room.clone(),
@@ -831,6 +836,51 @@ mod tests {
             h.next().await,
             Event::ChatHistory { before: None, .. }
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn temporary_move_key_is_not_saved_or_reused_after_leaving() {
+        let mut h = harness();
+        h.send(Command::Join {
+            room: "geral".into(),
+        });
+        assert_eq!(h.next().await, Event::Connecting);
+        assert!(matches!(h.next().await, Event::Joined { .. }));
+        assert!(matches!(h.next().await, Event::ChatHistory { .. }));
+        h.tokens.lock_room("vip", "vip", "senha", "move.100.test");
+        let payload = serde_json::to_vec(&AdminMove {
+            to_room: "vip".into(),
+            unlock: Some(zenha_protocol::UnlockRoomResponse {
+                room: "vip".into(),
+                room_key: "move.100.test".into(),
+            }),
+        })
+        .unwrap();
+        assert!(h.backend.emit_server_data(ADMIN_MOVE_TOPIC, payload));
+        assert!(matches!(h.next().await, Event::MovedByAdmin { .. }));
+        assert_eq!(h.next().await, Event::Left);
+        assert_eq!(h.next().await, Event::Connecting);
+        assert!(matches!(h.next().await, Event::Joined { .. }));
+        assert!(matches!(h.next().await, Event::ChatHistory { .. }));
+        h.backend.emit(crate::backend::BackendEvent::Disconnected {
+            reason: "network".into(),
+        });
+        assert_eq!(h.next().await, Event::Reconnecting);
+        assert_eq!(h.next().await, Event::Reconnected);
+        assert!(matches!(h.next().await, Event::ParticipantList(_)));
+        assert_eq!(
+            h.tokens.requests().last().unwrap().room_key.as_deref(),
+            Some("move.100.test")
+        );
+        h.send(Command::Leave);
+        assert_eq!(h.next().await, Event::Left);
+        h.send(Command::Join { room: "vip".into() });
+        assert_eq!(h.next().await, Event::Connecting);
+        assert!(matches!(
+            h.next().await,
+            Event::Failed(SessionError::RoomLocked(_))
+        ));
+        assert!(h.tokens.requests().last().unwrap().room_key.is_none());
     }
 
     #[tokio::test(start_paused = true)]

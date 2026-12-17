@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub use self::accounts::{RegisterOutcome, RoomAccessOutcome};
+pub use self::accounts::{RegisterOutcome, RoomAccessOutcome, RoomRole};
 pub use self::messages::{DeleteOutcome, InsertOutcome, now_unix_ms};
 pub use self::rooms::{
     CreateRoomOutcome, DeleteRoomCheck, DeleteRoomOutcome, RoomRecord, RoomUpdate,

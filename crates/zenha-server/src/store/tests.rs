@@ -861,6 +861,21 @@ async fn save_link(store: &ChatStore, webhook: &str, id: &str, at: u64, url: Opt
 }
 
 #[tokio::test]
+async fn repeated_webhook_ids_report_no_insertion_even_without_links() {
+    let store = ChatStore::open_in_memory().unwrap();
+    for expected in [true, false] {
+        assert_eq!(
+            save_link(&store, "w1", "regular", 1000, None).await,
+            expected
+        );
+        assert_eq!(
+            save_personal(&store, "room", "sender", "personal", 1000, None, None).await,
+            expected
+        );
+    }
+}
+
+#[tokio::test]
 async fn webhook_post_repeating_the_last_link_is_skipped() {
     let store = ChatStore::open_in_memory().unwrap();
     let lobby = Some("https://gamersclub.com.br/j/1/a");
@@ -1142,49 +1157,39 @@ async fn deleting_a_room_cascades_moderators_and_members() {
         )
         .await
         .unwrap();
-    for room in ["geral", "jogos"] {
-        assert_eq!(
-            store
-                .add_room_moderator(room.to_owned(), "ana".to_owned())
-                .await
-                .unwrap(),
-            RoomAccessOutcome::Updated
-        );
-        assert_eq!(
-            store
-                .add_room_member(room.to_owned(), "ana".to_owned())
-                .await
-                .unwrap(),
-            RoomAccessOutcome::Updated
-        );
+    let roles = [RoomRole::Moderator, RoomRole::Member];
+    for role in roles {
+        for room in ["geral", "jogos"] {
+            assert_eq!(
+                store
+                    .add_room_role(role, room.to_owned(), "ana".to_owned())
+                    .await
+                    .unwrap(),
+                RoomAccessOutcome::Updated
+            );
+        }
     }
 
     assert_eq!(
         store.commit_delete_room("geral".to_owned()).await.unwrap(),
         DeleteRoomOutcome::Deleted
     );
-    assert_eq!(
-        store
-            .list_room_moderators("geral".to_owned())
-            .await
-            .unwrap(),
-        None
-    );
-    assert_eq!(
-        store.list_room_members("geral".to_owned()).await.unwrap(),
-        None
-    );
-    assert_eq!(
-        store
-            .list_room_moderators("jogos".to_owned())
-            .await
-            .unwrap(),
-        Some(vec!["ana".to_owned()])
-    );
-    assert_eq!(
-        store.list_room_members("jogos".to_owned()).await.unwrap(),
-        Some(vec!["ana".to_owned()])
-    );
+    for role in roles {
+        assert_eq!(
+            store
+                .list_room_role(role, "geral".to_owned())
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            store
+                .list_room_role(role, "jogos".to_owned())
+                .await
+                .unwrap(),
+            Some(vec!["ana".to_owned()])
+        );
+    }
     let roles = store.get_user_roles("ana".to_owned()).await.unwrap();
     assert!(!roles.moderated_rooms.contains("geral"));
     assert!(roles.moderated_rooms.contains("jogos"));

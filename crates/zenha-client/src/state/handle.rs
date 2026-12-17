@@ -1,14 +1,15 @@
 //! State transition for each `UserAction`.
 
+mod moderation;
+mod settings;
+
 use zenha_core::AdminAction;
 
-use crate::platform::hotkeys::HotkeyAction;
 use crate::ui_model::UiCommand;
 
-use super::audio::update_participant_volume;
 use super::{
-    AdminDialog, AdminTab, AppState, LocalShare, RoomState, Screen, SecretText, SettingsConfirm,
-    UserAction, room_display_title,
+    AdminTab, AppState, LocalShare, PendingPastedImage, RoomState, Screen, SettingsConfirm,
+    UserAction,
 };
 
 impl AppState {
@@ -65,28 +66,10 @@ impl AppState {
             UserAction::ToggleDeafen => self.toggle_deafen(),
             UserAction::SendChat => self.with_room(RoomState::send_chat),
             UserAction::LoadOlderChat => self.with_room(RoomState::load_older_chat),
-            UserAction::DeleteChat(id) => {
-                let can_moderate = matches!(
-                    &self.screen,
-                    Screen::InRoom(room) if self.admin.can_moderate_room(&room.room)
-                );
-                self.with_room(|room| room.delete_chat(id, can_moderate))
-            }
+            UserAction::DeleteChat(id) => self.delete_chat_message(id),
             UserAction::AttachFile(path) => self.with_room(|_| vec![UiCommand::SendFile { path }]),
             UserAction::StagePastedImage(image) => {
-                if let Screen::InRoom(room) = &mut self.screen {
-                    if let Some(previous) = room.chat.pending_paste.replace(image)
-                        && room
-                            .chat
-                            .pending_paste
-                            .as_ref()
-                            .is_some_and(|current| current.path != previous.path)
-                    {
-                        self.pending_paste_deletes.push(previous.path);
-                    }
-                } else {
-                    self.pending_paste_deletes.push(image.path);
-                }
+                self.stage_pasted_image(image);
                 Vec::new()
             }
             UserAction::SendPastedImage => self.with_room(|room| {
@@ -116,38 +99,8 @@ impl AppState {
                 room.chat.notice = None;
                 Vec::new()
             }),
-            UserAction::OpenSettings => {
-                self.audio.open = true;
-                self.audio.devices_refreshing = false;
-                self.settings_confirm = None;
-                self.name_draft.clone_from(&self.form.display_name);
-                self.invite_copied = false;
-                self.personal_hook.copied = false;
-                self.request_personal_hook(false);
-                self.admin.notice = None;
-                let mut commands = vec![UiCommand::RefreshAudioDevices];
-                commands.extend(self.request_webhooks());
-                if self.admin.tab == AdminTab::People {
-                    commands.extend(self.request_admin_users(false));
-                }
-                commands
-            }
-            UserAction::CloseSettings => {
-                self.audio.open = false;
-                self.audio.devices_refreshing = false;
-                self.settings_confirm = None;
-                self.hotkeys.capturing = None;
-                self.hotkeys.capture_error = None;
-                self.invite_copied = false;
-                self.personal_hook.copied = false;
-                self.admin.error = None;
-                self.admin.notice = None;
-                self.admin.webhooks.close_session();
-                self.admin.people.close_session();
-                self.account.error = None;
-                self.account.notice = None;
-                Vec::new()
-            }
+            UserAction::OpenSettings => self.open_settings(),
+            UserAction::CloseSettings => self.close_settings(),
             UserAction::SelectSettingsTab(tab) => {
                 self.settings_tab = tab;
                 self.hotkeys.capturing = None;
@@ -182,16 +135,7 @@ impl AppState {
                 self.set_hotkey(action, binding);
                 Vec::new()
             }
-            UserAction::HotkeyPressed(action) => {
-                if self.hotkeys.capturing.is_some() {
-                    return Vec::new();
-                }
-                match action {
-                    HotkeyAction::ToggleMute => self.toggle_mute(),
-                    HotkeyAction::ToggleDeafen => self.toggle_deafen(),
-                    HotkeyAction::PushToTalk => Vec::new(),
-                }
-            }
+            UserAction::HotkeyPressed(action) => self.apply_hotkey(action),
             UserAction::RefreshAudioDevices => {
                 self.audio.devices_refreshing = true;
                 vec![UiCommand::RefreshAudioDevices]
@@ -203,33 +147,14 @@ impl AppState {
             UserAction::SelectVoiceMode(mode) => self.select_voice_mode(mode),
             UserAction::SetStreamVolume(percent) => self.set_stream_volume(percent),
             UserAction::ToggleStreamMute => self.toggle_stream_mute(),
-            UserAction::DismissMissingDeviceNotice => {
-                self.with_room(|room| {
-                    room.missing_device_dismissed = true;
-                    Vec::new()
-                });
+            UserAction::DismissMissingDeviceNotice => self.with_room(|room| {
+                room.missing_device_dismissed = true;
                 Vec::new()
-            }
+            }),
             UserAction::SetParticipantVolume { identity, percent } => {
-                let Some(applied) = update_participant_volume(
-                    &mut self.audio.participant_volumes,
-                    identity.clone(),
-                    percent,
-                ) else {
-                    return Vec::new();
-                };
-                vec![UiCommand::SetParticipantVolume {
-                    identity,
-                    percent: applied,
-                }]
+                self.set_participant_volume(identity, percent)
             }
-            UserAction::SetNoiseGate(threshold) => {
-                if self.audio.noise_gate == threshold {
-                    return Vec::new();
-                }
-                self.audio.noise_gate = threshold;
-                vec![UiCommand::SetNoiseGate(threshold)]
-            }
+            UserAction::SetNoiseGate(threshold) => self.set_noise_gate(threshold),
             UserAction::SaveAudioSettings => {
                 self.pending_save = Some(self.settings_snapshot());
                 Vec::new()
@@ -282,38 +207,22 @@ impl AppState {
                     Vec::new()
                 }
             }),
-            UserAction::ToggleSharePreviewCollapsed => {
-                self.with_room(|room| {
-                    room.share.toggle_preview_collapsed();
-                    Vec::new()
-                });
+            UserAction::ToggleSharePreviewCollapsed => self.with_room(|room| {
+                room.share.toggle_preview_collapsed();
                 Vec::new()
-            }
-            UserAction::DismissShareError => {
-                self.with_room(|room| {
-                    room.share.error = None;
-                    Vec::new()
-                });
+            }),
+            UserAction::DismissShareError => self.with_room(|room| {
+                room.share.error = None;
                 Vec::new()
-            }
+            }),
             UserAction::Watch(identity) => self.with_room(|room| room.share.watch(identity)),
             UserAction::StopWatching => self.with_room(|room| room.share.stop_watching()),
-            UserAction::ToggleFullscreen => {
-                self.with_room(|room| {
-                    room.share.toggle_fullscreen();
-                    Vec::new()
-                });
+            UserAction::ToggleFullscreen => self.with_room(|room| {
+                room.share.toggle_fullscreen();
                 Vec::new()
-            }
+            }),
             UserAction::ToggleChat => {
-                if let Screen::InRoom(state) = &mut self.screen {
-                    state.chat.open = !state.chat.open;
-                    self.chat_open = state.chat.open;
-                    if state.chat.open {
-                        state.chat.unread = 0;
-                    }
-                    self.pending_save = Some(self.settings_snapshot());
-                }
+                self.toggle_chat();
                 Vec::new()
             }
             UserAction::StartUpdate => {
@@ -375,30 +284,14 @@ impl AppState {
                 self.admin.notice = None;
                 Vec::new()
             }
-            UserAction::OpenCreateRoom => {
-                if self.admin.is_global_admin() {
-                    self.admin.dialog = Some(AdminDialog::CreateRoom {
-                        title: String::new(),
-                        password: SecretText::default(),
-                        parent: None,
-                        error: None,
-                    });
-                }
-                Vec::new()
-            }
+            UserAction::OpenCreateRoom => self.open_create_room(),
             UserAction::OpenEditRoom(id) => {
                 if self.admin.is_global_admin() {
                     self.open_edit_room(id);
                 }
                 Vec::new()
             }
-            UserAction::OpenDeleteRoom(id) => {
-                if self.admin.is_global_admin() && self.rooms.iter().any(|r| r.name == id) {
-                    let title = room_display_title(&self.rooms, &id).to_owned();
-                    self.admin.dialog = Some(AdminDialog::DeleteRoom { id, title });
-                }
-                Vec::new()
-            }
+            UserAction::OpenDeleteRoom(id) => self.open_delete_room(id),
             UserAction::MoveRoomUp(id) => self.move_room(&id, -1),
             UserAction::MoveRoomDown(id) => self.move_room(&id, 1),
             UserAction::ConfirmAdminDialog => self.confirm_admin_dialog(),
@@ -406,57 +299,14 @@ impl AppState {
                 self.admin.dialog = None;
                 Vec::new()
             }
-            UserAction::AdminMuteParticipant { identity } => {
-                let Some((room, _)) = self.remote_target_room(&identity) else {
-                    return Vec::new();
-                };
-                vec![UiCommand::Admin(AdminAction::MuteParticipant {
-                    room,
-                    identity,
-                })]
-            }
+            UserAction::AdminMuteParticipant { identity } => self.mute_participant(identity),
             UserAction::AdminStopShareParticipant { identity } => {
-                let Some((room, _)) = self.remote_target_room(&identity) else {
-                    return Vec::new();
-                };
-                let is_sharing = matches!(
-                    &self.screen,
-                    Screen::InRoom(state)
-                        if state.room == room && state.share.is_sharing_remote(&identity)
-                );
-                if is_sharing {
-                    vec![UiCommand::Admin(AdminAction::StopShareParticipant {
-                        room,
-                        identity,
-                    })]
-                } else {
-                    Vec::new()
-                }
+                self.stop_participant_share(identity)
             }
             UserAction::AdminMoveParticipant { identity, to_room } => {
-                let Some((room, _)) = self.remote_target_room(&identity) else {
-                    return Vec::new();
-                };
-                if to_room.trim().is_empty() || to_room == room {
-                    return Vec::new();
-                }
-                vec![UiCommand::Admin(AdminAction::MoveParticipant {
-                    room,
-                    identity,
-                    to_room,
-                })]
+                self.move_participant(identity, to_room)
             }
-            UserAction::OpenKickParticipant { identity } => {
-                let Some((room, name)) = self.remote_target_room(&identity) else {
-                    return Vec::new();
-                };
-                self.admin.dialog = Some(AdminDialog::KickParticipant {
-                    room,
-                    identity,
-                    name,
-                });
-                Vec::new()
-            }
+            UserAction::OpenKickParticipant { identity } => self.open_kick_participant(identity),
             UserAction::CopyRecoveryCode => {
                 if let Some(dialog) = &mut self.account.code_dialog {
                     dialog.copied = true;
@@ -496,14 +346,18 @@ impl AppState {
                 }
                 Vec::new()
             }
+            UserAction::ToggleRoomModerator { .. }
+            | UserAction::ToggleRoomMember { .. }
+            | UserAction::CreateRecoveryTicket(_)
+                if !self.admin.is_global_admin() =>
+            {
+                Vec::new()
+            }
             UserAction::ToggleRoomModerator {
                 room,
                 user_id,
                 enable,
             } => {
-                if !self.admin.is_global_admin() {
-                    return Vec::new();
-                }
                 let action = if enable {
                     AdminAction::AddRoomModerator { room, user_id }
                 } else {
@@ -516,9 +370,6 @@ impl AppState {
                 user_id,
                 enable,
             } => {
-                if !self.admin.is_global_admin() {
-                    return Vec::new();
-                }
                 let action = if enable {
                     AdminAction::AddRoomMember { room, user_id }
                 } else {
@@ -527,9 +378,6 @@ impl AppState {
                 vec![UiCommand::Admin(action)]
             }
             UserAction::CreateRecoveryTicket(user_id) => {
-                if !self.admin.is_global_admin() {
-                    return Vec::new();
-                }
                 self.admin.error = None;
                 self.admin.notice = None;
                 vec![UiCommand::Admin(AdminAction::CreateRecoveryTicket {
@@ -544,6 +392,41 @@ impl AppState {
                 self.open_unlink_user_devices(user_id);
                 Vec::new()
             }
+        }
+    }
+
+    fn delete_chat_message(&mut self, id: String) -> Vec<UiCommand> {
+        let can_moderate = matches!(
+            &self.screen,
+            Screen::InRoom(room) if self.admin.can_moderate_room(&room.room)
+        );
+        self.with_room(|room| room.delete_chat(id, can_moderate))
+    }
+
+    fn stage_pasted_image(&mut self, image: PendingPastedImage) {
+        if let Screen::InRoom(room) = &mut self.screen {
+            if let Some(previous) = room.chat.pending_paste.replace(image)
+                && room
+                    .chat
+                    .pending_paste
+                    .as_ref()
+                    .is_some_and(|current| current.path != previous.path)
+            {
+                self.pending_paste_deletes.push(previous.path);
+            }
+        } else {
+            self.pending_paste_deletes.push(image.path);
+        }
+    }
+
+    fn toggle_chat(&mut self) {
+        if let Screen::InRoom(state) = &mut self.screen {
+            state.chat.open = !state.chat.open;
+            self.chat_open = state.chat.open;
+            if state.chat.open {
+                state.chat.unread = 0;
+            }
+            self.pending_save = Some(self.settings_snapshot());
         }
     }
 }

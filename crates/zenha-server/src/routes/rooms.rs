@@ -115,8 +115,11 @@ pub(super) async fn list_rooms(
         _ => HashSet::new(),
     };
 
+    // Only legacy clients may use cached password keys. Account access is revocable.
+    let legacy = !state.config.require_account && !headers.contains_key(DEVICE_SECRET_HEADER);
     let keys: HashMap<String, String> = headers
         .get(ROOM_KEYS_HEADER)
+        .filter(|_| legacy)
         .and_then(|value| value.to_str().ok())
         .map(parse_room_keys)
         .unwrap_or_default()

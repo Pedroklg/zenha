@@ -71,7 +71,62 @@ impl Phase {
     }
 }
 
+async fn register_device(
+    tokens: &dyn super::TokenClient,
+    request: Option<RegisterAccountRequest>,
+) -> Option<RegisterStep> {
+    match tokens.register_account(request?).await {
+        Ok(account) => Some(RegisterStep::Registered(account)),
+        Err(SessionError::AccountAlreadyClaimed) => Some(RegisterStep::AlreadyClaimed),
+        Err(SessionError::AccountUnsupported) => Some(RegisterStep::Unsupported),
+        Err(err) => {
+            tracing::warn!(%err, "account registration failed; continuing without an account");
+            None
+        }
+    }
+}
+
 impl Session {
+    fn registration_request(&self) -> Option<RegisterAccountRequest> {
+        (self.config.device_secret.is_none()
+            && !self.accounts_unsupported
+            && !self.account_already_claimed)
+            .then(|| RegisterAccountRequest {
+                invite_code: self.config.invite_code.clone(),
+                client_id: self.config.client_id.clone(),
+                display_name: self.config.display_name.clone(),
+            })
+    }
+
+    pub(super) async fn register_before_unlock(&mut self) {
+        let registration = register_device(self.tokens.as_ref(), self.registration_request()).await;
+        self.apply_registration(registration);
+    }
+
+    fn apply_registration(&mut self, registration: Option<RegisterStep>) {
+        match registration {
+            Some(RegisterStep::Registered(account)) => {
+                self.config.client_id.clone_from(&account.user_id);
+                self.config.device_secret = Some(account.device_secret.clone());
+                self.emit(Event::AccountReady {
+                    user_id: account.user_id,
+                    device_secret: DeviceSecret(account.device_secret),
+                    recovery_code: RecoveryCode(account.recovery_code),
+                });
+            }
+            Some(RegisterStep::AlreadyClaimed) => {
+                self.account_already_claimed = true;
+                self.emit(Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::AlreadyClaimed,
+                });
+            }
+            Some(RegisterStep::Unsupported) => {
+                self.accounts_unsupported = true;
+            }
+            None => {}
+        }
+    }
+
     pub(super) fn token_request(&self, room: &str) -> TokenRequest {
         TokenRequest {
             client_id: self.config.client_id.clone(),
@@ -85,35 +140,14 @@ impl Session {
 
     pub(super) fn start_attempt(&mut self, room: String, retry: Option<u32>) {
         let mut request = self.token_request(&room);
-        let should_register = self.config.device_secret.is_none()
-            && !self.accounts_unsupported
-            && !self.account_already_claimed;
+        let registration = self.registration_request();
         let tokens = self.tokens.clone();
         let backend = self.backend.clone();
         let attempt: Attempt = Box::pin(async move {
-            let mut register = None;
-            if should_register {
-                let reg_req = RegisterAccountRequest {
-                    invite_code: request.invite_code.clone(),
-                    client_id: request.client_id.clone(),
-                    display_name: request.display_name.clone(),
-                };
-                match tokens.register_account(reg_req).await {
-                    Ok(account) => {
-                        request.device_secret = Some(account.device_secret.clone());
-                        request.client_id.clone_from(&account.user_id);
-                        register = Some(RegisterStep::Registered(account));
-                    }
-                    Err(SessionError::AccountAlreadyClaimed) => {
-                        register = Some(RegisterStep::AlreadyClaimed);
-                    }
-                    Err(SessionError::AccountUnsupported) => {
-                        register = Some(RegisterStep::Unsupported);
-                    }
-                    Err(err) => {
-                        tracing::warn!(%err, "account registration failed; joining without an account");
-                    }
-                }
+            let register = register_device(tokens.as_ref(), registration).await;
+            if let Some(RegisterStep::Registered(account)) = &register {
+                request.device_secret = Some(account.device_secret.clone());
+                request.client_id.clone_from(&account.user_id);
             }
             let connect = async {
                 let token = tokens.fetch_token(request).await?;
@@ -168,27 +202,7 @@ impl Session {
         else {
             return;
         };
-        match outcome.register {
-            Some(RegisterStep::Registered(account)) => {
-                self.config.client_id.clone_from(&account.user_id);
-                self.config.device_secret = Some(account.device_secret.clone());
-                self.emit(Event::AccountReady {
-                    user_id: account.user_id,
-                    device_secret: DeviceSecret(account.device_secret),
-                    recovery_code: RecoveryCode(account.recovery_code),
-                });
-            }
-            Some(RegisterStep::AlreadyClaimed) => {
-                self.account_already_claimed = true;
-                self.emit(Event::AccountRecoveryRequired {
-                    reason: AccountRecoveryReason::AlreadyClaimed,
-                });
-            }
-            Some(RegisterStep::Unsupported) => {
-                self.accounts_unsupported = true;
-            }
-            None => {}
-        }
+        self.apply_registration(outcome.register);
         match outcome.connect {
             Ok(connected) => self.on_connected(room, retry, connected).await,
             Err(SessionError::RoomLocked(locked)) => {

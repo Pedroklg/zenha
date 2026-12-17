@@ -36,6 +36,11 @@ pub(super) fn room_key_for(
 
 impl Session {
     pub(super) fn room_key(&self, room: &str) -> Option<String> {
+        if let Some((destination, key)) = &self.move_key
+            && destination == room
+        {
+            return Some(key.clone());
+        }
         let parent = self.room_parents.get(room).map(String::as_str);
         room_key_for(&self.config.room_keys, parent, room)
     }
@@ -55,6 +60,8 @@ impl Session {
             )));
             return;
         }
+        // A first visit can be to a private room. Bind the password check to the account.
+        self.register_before_unlock().await;
         let request = UnlockRoomRequest {
             invite_code: self.config.invite_code.clone(),
             password,

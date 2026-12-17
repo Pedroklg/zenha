@@ -30,6 +30,47 @@ pub fn key_matches(secret: &str, room: &str, password_hash: &str, provided: &str
         .into()
 }
 
+/// A move grants a short reconnect window, never a reusable room password.
+pub fn move_key(
+    secret: &str,
+    identity: &str,
+    destination: &str,
+    hash: &str,
+    issued: u64,
+) -> String {
+    let message = format!("zenha.move.v1\0{identity}\0{destination}\0{hash}\0{issued}");
+    let mac: String = hmac_sha256(secret.as_bytes(), message.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("move.{issued}.{mac}")
+}
+
+pub fn move_key_matches(
+    secret: &str,
+    identity: &str,
+    destination: &str,
+    hash: &str,
+    key: &str,
+    now: u64,
+) -> bool {
+    const WINDOW_MS: u64 = 5 * 60 * 1000;
+    let Some(issued) = key
+        .strip_prefix("move.")
+        .and_then(|s| s.split_once('.'))
+        .and_then(|(time, _)| time.parse::<u64>().ok())
+    else {
+        return false;
+    };
+    issued <= now
+        && now - issued < WINDOW_MS
+        && bool::from(
+            move_key(secret, identity, destination, hash, issued)
+                .as_bytes()
+                .ct_eq(key.as_bytes()),
+        )
+}
+
 /// Rooms whose password applies to `room`: itself and the parent room, when they have a password.
 pub fn lock_owners<'a>(rooms: &'a [RoomRecord], room: &'a RoomRecord) -> Vec<(&'a str, &'a str)> {
     let parent = room
@@ -85,6 +126,18 @@ mod tests {
             hex,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn move_key_is_bound_to_user_destination_password_and_time() {
+        let key = super::move_key("s", "ana", "child", "hash", 100);
+        let valid = |id, room, hash, now| super::move_key_matches("s", id, room, hash, &key, now);
+        assert!(valid("ana", "child", "hash", 300099));
+        assert!(!valid("ana", "child", "hash", 300100));
+        assert!(!valid("ana", "child", "hash", 99));
+        assert!(!valid("bob", "child", "hash", 100));
+        assert!(!valid("ana", "parent", "hash", 100));
+        assert!(!valid("ana", "child", "changed", 100));
     }
 
     #[test]

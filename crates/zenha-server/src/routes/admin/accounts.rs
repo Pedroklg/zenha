@@ -1,15 +1,15 @@
 //! Global admin routes for users, room roles (moderators/members), recovery tickets and devices.
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::{Extension, Json};
 use zenha_protocol::{
     AdminUsersResponse, RECOVERY_TICKET_TTL_MS, RecoveryTicketResponse, RoomUsersResponse,
     validate_client_id, validate_room_name,
 };
 
 use crate::secrets::{generate_recovery_code, hash_recovery_code};
-use crate::store::{RoomAccessOutcome, now_unix_ms};
+use crate::store::{RoomAccessOutcome, RoomRole, now_unix_ms};
 
 use super::super::{ApiError, AppState, authenticate_global_admin};
 
@@ -91,28 +91,30 @@ pub(in super::super) async fn admin_unlink_user_devices(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(in super::super) async fn admin_list_room_moderators(
+pub(in super::super) async fn admin_list_room_role(
     State(state): State<AppState>,
     Path(room): Path<String>,
+    Extension(role): Extension<RoomRole>,
     headers: HeaderMap,
 ) -> Result<Json<RoomUsersResponse>, ApiError> {
     authenticate_global_admin(&state, &headers).await?;
     validate_room_name(&room).map_err(|_| ApiError::Invalid("invalid room name"))?;
     let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
     let user_ids = chat
-        .list_room_moderators(room)
+        .list_room_role(role, room)
         .await
         .map_err(|err| {
-            tracing::error!(%err, "listing room moderators failed");
+            tracing::error!(%err, ?role, "listing room role failed");
             ApiError::ChatStoreFailure
         })?
         .ok_or(ApiError::RoomNotFound)?;
     Ok(Json(RoomUsersResponse { user_ids }))
 }
 
-pub(in super::super) async fn admin_add_room_moderator(
+pub(in super::super) async fn admin_add_room_role(
     State(state): State<AppState>,
     Path((room, user_id)): Path<(String, String)>,
+    Extension(role): Extension<RoomRole>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let admin_id = authenticate_global_admin(&state, &headers).await?;
@@ -120,14 +122,14 @@ pub(in super::super) async fn admin_add_room_moderator(
     validate_client_id(&user_id).map_err(|_| ApiError::Invalid("invalid user id"))?;
     let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
     match chat
-        .add_room_moderator(room.clone(), user_id.clone())
+        .add_room_role(role, room.clone(), user_id.clone())
         .await
         .map_err(|err| {
-            tracing::error!(%err, "adding room moderator failed");
+            tracing::error!(%err, ?role, "adding room role failed");
             ApiError::ChatStoreFailure
         })? {
         RoomAccessOutcome::Updated => {
-            tracing::info!(%admin_id, %room, target = %user_id, "admin added room moderator");
+            tracing::info!(%admin_id, ?role, %room, target = %user_id, "admin added room role");
             Ok(StatusCode::NO_CONTENT)
         }
         RoomAccessOutcome::RoomNotFound => Err(ApiError::RoomNotFound),
@@ -135,86 +137,23 @@ pub(in super::super) async fn admin_add_room_moderator(
     }
 }
 
-pub(in super::super) async fn admin_remove_room_moderator(
+pub(in super::super) async fn admin_remove_room_role(
     State(state): State<AppState>,
     Path((room, user_id)): Path<(String, String)>,
+    Extension(role): Extension<RoomRole>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let admin_id = authenticate_global_admin(&state, &headers).await?;
     validate_room_name(&room).map_err(|_| ApiError::Invalid("invalid room name"))?;
     validate_client_id(&user_id).map_err(|_| ApiError::Invalid("invalid user id"))?;
     let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
-    chat.remove_room_moderator(room.clone(), user_id.clone())
+    chat.remove_room_role(role, room.clone(), user_id.clone())
         .await
         .map_err(|err| {
-            tracing::error!(%err, "removing room moderator failed");
+            tracing::error!(%err, ?role, "removing room role failed");
             ApiError::ChatStoreFailure
         })?
         .ok_or(ApiError::RoomNotFound)?;
-    tracing::info!(%admin_id, %room, target = %user_id, "admin removed room moderator");
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub(in super::super) async fn admin_list_room_members(
-    State(state): State<AppState>,
-    Path(room): Path<String>,
-    headers: HeaderMap,
-) -> Result<Json<RoomUsersResponse>, ApiError> {
-    authenticate_global_admin(&state, &headers).await?;
-    validate_room_name(&room).map_err(|_| ApiError::Invalid("invalid room name"))?;
-    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
-    let user_ids = chat
-        .list_room_members(room)
-        .await
-        .map_err(|err| {
-            tracing::error!(%err, "listing room members failed");
-            ApiError::ChatStoreFailure
-        })?
-        .ok_or(ApiError::RoomNotFound)?;
-    Ok(Json(RoomUsersResponse { user_ids }))
-}
-
-pub(in super::super) async fn admin_add_room_member(
-    State(state): State<AppState>,
-    Path((room, user_id)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_global_admin(&state, &headers).await?;
-    validate_room_name(&room).map_err(|_| ApiError::Invalid("invalid room name"))?;
-    validate_client_id(&user_id).map_err(|_| ApiError::Invalid("invalid user id"))?;
-    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
-    match chat
-        .add_room_member(room.clone(), user_id.clone())
-        .await
-        .map_err(|err| {
-            tracing::error!(%err, "adding room member failed");
-            ApiError::ChatStoreFailure
-        })? {
-        RoomAccessOutcome::Updated => {
-            tracing::info!(%admin_id, %room, target = %user_id, "admin added room member");
-            Ok(StatusCode::NO_CONTENT)
-        }
-        RoomAccessOutcome::RoomNotFound => Err(ApiError::RoomNotFound),
-        RoomAccessOutcome::UserNotFound => Err(ApiError::UserNotFound),
-    }
-}
-
-pub(in super::super) async fn admin_remove_room_member(
-    State(state): State<AppState>,
-    Path((room, user_id)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_global_admin(&state, &headers).await?;
-    validate_room_name(&room).map_err(|_| ApiError::Invalid("invalid room name"))?;
-    validate_client_id(&user_id).map_err(|_| ApiError::Invalid("invalid user id"))?;
-    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
-    chat.remove_room_member(room.clone(), user_id.clone())
-        .await
-        .map_err(|err| {
-            tracing::error!(%err, "removing room member failed");
-            ApiError::ChatStoreFailure
-        })?
-        .ok_or(ApiError::RoomNotFound)?;
-    tracing::info!(%admin_id, %room, target = %user_id, "admin removed room member");
+    tracing::info!(%admin_id, ?role, %room, target = %user_id, "admin removed room role");
     Ok(StatusCode::NO_CONTENT)
 }

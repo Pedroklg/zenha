@@ -3,7 +3,7 @@
 use zenha_core::{Cue, RemovalReason};
 use zenha_protocol::{RoomSummary, VoiceState};
 
-use crate::ui_model::{UiCommand, UiEvent};
+use crate::ui_model::{AudioDeviceView, UiCommand, UiEvent};
 
 use super::admin::upsert_admin_room;
 use super::room::{RoomEventOutcome, apply_room_event};
@@ -14,21 +14,7 @@ use super::{
 impl AppState {
     pub fn apply_event(&mut self, event: UiEvent) {
         match event {
-            UiEvent::RoomsUpdated(mut rooms) => {
-                if !matches!(self.screen, Screen::Onboarding) {
-                    for room in &mut rooms {
-                        sort_room_occupants(room);
-                    }
-                    self.rooms = rooms;
-                    self.lobby_error = None;
-                    self.prune_admin_dialog_for_rooms();
-                    if let Some((server, password)) = self.pending_password_save.take() {
-                        self.saved_credential = Some((server.clone(), password.clone()));
-                        self.pending_credential_ops
-                            .push(CredentialOp::Store { server, password });
-                    }
-                }
-            }
+            UiEvent::RoomsUpdated(rooms) => self.on_rooms_updated(rooms),
             UiEvent::RoomsFailed { message } => {
                 if self.room_password.as_ref().is_some_and(|d| d.busy) {
                     self.on_room_unlock_failed(message);
@@ -45,16 +31,7 @@ impl AppState {
             UiEvent::InviteRejected => self.on_invite_rejected(),
             UiEvent::AudioDevicesUpdated {
                 inputs, outputs, ..
-            } => {
-                self.audio.inputs = inputs;
-                self.audio.outputs = outputs;
-                self.audio.loaded = true;
-                self.sync_room_missing_device_notice();
-                if self.audio.devices_refreshing {
-                    self.audio.devices_refreshing = false;
-                    self.audio.devices_refresh_seq = self.audio.devices_refresh_seq.wrapping_add(1);
-                }
-            }
+            } => self.on_audio_devices_updated(inputs, outputs),
             UiEvent::Joined {
                 room,
                 local_identity,
@@ -114,30 +91,7 @@ impl AppState {
                 active,
                 is_admin,
                 moderated_rooms,
-            } => {
-                if active {
-                    self.admin.active = true;
-                    self.admin.is_global_admin = is_admin;
-                    self.admin.moderated_rooms = moderated_rooms;
-                    self.admin.logging_in = false;
-                    self.admin.error = None;
-                    if self.audio.open && is_admin {
-                        if let Some(command) = self.request_webhooks() {
-                            self.pending_commands.push(command);
-                        }
-                        if self.admin.tab == AdminTab::People
-                            && let Some(command) = self.request_admin_users(false)
-                        {
-                            self.pending_commands.push(command);
-                        }
-                    }
-                } else {
-                    self.admin.reset();
-                }
-                if !matches!(self.screen, Screen::Onboarding) {
-                    self.pending_commands.push(UiCommand::RefreshRooms);
-                }
-            }
+            } => self.on_admin_changed(active, is_admin, moderated_rooms),
             UiEvent::AdminRoomCreated(room) | UiEvent::AdminRoomUpdated(room) => {
                 if !matches!(self.screen, Screen::Onboarding) {
                     upsert_admin_room(&mut self.rooms, room);
@@ -149,24 +103,7 @@ impl AppState {
                     self.prune_admin_dialog_for_rooms();
                 }
             }
-            UiEvent::AdminInviteRotated => {
-                let code = std::mem::take(&mut self.admin.new_invite_input);
-                if !code.is_empty() {
-                    self.active_password = code.clone();
-                    if !self.form.invite_code.is_empty() {
-                        self.form.invite_code = code.clone();
-                    }
-                    if let Some((server, _)) = self.saved_credential.take() {
-                        self.saved_credential = Some((server.clone(), code.clone()));
-                        self.pending_credential_ops.push(CredentialOp::Store {
-                            server,
-                            password: code,
-                        });
-                    }
-                }
-                self.admin
-                    .set_notice("Código de convite atualizado.".to_owned());
-            }
+            UiEvent::AdminInviteRotated => self.on_admin_invite_rotated(),
             UiEvent::AdminWebhooks(webhooks) => self.on_webhooks_listed(webhooks),
             UiEvent::AdminWebhookCreated(created) => self.on_webhook_created(created),
             UiEvent::AdminWebhookDeleted { id } => self.on_webhook_deleted(&id),
@@ -192,79 +129,162 @@ impl AppState {
             UiEvent::AdminStoppedScreenShare => {
                 self.set_chat_notice("Um admin parou sua transmissão".to_owned());
             }
-            UiEvent::MovedByAdmin { to_room } => {
-                let title = room_display_title(&self.rooms, &to_room).to_owned();
-                let message = format!("Um admin moveu você para {title}");
-                self.pending_move_notice = Some(message.clone());
-                self.set_chat_notice(message);
-                if matches!(
-                    &self.admin.dialog,
-                    Some(AdminDialog::KickParticipant { .. })
-                ) {
-                    self.admin.dialog = None;
-                }
-            }
-            UiEvent::RemovedFromRoom { reason } => {
-                self.pending_move_notice = None;
-                if !matches!(self.screen, Screen::Onboarding | Screen::Lobby) {
-                    self.leave_to_lobby();
-                }
-                if !matches!(self.screen, Screen::Onboarding) {
-                    let message = match reason {
-                        RemovalReason::Kicked => "Você foi removido da sala".to_owned(),
-                        RemovalReason::RoomDeleted => "A sala foi apagada".to_owned(),
-                    };
-                    self.lobby_notice = Some(message);
-                }
-            }
-            UiEvent::AdminFailed { message } => {
-                self.admin.logging_in = false;
-                self.admin.webhooks.creating = false;
-                self.admin.people.loading = false;
-                self.admin.set_error(message.clone());
-                if !self.audio.open {
-                    match &mut self.screen {
-                        Screen::InRoom(room) => room.chat.set_notice(message),
-                        Screen::Lobby | Screen::Connecting { .. } => {
-                            self.lobby_notice = Some(message);
-                        }
-                        Screen::Onboarding => {}
-                    }
-                }
-            }
+            UiEvent::MovedByAdmin { to_room } => self.on_moved_by_admin(&to_room),
+            UiEvent::RemovedFromRoom { reason } => self.on_removed_from_room(reason),
+            UiEvent::AdminFailed { message } => self.on_admin_failed(message),
             UiEvent::CommandFailed { message } => {
                 self.route_banner_error(message);
             }
-            other => {
-                if let UiEvent::ParticipantLeft { ref identity } = other
-                    && matches!(
-                        &self.admin.dialog,
-                        Some(AdminDialog::KickParticipant { identity: target, .. })
-                            if target == identity
-                    )
-                {
-                    self.admin.dialog = None;
+            other => self.on_room_event(other),
+        }
+    }
+
+    fn on_rooms_updated(&mut self, mut rooms: Vec<RoomSummary>) {
+        if !matches!(self.screen, Screen::Onboarding) {
+            for room in &mut rooms {
+                sort_room_occupants(room);
+            }
+            self.rooms = rooms;
+            self.lobby_error = None;
+            self.prune_admin_dialog_for_rooms();
+            if let Some((server, password)) = self.pending_password_save.take() {
+                self.saved_credential = Some((server.clone(), password.clone()));
+                self.pending_credential_ops
+                    .push(CredentialOp::Store { server, password });
+            }
+        }
+    }
+
+    fn on_audio_devices_updated(
+        &mut self,
+        inputs: Vec<AudioDeviceView>,
+        outputs: Vec<AudioDeviceView>,
+    ) {
+        self.audio.inputs = inputs;
+        self.audio.outputs = outputs;
+        self.audio.loaded = true;
+        self.sync_room_missing_device_notice();
+        if self.audio.devices_refreshing {
+            self.audio.devices_refreshing = false;
+            self.audio.devices_refresh_seq = self.audio.devices_refresh_seq.wrapping_add(1);
+        }
+    }
+
+    fn on_admin_changed(&mut self, active: bool, is_admin: bool, moderated_rooms: Vec<String>) {
+        if active {
+            self.admin.active = true;
+            self.admin.is_global_admin = is_admin;
+            self.admin.moderated_rooms = moderated_rooms;
+            self.admin.logging_in = false;
+            self.admin.error = None;
+            if self.audio.open && is_admin {
+                if let Some(command) = self.request_webhooks() {
+                    self.pending_commands.push(command);
                 }
-                let window_focused = self.window_focused;
-                let outcome = if let Screen::InRoom(state) = &mut self.screen {
-                    apply_room_event(state, other, window_focused)
-                } else {
-                    RoomEventOutcome::default()
-                };
-                if let Some(summary) = outcome.gc_summary {
-                    self.pending_gc_notifications.push(summary);
-                }
-                if let Some(cue) = outcome.cue
-                    && let Some(cmd) = self.room_cue(cue)
+                if self.admin.tab == AdminTab::People
+                    && let Some(command) = self.request_admin_users(false)
                 {
-                    if cue == Cue::ConnectionLost
-                        && let Screen::InRoom(state) = &mut self.screen
-                    {
-                        state.connection_lost_cued = true;
-                    }
-                    self.pending_commands.push(cmd);
+                    self.pending_commands.push(command);
                 }
             }
+        } else {
+            self.admin.reset();
+        }
+        if !matches!(self.screen, Screen::Onboarding) {
+            self.pending_commands.push(UiCommand::RefreshRooms);
+        }
+    }
+
+    fn on_admin_invite_rotated(&mut self) {
+        let code = std::mem::take(&mut self.admin.new_invite_input);
+        if !code.is_empty() {
+            self.active_password = code.clone();
+            if !self.form.invite_code.is_empty() {
+                self.form.invite_code = code.clone();
+            }
+            if let Some((server, _)) = self.saved_credential.take() {
+                self.saved_credential = Some((server.clone(), code.clone()));
+                self.pending_credential_ops.push(CredentialOp::Store {
+                    server,
+                    password: code,
+                });
+            }
+        }
+        self.admin
+            .set_notice("Código de convite atualizado.".to_owned());
+    }
+
+    fn on_moved_by_admin(&mut self, to_room: &str) {
+        let title = room_display_title(&self.rooms, to_room).to_owned();
+        let message = format!("Um admin moveu você para {title}");
+        self.pending_move_notice = Some(message.clone());
+        self.set_chat_notice(message);
+        if matches!(
+            &self.admin.dialog,
+            Some(AdminDialog::KickParticipant { .. })
+        ) {
+            self.admin.dialog = None;
+        }
+    }
+
+    fn on_removed_from_room(&mut self, reason: RemovalReason) {
+        self.pending_move_notice = None;
+        if !matches!(self.screen, Screen::Onboarding | Screen::Lobby) {
+            self.leave_to_lobby();
+        }
+        if !matches!(self.screen, Screen::Onboarding) {
+            let message = match reason {
+                RemovalReason::Kicked => "Você foi removido da sala".to_owned(),
+                RemovalReason::RoomDeleted => "A sala foi apagada".to_owned(),
+            };
+            self.lobby_notice = Some(message);
+        }
+    }
+
+    fn on_admin_failed(&mut self, message: String) {
+        self.admin.logging_in = false;
+        self.admin.webhooks.creating = false;
+        self.admin.people.loading = false;
+        self.admin.set_error(message.clone());
+        if !self.audio.open {
+            match &mut self.screen {
+                Screen::InRoom(room) => room.chat.set_notice(message),
+                Screen::Lobby | Screen::Connecting { .. } => {
+                    self.lobby_notice = Some(message);
+                }
+                Screen::Onboarding => {}
+            }
+        }
+    }
+
+    fn on_room_event(&mut self, other: UiEvent) {
+        if let UiEvent::ParticipantLeft { ref identity } = other
+            && matches!(
+                &self.admin.dialog,
+                Some(AdminDialog::KickParticipant { identity: target, .. })
+                    if target == identity
+            )
+        {
+            self.admin.dialog = None;
+        }
+        let window_focused = self.window_focused;
+        let outcome = if let Screen::InRoom(state) = &mut self.screen {
+            apply_room_event(state, other, window_focused)
+        } else {
+            RoomEventOutcome::default()
+        };
+        if let Some(summary) = outcome.gc_summary {
+            self.pending_gc_notifications.push(summary);
+        }
+        if let Some(cue) = outcome.cue
+            && let Some(cmd) = self.room_cue(cue)
+        {
+            if cue == Cue::ConnectionLost
+                && let Screen::InRoom(state) = &mut self.screen
+            {
+                state.connection_lost_cued = true;
+            }
+            self.pending_commands.push(cmd);
         }
     }
 

@@ -226,6 +226,19 @@ pub(super) async fn read_error_message(response: reqwest::Response) -> Option<St
         .map(|err| err.error)
 }
 
+pub(super) async fn send_account_request<T: serde::de::DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+    status_error: fn(StatusCode, Option<&str>) -> SessionError,
+) -> Result<T, SessionError> {
+    let response = request.send().await.map_err(|err| transport_error(&err))?;
+    let status = response.status();
+    if !status.is_success() {
+        let message = read_error_message(response).await;
+        return Err(status_error(status, message.as_deref()));
+    }
+    response.json().await.map_err(|err| transport_error(&err))
+}
+
 pub(super) async fn send_admin_request(
     request: reqwest::RequestBuilder,
     is_login: bool,

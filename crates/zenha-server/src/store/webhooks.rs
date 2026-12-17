@@ -102,11 +102,7 @@ impl ChatStore {
         post_json: String,
     ) -> Result<bool, ChatStoreError> {
         self.with_conn(move |conn| {
-            let cutoff = post.sent_at_unix_ms.saturating_sub(WEBHOOK_POST_TTL_MS);
-            conn.execute(
-                "DELETE FROM webhook_posts WHERE created_at_unix_ms < ?1",
-                params![to_sql_ms(cutoff)],
-            )?;
+            prune_posts(conn, post.sent_at_unix_ms)?;
             if let Some(url) = post.embeds.first().and_then(|embed| embed.url.as_deref()) {
                 let last_url: Option<Option<String>> = conn
                     .query_row(
@@ -120,18 +116,7 @@ impl ChatStore {
                     return Ok(false);
                 }
             }
-            conn.execute(
-                "INSERT OR IGNORE INTO webhook_posts (id, room, webhook_id, post_json, created_at_unix_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    post.id,
-                    room,
-                    webhook_id,
-                    post_json,
-                    to_sql_ms(post.sent_at_unix_ms)
-                ],
-            )?;
-            Ok(true)
+            insert_post(conn, &room, &webhook_id, &post, &post_json)
         })
         .await
     }
@@ -147,11 +132,7 @@ impl ChatStore {
         post_json: String,
     ) -> Result<bool, ChatStoreError> {
         self.with_conn(move |conn| {
-            let cutoff = post.sent_at_unix_ms.saturating_sub(WEBHOOK_POST_TTL_MS);
-            conn.execute(
-                "DELETE FROM webhook_posts WHERE created_at_unix_ms < ?1",
-                params![to_sql_ms(cutoff)],
-            )?;
+            prune_posts(conn, post.sent_at_unix_ms)?;
             if let Some(key) = webhook_post_dedup_key(&post) {
                 let window_start = post
                     .sent_at_unix_ms
@@ -171,18 +152,7 @@ impl ChatStore {
                     }
                 }
             }
-            conn.execute(
-                "INSERT OR IGNORE INTO webhook_posts (id, room, webhook_id, post_json, created_at_unix_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    post.id,
-                    room,
-                    webhook_id,
-                    post_json,
-                    to_sql_ms(post.sent_at_unix_ms)
-                ],
-            )?;
-            Ok(true)
+            insert_post(conn, &room, &webhook_id, &post, &post_json)
         })
         .await
     }
@@ -223,6 +193,36 @@ impl ChatStore {
 
 fn to_sql_ms(ms: u64) -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX)
+}
+
+fn prune_posts(conn: &Connection, now: u64) -> Result<(), ChatStoreError> {
+    let cutoff = now.saturating_sub(WEBHOOK_POST_TTL_MS);
+    conn.execute(
+        "DELETE FROM webhook_posts WHERE created_at_unix_ms < ?1",
+        params![to_sql_ms(cutoff)],
+    )?;
+    Ok(())
+}
+
+fn insert_post(
+    conn: &Connection,
+    room: &str,
+    webhook_id: &str,
+    post: &WebhookPost,
+    post_json: &str,
+) -> Result<bool, ChatStoreError> {
+    let inserted = conn.execute(
+        "INSERT OR IGNORE INTO webhook_posts (id, room, webhook_id, post_json, created_at_unix_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            post.id,
+            room,
+            webhook_id,
+            post_json,
+            to_sql_ms(post.sent_at_unix_ms)
+        ],
+    )?;
+    Ok(inserted != 0)
 }
 
 fn create_webhook_sync(

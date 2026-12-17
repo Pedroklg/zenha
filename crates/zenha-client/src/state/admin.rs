@@ -13,22 +13,6 @@ use super::webhooks::WebhooksState;
 use super::{AppState, Screen};
 use crate::ui_model::UiCommand;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ModerationScope {
-    pub is_global_admin: bool,
-    pub moderated_rooms: Vec<String>,
-}
-
-impl ModerationScope {
-    pub fn can_manage_server(&self) -> bool {
-        self.is_global_admin
-    }
-
-    pub fn can_moderate_room(&self, room: &str) -> bool {
-        self.is_global_admin || self.moderated_rooms.iter().any(|r| r == room)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AdminTab {
     #[default]
@@ -55,6 +39,25 @@ pub struct PeopleState {
 }
 
 impl PeopleState {
+    fn update_rooms(
+        &mut self,
+        user_id: &str,
+        room: &str,
+        add: bool,
+        select: fn(&mut AdminUser) -> &mut Vec<String>,
+    ) {
+        let Some(user) = self.users.iter_mut().find(|u| u.user_id == user_id) else {
+            return;
+        };
+        let rooms = select(user);
+        if !add {
+            rooms.retain(|r| r != room);
+        } else if !rooms.iter().any(|r| r == room) {
+            rooms.push(room.to_owned());
+            rooms.sort();
+        }
+    }
+
     pub(super) fn close_session(&mut self) {
         self.requested = false;
         self.loading = false;
@@ -127,17 +130,6 @@ impl AdminState {
 
     pub fn can_moderate_room(&self, room: &str) -> bool {
         self.active && (self.is_global_admin || self.moderated_rooms.iter().any(|r| r == room))
-    }
-
-    pub fn scope(&self) -> ModerationScope {
-        if self.active {
-            ModerationScope {
-                is_global_admin: self.is_global_admin,
-                moderated_rooms: self.moderated_rooms.clone(),
-            }
-        } else {
-            ModerationScope::default()
-        }
     }
 
     pub(super) fn set_error(&mut self, message: String) {
@@ -216,41 +208,15 @@ impl AppState {
     }
 
     pub(super) fn on_admin_room_moderator_changed(&mut self, room: &str, user_id: &str, add: bool) {
-        if let Some(user) = self
-            .admin
+        self.admin
             .people
-            .users
-            .iter_mut()
-            .find(|u| u.user_id == user_id)
-        {
-            if add {
-                if !user.moderated_rooms.iter().any(|r| r == room) {
-                    user.moderated_rooms.push(room.to_owned());
-                    user.moderated_rooms.sort();
-                }
-            } else {
-                user.moderated_rooms.retain(|r| r != room);
-            }
-        }
+            .update_rooms(user_id, room, add, |user| &mut user.moderated_rooms);
     }
 
     pub(super) fn on_admin_room_member_changed(&mut self, room: &str, user_id: &str, add: bool) {
-        if let Some(user) = self
-            .admin
+        self.admin
             .people
-            .users
-            .iter_mut()
-            .find(|u| u.user_id == user_id)
-        {
-            if add {
-                if !user.member_rooms.iter().any(|r| r == room) {
-                    user.member_rooms.push(room.to_owned());
-                    user.member_rooms.sort();
-                }
-            } else {
-                user.member_rooms.retain(|r| r != room);
-            }
-        }
+            .update_rooms(user_id, room, add, |user| &mut user.member_rooms);
     }
 
     pub(super) fn on_admin_recovery_ticket_created(
@@ -1563,6 +1529,18 @@ mod tests {
             state.admin.people.users[0].member_rooms,
             vec!["vip".to_owned()]
         );
+
+        state.apply_event(UiEvent::AdminRoomMemberAdded {
+            room: "vip".to_owned(),
+            user_id: "u-ana".to_owned(),
+        });
+        assert_eq!(state.admin.people.users[0].member_rooms, ["vip"]);
+        state.apply_event(UiEvent::AdminRoomModeratorRemoved {
+            room: "geral".to_owned(),
+            user_id: "u-ana".to_owned(),
+        });
+        assert!(state.admin.people.users[0].moderated_rooms.is_empty());
+        assert_eq!(state.admin.people.users[0].member_rooms, ["vip"]);
 
         assert_eq!(
             state.handle_action(UserAction::CreateRecoveryTicket("u-ana".to_owned())),

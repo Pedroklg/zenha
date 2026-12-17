@@ -17,7 +17,7 @@ use zenha_protocol::{
 };
 
 use crate::directory::ModerationError;
-use crate::room_access::{lock_owners, room_key};
+use crate::room_access::{lock_owners, move_key};
 use crate::store::{
     CreateRoomOutcome, DeleteRoomCheck, DeleteRoomOutcome, RoomUpdate, UpdateRoomOutcome,
 };
@@ -449,9 +449,15 @@ pub(super) async fn admin_move_participant(
         .ok_or(ApiError::RoomNotFound)?;
     let owners = lock_owners(&rooms, target);
     let unlock = if actor.is_global_admin() {
-        owners.first().map(|(owner, hash)| UnlockRoomResponse {
-            room: (*owner).to_owned(),
-            room_key: room_key(&state.config.livekit_api_secret, owner, hash),
+        owners.first().map(|(_, hash)| UnlockRoomResponse {
+            room: target.id.clone(),
+            room_key: move_key(
+                &state.config.livekit_api_secret,
+                &identity,
+                &target.id,
+                hash,
+                crate::store::now_unix_ms(),
+            ),
         })
     } else {
         if !owners.is_empty() {
@@ -618,9 +624,8 @@ mod accounts;
 mod webhooks;
 
 pub(super) use self::accounts::{
-    admin_add_room_member, admin_add_room_moderator, admin_create_recovery_ticket,
-    admin_list_room_members, admin_list_room_moderators, admin_list_users,
-    admin_remove_room_member, admin_remove_room_moderator, admin_unlink_user_devices,
+    admin_add_room_role, admin_create_recovery_ticket, admin_list_room_role, admin_list_users,
+    admin_remove_room_role, admin_unlink_user_devices,
 };
 pub(super) use self::webhooks::{admin_create_webhook, admin_delete_webhook, admin_list_webhooks};
 

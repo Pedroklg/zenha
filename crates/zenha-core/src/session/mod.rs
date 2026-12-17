@@ -59,6 +59,7 @@ struct Session {
     avatar_downloads: HashSet<(String, String)>,
     rooms_tx: UnboundedSender<Result<Vec<RoomSummary>, SessionError>>,
     room_parents: HashMap<String, String>,
+    move_key: Option<(String, String)>,
     accounts_unsupported: bool,
     account_already_claimed: bool,
     auto_admin_checked: bool,
@@ -99,6 +100,7 @@ pub(crate) async fn run(
         avatar_downloads: HashSet::new(),
         rooms_tx,
         room_parents: HashMap::new(),
+        move_key: None,
         accounts_unsupported: false,
         account_already_claimed: false,
         auto_admin_checked: false,
@@ -133,9 +135,13 @@ impl Session {
 
     async fn on_command(&mut self, command: Command) {
         match command {
-            Command::Join { room } => self.join(room).await,
+            Command::Join { room } => {
+                self.move_key = None;
+                self.join(room).await;
+            }
             Command::UnlockRoom { room, password } => self.unlock_room(room, password).await,
             Command::Leave => {
+                self.move_key = None;
                 if self.teardown().await {
                     self.emit(Event::Left);
                 }

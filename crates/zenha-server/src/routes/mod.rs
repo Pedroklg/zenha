@@ -32,7 +32,7 @@ use zenha_protocol::{
 
 use crate::config::Config;
 use crate::directory::{OccupantsCache, RoomDirectory, RoomModerator};
-use crate::store::{ChatStore, RoomRecord};
+use crate::store::{ChatStore, RoomRecord, RoomRole};
 use crate::token::{Claims, verify_token};
 
 const MAX_LIVEKIT_WEBHOOK_BODY_BYTES: usize = 256 * 1024;
@@ -196,19 +196,23 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/admin/rooms/{room}/moderators",
-            get(admin::admin_list_room_moderators),
+            get(admin::admin_list_room_role).layer(axum::Extension(RoomRole::Moderator)),
         )
         .route(
             "/admin/rooms/{room}/moderators/{user_id}",
-            put(admin::admin_add_room_moderator).delete(admin::admin_remove_room_moderator),
+            put(admin::admin_add_room_role)
+                .delete(admin::admin_remove_room_role)
+                .layer(axum::Extension(RoomRole::Moderator)),
         )
         .route(
             "/admin/rooms/{room}/members",
-            get(admin::admin_list_room_members),
+            get(admin::admin_list_room_role).layer(axum::Extension(RoomRole::Member)),
         )
         .route(
             "/admin/rooms/{room}/members/{user_id}",
-            put(admin::admin_add_room_member).delete(admin::admin_remove_room_member),
+            put(admin::admin_add_room_role)
+                .delete(admin::admin_remove_room_role)
+                .layer(axum::Extension(RoomRole::Member)),
         )
         .route(
             "/hooks/{id}/{token}",

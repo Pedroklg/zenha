@@ -9,7 +9,7 @@ use zenha_protocol::{RoomSummary, VoiceState};
 
 use crate::icons;
 use crate::state::{
-    LocalShare, ModerationScope, ShareState, UserAction, participant_volume_for, sidebar_order,
+    AdminState, LocalShare, ShareState, UserAction, participant_volume_for, sidebar_order,
 };
 use crate::theme;
 use crate::ui_model::ParticipantView;
@@ -59,7 +59,7 @@ pub(super) struct RoomsListView<'a> {
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
     pub(super) rooms_error: Option<&'a str>,
-    pub(super) moderation: &'a ModerationScope,
+    pub(super) moderation: &'a AdminState,
 }
 
 pub(super) fn rooms_list(
@@ -114,7 +114,7 @@ pub(super) fn rooms_list(
                     };
                     actions.push(action);
                 }
-                if view.moderation.can_manage_server() {
+                if view.moderation.is_global_admin() {
                     row_resp.context_menu(|ui| {
                         if ui.button("Editar").clicked() {
                             actions.push(UserAction::OpenEditRoom(summary.name.clone()));
@@ -684,7 +684,7 @@ mod tests {
             participants: Vec<ParticipantView>,
             volumes: BTreeMap<String, u16>,
             rooms: Vec<RoomSummary>,
-            moderation: ModerationScope,
+            moderation: AdminState,
             actions: Vec<UserAction>,
         }
 
@@ -750,9 +750,10 @@ mod tests {
                     ],
                     volumes: BTreeMap::new(),
                     rooms,
-                    moderation: ModerationScope {
+                    moderation: AdminState {
                         is_global_admin: true,
-                        moderated_rooms: Vec::new(),
+                        active: true,
+                        ..AdminState::default()
                     },
                     actions: Vec::new(),
                 },
@@ -834,16 +835,17 @@ mod tests {
         assert!(harness.query_by_label("Desligar microfone dele").is_some());
 
         // Non-admin does not open menu in another room.
-        harness.state_mut().moderation = ModerationScope::default();
+        harness.state_mut().moderation = AdminState::default();
         harness.run_steps(2);
         harness.get_by_label("Carla").click_secondary();
         harness.run_steps(4);
         assert!(!is_participant_menu_open(&harness.ctx, "id-carla"));
 
         // Admin in Lobby (no current room) can still open menu on Carla, and never on self.
-        harness.state_mut().moderation = ModerationScope {
+        harness.state_mut().moderation = AdminState {
             is_global_admin: true,
-            moderated_rooms: Vec::new(),
+            active: true,
+            ..AdminState::default()
         };
         harness.state_mut().current_room = None;
         harness.state_mut().participants.clear();
@@ -864,7 +866,7 @@ mod tests {
         struct ModHarness {
             rooms: Vec<RoomSummary>,
             volumes: BTreeMap<String, u16>,
-            moderation: ModerationScope,
+            moderation: AdminState,
             actions: Vec<UserAction>,
         }
 
@@ -912,9 +914,11 @@ mod tests {
                 ModHarness {
                     rooms,
                     volumes: BTreeMap::new(),
-                    moderation: ModerationScope {
+                    moderation: AdminState {
                         is_global_admin: false,
                         moderated_rooms: vec!["geral".to_owned()],
+                        active: true,
+                        ..AdminState::default()
                     },
                     actions: Vec::new(),
                 },

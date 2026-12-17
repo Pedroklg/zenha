@@ -11,7 +11,7 @@ use zenha_protocol::RoomSummary;
 use super::room::{FOOTER_HEIGHT, HEADER_HEIGHT};
 use crate::icons;
 use crate::state::{
-    ConnectionStatus, LocalShare, ModerationScope, ShareState, UpdateBanner, UserAction,
+    AdminState, ConnectionStatus, LocalShare, ShareState, UpdateBanner, UserAction,
     room_display_title,
 };
 use crate::theme;
@@ -53,7 +53,7 @@ pub(super) struct SidebarArgs<'a> {
     pub(super) rooms_error: Option<&'a str>,
     pub(super) server_host: &'a str,
     pub(super) update_banner: Option<&'a UpdateBanner>,
-    pub(super) moderation: &'a ModerationScope,
+    pub(super) moderation: &'a AdminState,
 }
 
 pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Vec<UserAction>) {
@@ -90,7 +90,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                         fonts.row_height(&brand_font) + fonts.row_height(&subtitle_font)
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if args.moderation.can_manage_server()
+                        if args.moderation.is_global_admin()
                             && icons::icon_button(ui, 28.0, icons::plus, false, "Criar sala")
                                 .clicked()
                         {

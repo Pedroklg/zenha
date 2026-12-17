@@ -19,7 +19,7 @@ use super::share::VideoRenderer;
 use super::sidebar::{SidebarArgs, SidebarUser, sidebar};
 use crate::chat_images::ChatImages;
 use crate::state::{
-    AccountState, LobbyVoiceState, ModerationScope, RoomState, UpdateBanner, UserAction,
+    AccountState, AdminState, LobbyVoiceState, RoomState, UpdateBanner, UserAction,
 };
 use crate::theme;
 use crate::ui_model::ParticipantView;
@@ -87,7 +87,7 @@ pub fn show(
     participant_volumes: &BTreeMap<String, u16>,
     ptt_hint: Option<&str>,
     update_banner: Option<&UpdateBanner>,
-    moderation: &ModerationScope,
+    moderation: &AdminState,
     account: &mut AccountState,
 ) -> Vec<UserAction> {
     let mut actions = Vec::new();
@@ -221,7 +221,7 @@ pub fn show_lobby(
     error: Option<&str>,
     notice: Option<&str>,
     update_banner: Option<&UpdateBanner>,
-    moderation: &ModerationScope,
+    moderation: &AdminState,
     account: &mut AccountState,
 ) -> Vec<UserAction> {
     let mut actions = Vec::new();

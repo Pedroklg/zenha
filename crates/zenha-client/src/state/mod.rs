@@ -26,8 +26,7 @@ use zenha_protocol::RoomSummary;
 
 pub use account::{AccountState, RecoveryCodeDialog, recovery_prompt_message};
 pub use admin::{
-    AdminDialog, AdminState, AdminTab, CreatedTicketNotice, ModerationScope, invite_code_error,
-    parent_options,
+    AdminDialog, AdminState, AdminTab, CreatedTicketNotice, invite_code_error, parent_options,
 };
 pub use audio::{
     AudioState, DEFAULT_DEVICE_LABEL, DEFAULT_PARTICIPANT_VOLUME, FULL_VOLUME, HotkeyState,
@@ -135,7 +134,7 @@ pub struct AppState {
     room_keys: RoomKeys,
     window_geometry: Option<WindowGeometry>,
     avatar_cache_dir: Option<PathBuf>,
-    client_id: String,
+    pub(crate) client_id: String,
     last_room: String,
     saved_credential: Option<(String, String)>,
     device_secrets: std::collections::HashMap<String, String>,

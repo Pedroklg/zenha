@@ -128,6 +128,23 @@ mod tests {
     use super::super::test_support::{config, harness, harness_with};
 
     #[tokio::test(start_paused = true)]
+    async fn first_private_room_unlock_uses_the_new_device() {
+        let mut h = harness();
+        h.tokens.enable_accounts();
+        h.tokens.lock_room("vip", "vip", "senha", "chave-vip");
+        h.send(Command::UnlockRoom {
+            room: "vip".into(),
+            password: "senha".into(),
+        });
+        assert!(matches!(h.next().await, Event::AccountReady { .. }));
+        assert!(matches!(h.next().await, Event::RoomUnlocked { .. }));
+        assert_eq!(
+            h.tokens.unlock_calls()[0].1.device_secret.as_deref(),
+            Some("fake-device-secret-1")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn first_connection_registers_emits_account_ready_and_sends_secret_everywhere() {
         let mut h = harness();
         h.tokens.enable_accounts();

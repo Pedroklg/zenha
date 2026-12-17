@@ -211,66 +211,35 @@ impl TokenClient for HttpTokenClient {
         &self,
         request: RegisterAccountRequest,
     ) -> Result<AccountResponse, SessionError> {
-        let response = self
-            .http
-            .post(self.url("/account/register"))
-            .json(&request)
-            .send()
-            .await
-            .map_err(|err| transport_error(&err))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body_error = read_error_message(response).await;
-            return Err(register_account_error(status, body_error.as_deref()));
-        }
-        response
-            .json::<AccountResponse>()
-            .await
-            .map_err(|err| transport_error(&err))
+        errors::send_account_request(
+            self.http.post(self.url("/account/register")).json(&request),
+            register_account_error,
+        )
+        .await
     }
 
     async fn recover_account(
         &self,
         request: RecoverAccountRequest,
     ) -> Result<AccountResponse, SessionError> {
-        let response = self
-            .http
-            .post(self.url("/account/recover"))
-            .json(&request)
-            .send()
-            .await
-            .map_err(|err| transport_error(&err))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body_error = read_error_message(response).await;
-            return Err(recover_account_error(status, body_error.as_deref()));
-        }
-        response
-            .json::<AccountResponse>()
-            .await
-            .map_err(|err| transport_error(&err))
+        errors::send_account_request(
+            self.http.post(self.url("/account/recover")).json(&request),
+            recover_account_error,
+        )
+        .await
     }
 
     async fn rotate_recovery_code(
         &self,
         request: RotateRecoveryCodeRequest,
     ) -> Result<RecoveryCodeResponse, SessionError> {
-        let response = self
-            .http
-            .post(self.url("/account/recovery-code"))
-            .json(&request)
-            .send()
-            .await
-            .map_err(|err| transport_error(&err))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body_error = read_error_message(response).await;
-            return Err(rotate_recovery_code_error(status, body_error.as_deref()));
-        }
-        response
-            .json::<RecoveryCodeResponse>()
-            .await
-            .map_err(|err| transport_error(&err))
+        errors::send_account_request(
+            self.http
+                .post(self.url("/account/recovery-code"))
+                .json(&request),
+            rotate_recovery_code_error,
+        )
+        .await
     }
 
     async fn fetch_token(&self, request: TokenRequest) -> Result<TokenResponse, SessionError> {

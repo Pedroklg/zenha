@@ -1,0 +1,155 @@
+//! Display name, avatar and account recovery controls.
+
+use super::*;
+use zenha_protocol::MAX_RECOVERY_CODE_INPUT_LEN;
+
+const AVATAR_PREVIEW_SIZE: f32 = 48.0;
+
+pub(super) fn profile_tab(
+    ui: &mut egui::Ui,
+    view: &mut SettingsView<'_>,
+    actions: &mut Vec<UserAction>,
+) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Nome:").color(theme::TEXT_SECONDARY));
+        let response = ui.add(egui::TextEdit::singleline(view.name_draft).desired_width(200.0));
+        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let save = ui.add_enabled(view.can_save_name, egui::Button::new("Salvar nome"));
+        if view.can_save_name && (save.clicked() || enter) {
+            actions.push(UserAction::SaveDisplayName);
+        }
+    });
+    if let Some(error) = &view.name_error {
+        ui.small(RichText::new(error).color(theme::ERROR));
+    }
+    ui.add_space(ROW_GAP);
+    avatar_row(ui, view, actions);
+    account_section(
+        ui,
+        view.can_admin,
+        view.has_device_secret,
+        view.account,
+        actions,
+    );
+}
+
+fn account_section(
+    ui: &mut egui::Ui,
+    can_use: bool,
+    has_device_secret: bool,
+    account: &mut AccountState,
+    actions: &mut Vec<UserAction>,
+) {
+    section_heading(ui, "Conta", true);
+    if !can_use {
+        ui.weak("Entre em um servidor para gerenciar sua conta.");
+        return;
+    }
+    let status = if has_device_secret {
+        "Este PC está vinculado à sua conta."
+    } else {
+        "Este PC ainda não está vinculado a uma conta."
+    };
+    ui.label(RichText::new(status).color(theme::TEXT_SECONDARY));
+    ui.add_space(ROW_GAP);
+
+    ui.label("Usar código de recuperação");
+    ui.add_space(CONTROL_GAP);
+    let rec_resp = ui.add_enabled(
+        !account.busy,
+        egui::TextEdit::singleline(&mut account.recovery_input)
+            .char_limit(MAX_RECOVERY_CODE_INPUT_LEN)
+            .desired_width(COMBO_WIDTH)
+            .hint_text("XXXXX-XXXXX-XXXXX-XXXXX"),
+    );
+    let enter = rec_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    ui.add_space(CONTROL_GAP);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = ROW_GAP;
+        let can_submit = !account.busy && !account.recovery_input.trim().is_empty();
+        if ui
+            .add_enabled(can_submit, egui::Button::new("Usar código de recuperação"))
+            .clicked()
+            || (can_submit && enter)
+        {
+            actions.push(UserAction::SubmitRecoveryCode);
+        }
+        if account.busy {
+            ui.spinner();
+        }
+    });
+
+    ui.add_space(GROUP_GAP);
+    let rotate_btn = ui.add_enabled(
+        has_device_secret && !account.busy,
+        egui::Button::new("Gerar novo código"),
+    );
+    if rotate_btn.clicked() {
+        actions.push(UserAction::RequestRotateRecoveryCode);
+    }
+    ui.add_space(CONTROL_GAP);
+    ui.small(
+        RichText::new("Ao gerar um novo código, o anterior deixa de valer imediatamente.")
+            .color(theme::TEXT_WEAK),
+    );
+
+    let message = match (&account.error, &account.notice) {
+        (Some(error), _) => Some((theme::ERROR, error)),
+        (None, Some(notice)) => Some((theme::ACCENT_TEXT, notice)),
+        (None, None) => None,
+    };
+    if let Some((color, text)) = message {
+        ui.add_space(ROW_GAP);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = ROW_GAP;
+            if ui.small_button("Fechar").clicked() {
+                actions.push(UserAction::DismissAccountNotice);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+            });
+        });
+    }
+}
+
+fn can_remove_avatar(version: Option<&str>) -> bool {
+    version.is_some()
+}
+
+fn avatar_row(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<UserAction>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = ROW_GAP;
+        ui.label(RichText::new("Foto:").color(theme::TEXT_SECONDARY));
+        theme::avatar(
+            ui,
+            AVATAR_PREVIEW_SIZE,
+            view.avatar_identity,
+            view.name_draft.as_str(),
+            view.avatar_version,
+        );
+        if ui.button("Escolher foto").clicked() {
+            actions.push(UserAction::PickAvatar);
+        }
+        let remove = ui.add_enabled(
+            can_remove_avatar(view.avatar_version),
+            egui::Button::new("Remover foto"),
+        );
+        if remove.clicked() {
+            actions.push(UserAction::RemoveAvatar);
+        }
+    });
+    if let Some(notice) = view.avatar_notice {
+        ui.small(RichText::new(notice).color(theme::ERROR));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_avatar_is_enabled_only_with_a_photo() {
+        assert!(!can_remove_avatar(None));
+        assert!(can_remove_avatar(Some("0123456789abcdef")));
+    }
+}

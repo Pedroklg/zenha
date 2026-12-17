@@ -116,30 +116,22 @@ impl eframe::App for App {
             views::screens::demo_banner(ui, label);
         }
 
-        let had_popup_before_views =
-            ui.ctx().any_popup_open() || egui::Popup::is_any_open(ui.ctx());
+        let blocked_before =
+            self.blocking_overlay(ui.ctx()) || self.state.hotkeys.capturing.is_some();
         let prev_text_edit_focused = ui.ctx().data(|d| {
             d.get_temp::<bool>(prev_text_edit_focus_id())
                 .unwrap_or(false)
         });
-        let had_hotkey_capture = self.state.hotkeys.capturing.is_some();
 
         let show_password = self.state.show_password_field();
         let ptt_hint = self.state.push_to_talk_hint();
         let update_banner = self.state.visible_update_banner();
-        let had_settings_open = self.state.audio.open;
-        let had_settings_confirm = self.state.settings_confirm.is_some();
-        let had_admin_dialog = self.state.admin.dialog.is_some();
-        let had_recovery_dialog = self.state.account.code_dialog.is_some();
         let had_update_dialog = self.state.is_update_confirming();
-        let had_picker_open = self.state.picker.open;
-        let had_room_password = self.state.room_password.is_some();
         let can_save_name = self.state.can_save_name();
         let has_device_secret = self.state.has_device_secret();
-        let moderation = self.state.admin.scope();
         let name_error = display_name_error(&self.state.name_draft);
-        let client_id = self.state.client_id().to_owned();
         let AppState {
+            client_id,
             screen,
             form,
             name_draft,
@@ -178,14 +170,14 @@ impl eframe::App for App {
             Screen::Lobby => views::room::show_lobby(
                 ui,
                 &form.display_name,
-                (&client_id, avatar_version.as_deref()),
+                (client_id, avatar_version.as_deref()),
                 *lobby_voice,
                 rooms,
                 server_host(&form.server_url),
                 lobby_error.as_deref(),
                 lobby_notice.as_deref(),
                 update_banner.as_ref(),
-                &moderation,
+                admin,
                 account,
             ),
             Screen::Connecting { room } => {
@@ -203,7 +195,7 @@ impl eframe::App for App {
                 &audio.participant_volumes,
                 ptt_hint.as_deref(),
                 update_banner.as_ref(),
-                &moderation,
+                admin,
                 account,
             ),
         };
@@ -230,7 +222,7 @@ impl eframe::App for App {
                 account,
                 admin,
                 rooms,
-                avatar_identity: &client_id,
+                avatar_identity: client_id,
                 avatar_version: avatar_version.as_deref(),
                 avatar_notice: avatar_notice.as_deref(),
             },
@@ -263,27 +255,35 @@ impl eframe::App for App {
             open_viewer,
             &mut self.viewer_image,
         ));
-        let already_toggled_fullscreen = actions
-            .iter()
-            .any(|action| matches!(action, UserAction::ToggleFullscreen));
-        let blocking_overlay_open = had_popup_before_views
-            || had_settings_open
-            || had_settings_confirm
-            || had_picker_open
-            || had_room_password
-            || had_admin_dialog
-            || had_recovery_dialog
-            || had_update_dialog
-            || self.state.audio.open
+        self.frame_shortcuts(ui, &mut actions, blocked_before, prev_text_edit_focused);
+        self.finish_frame(ui.ctx(), actions);
+    }
+}
+
+impl App {
+    fn blocking_overlay(&self, ctx: &egui::Context) -> bool {
+        self.state.audio.open
             || self.state.settings_confirm.is_some()
             || self.state.picker.open
             || self.state.room_password.is_some()
             || self.state.admin.dialog.is_some()
             || self.state.account.code_dialog.is_some()
             || self.state.is_update_confirming()
-            || ui.ctx().any_popup_open()
-            || egui::Popup::is_any_open(ui.ctx())
-            || had_hotkey_capture;
+            || ctx.any_popup_open()
+            || egui::Popup::is_any_open(ctx)
+    }
+
+    fn frame_shortcuts(
+        &self,
+        ui: &egui::Ui,
+        actions: &mut Vec<UserAction>,
+        blocked_before: bool,
+        prev_text_edit_focused: bool,
+    ) {
+        let already_toggled_fullscreen = actions
+            .iter()
+            .any(|action| matches!(action, UserAction::ToggleFullscreen));
+        let blocking_overlay_open = blocked_before || self.blocking_overlay(ui.ctx());
         let text_input_focused = ui.ctx().text_edit_focused() || prev_text_edit_focused;
         let paste_action_triggered = actions.iter().any(|action| {
             matches!(
@@ -324,46 +324,46 @@ impl eframe::App for App {
         let text_edit_focused = ui.ctx().text_edit_focused();
         ui.ctx()
             .data_mut(|d| d.insert_temp(prev_text_edit_focus_id(), text_edit_focused));
-        let actions = self.resolve_effects(ui.ctx(), actions);
-        self.dispatch(ui.ctx(), actions);
-        for url in take_steam_urls(ui.ctx()) {
+    }
+
+    fn finish_frame(&mut self, ctx: &egui::Context, actions: Vec<UserAction>) {
+        let actions = self.resolve_effects(ctx, actions);
+        self.dispatch(ctx, actions);
+        for url in take_steam_urls(ctx) {
             crate::dialogs::open_with_shell(&url);
         }
         self.prune_images();
-        self.prune_avatars(ui.ctx());
+        self.prune_avatars(ctx);
         self.sync_renderers();
-        self.sync_mic_meter(ui.ctx());
+        self.sync_mic_meter(ctx);
 
-        self.sync_window_geometry(ui.ctx());
+        self.sync_window_geometry(ctx);
         self.flush_window_save();
 
-        if ui.ctx().input(|i| i.viewport().close_requested())
+        if ctx.input(|i| i.viewport().close_requested())
             && self.state.close_to_tray
             && self.has_tray()
             && !self.quitting
         {
             self.flush_pending_settings_sync();
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.hidden_to_tray = true;
             self.renderer.set_paused(true);
             self.preview_renderer.set_paused(true);
-            self.sync_ui_visible(ui.ctx());
-            self.sync_mic_meter(ui.ctx());
-            self.on_hidden_to_tray(ui.ctx());
-        } else if ui.ctx().input(|i| i.viewport().close_requested()) {
+            self.sync_ui_visible(ctx);
+            self.sync_mic_meter(ctx);
+            self.on_hidden_to_tray(ctx);
+        } else if ctx.input(|i| i.viewport().close_requested()) {
             self.flush_pending_settings_sync();
         }
 
         let fullscreen = self.state.is_fullscreen();
         if fullscreen != self.fullscreen {
             self.fullscreen = fullscreen;
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
-        if !self.is_hidden(ui.ctx()) {
+        if !self.is_hidden(ctx) {
             let now = Instant::now();
             let mut wait = if self.state.is_watching()
                 || (self.state.is_sharing_local() && !self.state.is_share_preview_collapsed())
@@ -377,7 +377,7 @@ impl eframe::App for App {
                 wait = Some(wait.map_or(save_wait, |current| current.min(save_wait)));
             }
             if let Some(wait) = wait {
-                ui.ctx().request_repaint_after(wait);
+                ctx.request_repaint_after(wait);
             }
         }
     }

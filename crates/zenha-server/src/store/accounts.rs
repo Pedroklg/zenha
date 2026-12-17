@@ -32,6 +32,12 @@ impl UserRoles {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoomRole {
+    Moderator,
+    Member,
+}
+
 impl ChatStore {
     pub async fn register_account(
         &self,
@@ -244,7 +250,7 @@ impl ChatStore {
         .await
     }
 
-    /// Persists room membership after a successful password unlock or valid `room_key` use.
+    /// Persists room membership after an authenticated password unlock.
     pub async fn record_room_member(
         &self,
         room_id: String,
@@ -260,55 +266,32 @@ impl ChatStore {
         .await
     }
 
-    pub async fn add_room_moderator(
+    pub async fn add_room_role(
         &self,
+        role: RoomRole,
         room_id: String,
         user_id: String,
     ) -> Result<RoomAccessOutcome, ChatStoreError> {
-        self.with_conn(move |conn| add_room_role_sync(conn, &room_id, &user_id, true))
+        self.with_conn(move |conn| add_room_role_sync(conn, &room_id, &user_id, role))
             .await
     }
 
-    pub async fn remove_room_moderator(
+    pub async fn remove_room_role(
         &self,
+        role: RoomRole,
         room_id: String,
         user_id: String,
     ) -> Result<Option<()>, ChatStoreError> {
-        self.with_conn(move |conn| remove_room_role_sync(conn, &room_id, &user_id, true))
+        self.with_conn(move |conn| remove_room_role_sync(conn, &room_id, &user_id, role))
             .await
     }
 
-    pub async fn list_room_moderators(
+    pub async fn list_room_role(
         &self,
+        role: RoomRole,
         room_id: String,
     ) -> Result<Option<Vec<String>>, ChatStoreError> {
-        self.with_conn(move |conn| list_room_role_sync(conn, &room_id, true))
-            .await
-    }
-
-    pub async fn add_room_member(
-        &self,
-        room_id: String,
-        user_id: String,
-    ) -> Result<RoomAccessOutcome, ChatStoreError> {
-        self.with_conn(move |conn| add_room_role_sync(conn, &room_id, &user_id, false))
-            .await
-    }
-
-    pub async fn remove_room_member(
-        &self,
-        room_id: String,
-        user_id: String,
-    ) -> Result<Option<()>, ChatStoreError> {
-        self.with_conn(move |conn| remove_room_role_sync(conn, &room_id, &user_id, false))
-            .await
-    }
-
-    pub async fn list_room_members(
-        &self,
-        room_id: String,
-    ) -> Result<Option<Vec<String>>, ChatStoreError> {
-        self.with_conn(move |conn| list_room_role_sync(conn, &room_id, false))
+        self.with_conn(move |conn| list_room_role_sync(conn, &room_id, role))
             .await
     }
 
@@ -500,7 +483,7 @@ fn add_room_role_sync(
     conn: &mut Connection,
     room_id: &str,
     user_id: &str,
-    moderator: bool,
+    role: RoomRole,
 ) -> Result<RoomAccessOutcome, ChatStoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let room_exists: Option<i64> = tx
@@ -521,10 +504,11 @@ fn add_room_role_sync(
     if user_exists.is_none() {
         return Ok(RoomAccessOutcome::UserNotFound);
     }
-    let sql = if moderator {
-        "INSERT OR IGNORE INTO room_moderators (room_id, user_id) VALUES (?1, ?2)"
-    } else {
-        "INSERT OR IGNORE INTO room_members (room_id, user_id) VALUES (?1, ?2)"
+    let sql = match role {
+        RoomRole::Moderator => {
+            "INSERT OR IGNORE INTO room_moderators (room_id, user_id) VALUES (?1, ?2)"
+        }
+        RoomRole::Member => "INSERT OR IGNORE INTO room_members (room_id, user_id) VALUES (?1, ?2)",
     };
     tx.execute(sql, params![room_id, user_id])?;
     tx.commit()?;
@@ -535,7 +519,7 @@ fn remove_room_role_sync(
     conn: &mut Connection,
     room_id: &str,
     user_id: &str,
-    moderator: bool,
+    role: RoomRole,
 ) -> Result<Option<()>, ChatStoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let room_exists: Option<i64> = tx
@@ -546,10 +530,9 @@ fn remove_room_role_sync(
     if room_exists.is_none() {
         return Ok(None);
     }
-    let sql = if moderator {
-        "DELETE FROM room_moderators WHERE room_id = ?1 AND user_id = ?2"
-    } else {
-        "DELETE FROM room_members WHERE room_id = ?1 AND user_id = ?2"
+    let sql = match role {
+        RoomRole::Moderator => "DELETE FROM room_moderators WHERE room_id = ?1 AND user_id = ?2",
+        RoomRole::Member => "DELETE FROM room_members WHERE room_id = ?1 AND user_id = ?2",
     };
     tx.execute(sql, params![room_id, user_id])?;
     tx.commit()?;
@@ -559,7 +542,7 @@ fn remove_room_role_sync(
 fn list_room_role_sync(
     conn: &mut Connection,
     room_id: &str,
-    moderator: bool,
+    role: RoomRole,
 ) -> Result<Option<Vec<String>>, ChatStoreError> {
     let tx = conn.transaction()?;
     let room_exists: Option<i64> = tx
@@ -570,10 +553,13 @@ fn list_room_role_sync(
     if room_exists.is_none() {
         return Ok(None);
     }
-    let sql = if moderator {
-        "SELECT user_id FROM room_moderators WHERE room_id = ?1 ORDER BY user_id ASC"
-    } else {
-        "SELECT user_id FROM room_members WHERE room_id = ?1 ORDER BY user_id ASC"
+    let sql = match role {
+        RoomRole::Moderator => {
+            "SELECT user_id FROM room_moderators WHERE room_id = ?1 ORDER BY user_id ASC"
+        }
+        RoomRole::Member => {
+            "SELECT user_id FROM room_members WHERE room_id = ?1 ORDER BY user_id ASC"
+        }
     };
     let mut stmt = tx.prepare(sql)?;
     let rows = stmt.query_map(params![room_id], |row| row.get::<_, String>(0))?;
@@ -584,32 +570,30 @@ fn list_room_role_sync(
     Ok(Some(out))
 }
 
+fn rooms_by_user(
+    conn: &Connection,
+    role: RoomRole,
+) -> Result<HashMap<String, Vec<String>>, ChatStoreError> {
+    let sql = match role {
+        RoomRole::Moderator => "SELECT user_id, room_id FROM room_moderators ORDER BY room_id ASC",
+        RoomRole::Member => "SELECT user_id, room_id FROM room_members ORDER BY room_id ASC",
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut rooms: HashMap<String, Vec<String>> = HashMap::new();
+    for row in rows {
+        let (user_id, room_id) = row?;
+        rooms.entry(user_id).or_default().push(room_id);
+    }
+    Ok(rooms)
+}
+
 fn list_users_sync(conn: &mut Connection) -> Result<Vec<AdminUser>, ChatStoreError> {
     let tx = conn.transaction()?;
-    let mut moderators: HashMap<String, Vec<String>> = HashMap::new();
-    {
-        let mut stmt =
-            tx.prepare("SELECT user_id, room_id FROM room_moderators ORDER BY room_id ASC")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (user_id, room_id) = row?;
-            moderators.entry(user_id).or_default().push(room_id);
-        }
-    }
-    let mut members: HashMap<String, Vec<String>> = HashMap::new();
-    {
-        let mut stmt =
-            tx.prepare("SELECT user_id, room_id FROM room_members ORDER BY room_id ASC")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (user_id, room_id) = row?;
-            members.entry(user_id).or_default().push(room_id);
-        }
-    }
+    let mut moderators = rooms_by_user(&tx, RoomRole::Moderator)?;
+    let mut members = rooms_by_user(&tx, RoomRole::Member)?;
     let mut stmt = tx.prepare(
         "SELECT
              u.user_id,

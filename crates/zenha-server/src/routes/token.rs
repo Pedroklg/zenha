@@ -5,7 +5,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use zenha_protocol::{TokenRequest, TokenResponse, validate_display_name, validate_room_name};
 
-use crate::room_access::{key_matches, lock_owners};
+use crate::room_access::{key_matches, lock_owners, move_key_matches};
 
 use super::{ApiError, AppState, resolve_request_identity, room_records, verify_invite};
 
@@ -38,22 +38,20 @@ pub(super) async fn issue_token(
     let owners = lock_owners(&rooms, record);
     if !owners.is_empty() {
         let secret = &state.config.livekit_api_secret;
-        let matched_owner = request.room_key.as_deref().and_then(|key| {
-            owners
-                .iter()
-                .find(|(owner, hash)| key_matches(secret, owner, hash, key))
-                .map(|(owner, _)| *owner)
+        let valid_key = request.room_key.as_deref().is_some_and(|key| {
+            owners.iter().any(|(owner, hash)| {
+                (!via_device && key_matches(secret, owner, hash, key))
+                    || move_key_matches(
+                        secret,
+                        &identity,
+                        &request.room,
+                        hash,
+                        key,
+                        crate::store::now_unix_ms(),
+                    )
+            })
         });
-        if let Some(owner) = matched_owner {
-            if via_device && let Some(chat) = &state.chat {
-                chat.record_room_member(owner.to_owned(), identity.clone())
-                    .await
-                    .map_err(|err| {
-                        tracing::error!(%err, "recording room membership failed");
-                        ApiError::ChatStoreFailure
-                    })?;
-            }
-        } else {
+        if !valid_key {
             let is_member = if via_device && let Some(chat) = &state.chat {
                 let owner_ids: Vec<String> = owners
                     .iter()

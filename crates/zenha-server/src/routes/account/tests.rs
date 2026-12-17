@@ -1184,7 +1184,7 @@ async fn role_authorization_matrix_live_updates_mod_moves_and_rooms_identities()
 }
 
 #[tokio::test]
-async fn private_room_membership_grants_access_without_key_and_persists_on_password_or_key() {
+async fn private_room_membership_requires_password_or_role_not_cached_keys() {
     let config = test_admin_config();
     let store = seeded_store(&config.rooms);
     let vip_hash = crate::config::hash_secret("segredo-vip").unwrap();
@@ -1192,7 +1192,7 @@ async fn private_room_membership_grants_access_without_key_and_persists_on_passw
         .update_room(
             "geral".to_owned(),
             RoomUpdate {
-                password_hash: Some(Some(vip_hash)),
+                password_hash: Some(Some(vip_hash.clone())),
                 ..RoomUpdate::default()
             },
         )
@@ -1207,6 +1207,13 @@ async fn private_room_membership_grants_access_without_key_and_persists_on_passw
         FakeDirectory::default()
             .with_participants("geral", &["ana", "bia"])
             .with_participants("filha", &["caio"]),
+    );
+    let grant = crate::room_access::move_key(
+        &config.livekit_api_secret,
+        "u-token-key",
+        "filha",
+        &vip_hash,
+        crate::store::now_unix_ms(),
     );
     let app = router(state_with(config, dir, Some(store), Duration::ZERO));
 
@@ -1296,33 +1303,49 @@ async fn private_room_membership_grants_access_without_key_and_persists_on_passw
     assert!(filha.locked && filha.unlocked);
     assert_eq!(filha.participants, vec!["caio"]);
 
-    // 3. u2 joins via /token with device_secret + valid room_key -> persists membership of `geral`.
-    let tok_with_key = serde_json::to_string(&TokenRequest {
-        client_id: String::new(),
-        display_name: "KeyUser".to_owned(),
-        room: "filha".to_owned(),
-        invite_code: INVITE.to_owned(),
-        room_key: Some(unlocked.room_key),
-        device_secret: Some(u2.device_secret.clone()),
-    })
-    .unwrap();
+    // A cached password key must not enroll another account.
+    let with_key = |secret: &str, key: String| {
+        serde_json::to_string(&TokenRequest {
+            client_id: String::new(),
+            display_name: "KeyUser".to_owned(),
+            room: "filha".to_owned(),
+            invite_code: INVITE.to_owned(),
+            room_key: Some(key),
+            device_secret: Some(secret.to_owned()),
+        })
+        .unwrap()
+    };
     assert_eq!(
         app.clone()
-            .oneshot(token_request(&tok_with_key))
+            .oneshot(token_request(&with_key(
+                &u2.device_secret,
+                unlocked.room_key.clone()
+            )))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // A temporary move into a child never enrolls the target in the child or parent.
+    assert_eq!(
+        app.clone()
+            .oneshot(token_request(&with_key(&u2.device_secret, grant)))
             .await
             .unwrap()
             .status(),
         StatusCode::OK
     );
-    // Subsequent /token without room_key succeeds for u2!
-    assert_eq!(
-        app.clone()
-            .oneshot(token_request(&token_no_key("geral", &u2.device_secret)))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::OK
-    );
+    for room in ["geral", "filha"] {
+        assert_eq!(
+            app.clone()
+                .oneshot(token_request(&token_no_key(room, &u2.device_secret)))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
 
     // 3b. Unlocking via `x-device-secret` header also persists membership.
     let u3 = register_user(&app, "u-header-unlock", "HeaderUser").await;
@@ -1349,7 +1372,7 @@ async fn private_room_membership_grants_access_without_key_and_persists_on_passw
         StatusCode::OK
     );
 
-    // 4. Removing u1 from `geral` members immediately blocks access without key.
+    // Removing the parent membership also revokes the child's cached access.
     assert_eq!(
         app.clone()
             .oneshot(empty_req(
@@ -1364,11 +1387,45 @@ async fn private_room_membership_grants_access_without_key_and_persists_on_passw
     );
     assert_eq!(
         app.clone()
-            .oneshot(token_request(&token_no_key("geral", &u1.device_secret)))
+            .oneshot(token_request(&with_key(
+                &u1.device_secret,
+                unlocked.room_key.clone()
+            )))
             .await
             .unwrap()
             .status(),
         StatusCode::FORBIDDEN
+    );
+    let mut req = rooms_request(Some(INVITE));
+    req.headers_mut()
+        .insert(DEVICE_SECRET_HEADER, u1.device_secret.parse().unwrap());
+    req.headers_mut().insert(
+        zenha_protocol::ROOM_KEYS_HEADER,
+        format!("geral={}", unlocked.room_key).parse().unwrap(),
+    );
+    let rooms: RoomsResponse =
+        serde_json::from_slice(&body_bytes(app.clone().oneshot(req).await.unwrap()).await).unwrap();
+    assert!(
+        rooms
+            .rooms
+            .iter()
+            .filter(|r| r.name == "geral" || r.name == "filha")
+            .all(|r| !r.unlocked && r.participants.is_empty())
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(json_req("POST", "/rooms/filha/unlock", None, &unlock_body))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.oneshot(token_request(&token_no_key("geral", &u1.device_secret)))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
     );
 }
 
