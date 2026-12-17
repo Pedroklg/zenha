@@ -68,14 +68,10 @@ fn missing_device_banner(ui: &mut egui::Ui, state: &RoomState, actions: &mut Vec
             ui.set_min_width(ui.available_width());
             let row = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
             ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-                let dismiss =
-                    egui::Button::new(RichText::new("×").size(14.0).color(theme::TEXT_WEAK))
-                        .frame_when_inactive(false)
-                        .min_size(Vec2::splat(24.0));
-                if ui.add(dismiss).on_hover_text("Dispensar").clicked() {
+                if icons::icon_button(ui, 28.0, icons::close, false, "Dispensar").clicked() {
                     actions.push(UserAction::DismissMissingDeviceNotice);
                 }
-                if ui.small_button("Configurações").clicked() {
+                if ui.button("Configurações").clicked() {
                     actions.push(UserAction::OpenSettings);
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

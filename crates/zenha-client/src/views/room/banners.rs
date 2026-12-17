@@ -63,7 +63,7 @@ pub(super) fn dismissible_banner(
             ui.set_min_width(ui.available_width());
             let row = egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
             ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Fechar").clicked() {
+                if ui.button("Fechar").clicked() {
                     actions.push(dismiss_action());
                 }
                 ui.add_space(8.0);

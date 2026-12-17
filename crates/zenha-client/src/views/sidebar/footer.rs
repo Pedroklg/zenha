@@ -51,12 +51,8 @@ pub(super) fn update_footer(
 
                 if show_dismiss {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close = egui::Button::new(
-                            RichText::new("×").size(14.0).color(theme::TEXT_WEAK),
-                        )
-                        .frame_when_inactive(false)
-                        .min_size(Vec2::splat(24.0));
-                        if ui.add(close).on_hover_text("Dispensar").clicked() {
+                        if icons::icon_button(ui, 28.0, icons::close, false, "Dispensar").clicked()
+                        {
                             actions.push(UserAction::DismissUpdate);
                         }
                     });
@@ -132,7 +128,7 @@ pub(super) fn update_footer(
                         };
                         ui.label(RichText::new(status).size(11.0).color(theme::TEXT_WEAK));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.small_button("Cancelar").clicked() {
+                            if ui.button("Cancelar").clicked() {
                                 actions.push(UserAction::CancelUpdateDownload);
                             }
                         });
@@ -153,7 +149,7 @@ pub(super) fn update_footer(
                             .wrap(),
                     );
                     ui.add_space(6.0);
-                    if ui.small_button("Tentar de novo").clicked() {
+                    if ui.button("Tentar de novo").clicked() {
                         actions.push(UserAction::RetryUpdate);
                     }
                 }

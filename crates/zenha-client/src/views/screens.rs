@@ -12,7 +12,7 @@ pub fn connecting(ui: &mut egui::Ui, room: &str) -> Vec<UserAction> {
                 ui.add_space(80.0);
                 ui.spinner();
                 ui.add_space(12.0);
-                ui.label(format!("Conectando à sala \"{room}\"..."));
+                ui.label(format!("Conectando à sala \"{room}\"…"));
                 ui.add_space(12.0);
                 let no_modal_or_popup = ui.ctx().memory(|m| m.top_modal_layer().is_none())
                     && !ui.ctx().any_popup_open()

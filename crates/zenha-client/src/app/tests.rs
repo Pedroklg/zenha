@@ -372,22 +372,18 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     check_labels(
         &harness,
         &[
-            "Áudio",
             "Microfone",
-            "Saída de áudio",
             "Atualizar lista",
+            "Sensibilidade do microfone",
+            "Pega tudo",
             "Modo de voz",
-            "Supressão de ruído",
-            "Porta de ruído (corta o som abaixo do limiar)",
-            "Sensibilidade",
-            "Nível do microfone",
+            "Porta de ruído",
+            "Cancelamento de eco",
         ],
     );
-    let threshold_db = modal_node_rect(&harness, modal_rect, sidebar_max_x, "-45 dB");
-    let level_db = modal_node_rect(&harness, modal_rect, sidebar_max_x, "-35 dB");
-    assert!(
-        (threshold_db.right() - level_db.right()).abs() < 2.0,
-        "dB values misaligned: {threshold_db:?} vs {level_db:?}"
+    check_labels(
+        &harness,
+        &["Saída de áudio", "Passando", "Supressão de ruído"],
     );
 
     click_tab(&mut harness, "Atalhos");
@@ -413,7 +409,7 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     assert!(harness.state().state.audio.open);
 
     click_tab(&mut harness, "Perfil");
-    check_labels(&harness, &["Perfil", "Nome:", "Foto:"]);
+    check_labels(&harness, &["Nome:", "Foto:"]);
     let foto_label = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Foto:");
     let choose_photo = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Escolher foto");
     let remove_photo = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Remover foto");
@@ -430,7 +426,6 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     check_labels(
         &harness,
         &[
-            "Geral",
             "Fechar para a bandeja (o app continua na chamada)",
             "Entrar com o microfone desligado",
             "Sons de entrada e saída",
@@ -443,12 +438,7 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     click_tab(&mut harness, "Servidor");
     check_labels(
         &harness,
-        &[
-            "Servidor",
-            "Servidor:",
-            "Copiar link de convite",
-            "Administração",
-        ],
+        &["Servidor:", "Copiar link de convite", "Administração"],
     );
 
     // Next Esc closes Settings, and reopening remembers the Servidor tab.
@@ -801,15 +791,14 @@ fn settings_mic_meter_messages_for_lobby_waiting_and_muted_states() {
         });
     harness.run_steps(2);
     assert!(harness.query_by_label("Microfone desligado.").is_some());
-    assert!(harness.query_by_label("Nível do microfone").is_none());
+    assert!(harness.query_by_label("Passando").is_none());
 
     harness
         .state_mut()
         .dispatch(&ctx, vec![UserAction::ToggleMute]);
     harness.run_steps(2);
     assert!(harness.query_by_label("Microfone desligado.").is_none());
-    assert!(harness.query_by_label("Nível do microfone").is_some());
-    assert!(harness.query_by_label("-38 dB").is_some());
+    assert!(harness.query_by_label("Passando").is_some());
 }
 
 #[test]

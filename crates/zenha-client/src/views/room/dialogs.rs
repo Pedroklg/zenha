@@ -58,7 +58,7 @@ pub fn room_password_dialog(
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 let label = if current.busy {
-                    "Entrando..."
+                    "Entrando…"
                 } else {
                     "Entrar"
                 };
