@@ -13,7 +13,7 @@
 | `store/` | SQLite store for saved messages, rooms (title, order, password hash, parent), accounts/devices/recovery tickets/roles/members, incoming webhooks (token stored as SHA-256) and the rotated invite hash |
 | `room_access` | Room keys (HMAC-SHA256) and the rule that a parent's password opens its children |
 
-Main routes: `GET /health`, `POST /account/register`, `POST /account/recover`, `POST /account/recovery-code`, `POST /token`, `POST /personal-hook`, `GET /rooms`, `POST /rooms/{room}/unlock`, `GET`/`POST /rooms/{room}/chat`, `DELETE /rooms/{room}/chat/{id}`, `PUT`/`DELETE /avatar`, `GET /avatar/{identity}` and `/admin/*` (only when `ZENHA_ADMIN_CODE_HASH` is set).
+Main routes: `GET /health`, `POST /account/register`, `POST /account/recover`, `POST /account/recovery-code`, `POST /account/devices`, `POST /token`, `POST /personal-hook`, `GET /rooms`, `POST /rooms/{room}/unlock`, `GET`/`POST /rooms/{room}/chat`, `DELETE /rooms/{room}/chat/{id}`, `PUT`/`DELETE /avatar`, `GET /avatar/{identity}` and `/admin/*` (only when `ZENHA_ADMIN_CODE_HASH` is set).
 
 Accounts, roles and private room membership:
 
