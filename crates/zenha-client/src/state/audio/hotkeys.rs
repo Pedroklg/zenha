@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(state.hotkeys.ptt, None);
         assert_eq!(
             state.hotkeys.capture_error.as_deref(),
-            Some("Esse atalho já está em uso em \"Ligar/desligar áudio\".")
+            Some("Esse atalho já está em uso em \"Ligar/desligar fone\".")
         );
         state.handle_action(UserAction::SetHotkey(
             HotkeyAction::PushToTalk,

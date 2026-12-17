@@ -568,7 +568,6 @@ fn avatar_row(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<User
             view.avatar_identity,
             view.name_draft.as_str(),
             view.avatar_version,
-            true,
         );
         if ui.button("Escolher foto").clicked() {
             actions.push(UserAction::PickAvatar);

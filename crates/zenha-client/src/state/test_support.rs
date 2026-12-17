@@ -6,9 +6,21 @@ use super::room::RoomState;
 use super::{AppState, Screen, UserAction};
 use crate::platform::settings::{NoiseMode, Settings, VoiceMode};
 use crate::ui_model::{
-    AudioDeviceView, ChatMessageView, FileTransferView, ParticipantView, SharePresetView,
-    TransferStateView, UiEvent,
+    AudioDeviceView, ChatMessageView, FeedHandle, FileTransferView, FrameFeed, ParticipantView,
+    SharePresetView, TransferStateView, UiEvent, UiFrame,
 };
+
+struct NoFrames;
+
+impl FrameFeed for NoFrames {
+    fn take_newer(&self, _last_seen: &mut u64) -> Option<UiFrame> {
+        None
+    }
+}
+
+pub(super) fn feed() -> FeedHandle {
+    FeedHandle(std::sync::Arc::new(NoFrames))
+}
 
 pub(super) fn valid_settings() -> Settings {
     Settings {

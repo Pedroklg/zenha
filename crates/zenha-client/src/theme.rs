@@ -10,10 +10,12 @@ use eframe::egui::{
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
 const SPACE_GROTESK_BOLD: &[u8] = include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf");
+const LUCIDE_ICONS: &[u8] = include_bytes!("../assets/fonts/LucideIcons.ttf");
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/zenha.png");
 
 const SEMIBOLD_FAMILY: &str = "semibold";
 const DISPLAY_FAMILY: &str = "display";
+const ICON_FAMILY: &str = "icons";
 
 pub const BG: Color32 = Color32::from_rgb(0x0F, 0x11, 0x15);
 pub const PANEL: Color32 = Color32::from_rgb(0x17, 0x1A, 0x21);
@@ -41,8 +43,6 @@ pub const ERROR_PRESSED_BG: Color32 = Color32::from_rgb(0x21, 0x11, 0x11);
 pub const ERROR_BORDER: Color32 = Color32::from_rgb(0x5A, 0x2A, 0x2A);
 pub const ERROR_HOVER_BORDER: Color32 = Color32::from_rgb(0x78, 0x38, 0x38);
 pub const INACTIVE_DOT: Color32 = Color32::from_rgb(0x4A, 0x51, 0x60);
-pub const LIVE_BG: Color32 = Color32::from_rgb(0x3A, 0x14, 0x14);
-pub const LIVE_DOT: Color32 = Color32::from_rgb(0xFF, 0x6B, 0x6B);
 pub const VIDEO_BG: Color32 = Color32::from_rgb(0x05, 0x06, 0x07);
 
 const AVATAR_PALETTE: [(Color32, Color32); 6] = [
@@ -80,6 +80,10 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(Arc::from(DISPLAY_FAMILY)))
 }
 
+pub fn icon_family() -> FontFamily {
+    FontFamily::Name(Arc::from(ICON_FAMILY))
+}
+
 pub fn install(ctx: &egui::Context) {
     install_fonts(ctx);
     install_style(ctx);
@@ -100,6 +104,13 @@ fn install_fonts(ctx: &egui::Context) {
         "space_grotesk_bold".to_owned(),
         Arc::new(FontData::from_static(SPACE_GROTESK_BOLD)),
     );
+    fonts.font_data.insert(
+        "lucide_icons".to_owned(),
+        Arc::new(FontData::from_static(LUCIDE_ICONS)),
+    );
+    fonts
+        .families
+        .insert(icon_family(), vec!["lucide_icons".to_owned()]);
 
     let fallback_chain: Vec<String> = fonts
         .families
@@ -271,20 +282,14 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     .inner
 }
 
-pub fn avatar_color(identity: &str, is_self: bool) -> (Color32, Color32) {
-    if is_self {
-        return (ACCENT, ON_ACCENT);
-    }
+/// Fill and text color that identify a person, the own user included.
+pub fn avatar_color(identity: &str) -> (Color32, Color32) {
     let sum: usize = identity.bytes().map(usize::from).sum();
     AVATAR_PALETTE[sum % AVATAR_PALETTE.len()]
 }
 
-pub fn name_color(identity: &str, is_self: bool) -> Color32 {
-    if is_self {
-        ACCENT_TEXT
-    } else {
-        avatar_color(identity, false).0
-    }
+pub fn name_color(identity: &str) -> Color32 {
+    avatar_color(identity).0
 }
 
 pub fn initial(name: &str) -> String {
@@ -300,7 +305,6 @@ pub fn avatar(
     identity: &str,
     name: &str,
     avatar_version: Option<&str>,
-    is_self: bool,
 ) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     if !ui.is_rect_visible(rect) {
@@ -314,7 +318,7 @@ pub fn avatar(
             .paint_at(ui, rect);
         return;
     }
-    let colors = avatar_color(identity, is_self);
+    let colors = avatar_color(identity);
     let painter = ui.painter();
     painter.circle_filled(rect.center(), size * 0.5, colors.0);
     painter.text(
@@ -331,31 +335,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn avatar_color_returns_accent_for_self() {
-        assert_eq!(avatar_color("any-id", true), (ACCENT, ON_ACCENT));
-        assert_eq!(avatar_color("", true), (ACCENT, ON_ACCENT));
-    }
-
-    #[test]
-    fn avatar_color_is_deterministic_and_uses_palette_for_others() {
-        let c1 = avatar_color("user-ana", false);
-        let c2 = avatar_color("user-ana", false);
-        assert_eq!(c1, c2);
-        assert!(AVATAR_PALETTE.contains(&c1));
-        assert_ne!(c1, (ACCENT, ON_ACCENT));
-
-        let c_other = avatar_color("user-bob", false);
-        assert!(AVATAR_PALETTE.contains(&c_other));
-        assert_ne!(c1, c_other);
-    }
-
-    #[test]
-    fn name_color_matches_self_and_avatar_primary() {
-        assert_eq!(name_color("user-ana", true), ACCENT_TEXT);
-        assert_eq!(
-            name_color("user-ana", false),
-            avatar_color("user-ana", false).0
-        );
+    fn avatar_color_is_deterministic_and_never_the_accent() {
+        let ana = avatar_color("user-ana");
+        assert_eq!(ana, avatar_color("user-ana"));
+        assert!(AVATAR_PALETTE.contains(&ana));
+        assert_ne!(ana, avatar_color("user-bob"));
+        assert_eq!(name_color("user-ana"), ana.0);
+        assert!(AVATAR_PALETTE.iter().all(|(fill, _)| *fill != ACCENT));
     }
 
     #[test]

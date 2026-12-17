@@ -86,7 +86,7 @@ pub fn tray_tooltip(state: Option<&TrayVoiceState>) -> String {
         format!("{} — {room}", crate::APP_NAME)
     };
     if state.deafened {
-        format!("{base} (áudio desligado)")
+        format!("{base} (fone desligado)")
     } else if state.muted {
         format!("{base} (microfone desligado)")
     } else {
@@ -384,7 +384,7 @@ mod tests {
                 deafened: true,
                 room_title: "Geral".to_owned(),
             })),
-            "Zenha — Geral (áudio desligado)"
+            "Zenha — Geral (fone desligado)"
         );
         assert_eq!(
             tray_tooltip(Some(&TrayVoiceState {
@@ -392,7 +392,7 @@ mod tests {
                 deafened: true,
                 room_title: "   ".to_owned(),
             })),
-            "Zenha (áudio desligado)"
+            "Zenha (fone desligado)"
         );
     }
 }

@@ -122,6 +122,16 @@ const THUMB_MAX: (f32, f32) = (240.0, 180.0);
 const PASTE_THUMB_MAX: (f32, f32) = (64.0, 48.0);
 const SCROLL_TO_BOTTOM_THRESHOLD: f32 = 24.0;
 const MAX_DROPPED_FILES_HINT: usize = 5;
+const CENTER_COLUMN_WIDTH: f32 = 760.0;
+const CENTER_MIN_MARGIN: f32 = 24.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatPlacement {
+    /// Fills the room center.
+    Center,
+    /// Resizable panel beside the watched screen.
+    Side,
+}
 
 pub fn show(
     ui: &mut egui::Ui,
@@ -130,74 +140,33 @@ pub fn show(
     local_identity: &str,
     is_admin: bool,
     images: &mut ChatImages,
+    placement: ChatPlacement,
 ) -> Vec<UserAction> {
     let mut actions = Vec::new();
-    let panel_frame = egui::Frame::new()
-        .fill(theme::PANEL)
-        .inner_margin(Margin::ZERO);
+    let side = placement == ChatPlacement::Side;
+    let mut body = |ui: &mut egui::Ui| {
+        let (fill, input_margin, message_margin) = if side {
+            side_header(ui, &mut actions);
+            (theme::PANEL, 12.0, 16.0)
+        } else {
+            let margin = center_margin(ui.available_width());
+            (theme::BG, margin, margin)
+        };
 
-    egui::Panel::right("chat_panel")
-        .default_size(320.0)
-        .size_range(240.0..=480.0)
-        .frame(panel_frame)
-        .show(ui, |ui| {
-            egui::Panel::top("chat_header")
-                .exact_size(HEADER_HEIGHT)
-                .show_separator_line(false)
-                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(Margin {
-                    left: 10,
-                    right: 16,
-                    top: 0,
-                    bottom: 0,
-                }))
-                .show(ui, |ui| {
-                    let rect = ui.max_rect();
-                    ui.allocate_ui_with_layout(
-                        rect.size(),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            if icons::frameless_icon_button(
-                                ui,
-                                28.0,
-                                icons::arrow_bar_right,
-                                "Recolher chat",
-                            )
-                            .clicked()
-                            {
-                                actions.push(UserAction::ToggleChat);
-                            }
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new("Chat da sala")
-                                        .font(theme::display(16.0))
-                                        .color(theme::TEXT),
-                                )
-                                .truncate(),
-                            );
-                        },
-                    );
-                    let full = ui.clip_rect();
-                    ui.painter().hline(
-                        full.x_range(),
-                        rect.bottom(),
-                        Stroke::new(1.0, theme::BORDER),
-                    );
-                });
-
-            let input_pad_y = ((FOOTER_HEIGHT - ui.spacing().interact_size.y) / 2.0).max(0.0) as i8;
-            egui::Panel::bottom("chat_input")
-                .show_separator_line(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::PANEL)
-                        .inner_margin(Margin::symmetric(12, input_pad_y)),
-                )
-                .show(ui, |ui| {
-                    let full = ui.clip_rect();
-                    let top = ui.max_rect().top() - f32::from(input_pad_y);
-                    ui.painter()
-                        .hline(full.x_range(), top, Stroke::new(1.0, theme::BORDER));
+        let input_pad_y = ((FOOTER_HEIGHT - ui.spacing().interact_size.y) / 2.0).max(0.0) as i8;
+        egui::Panel::bottom("chat_input")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(0, input_pad_y)),
+            )
+            .show(ui, |ui| {
+                let full = ui.clip_rect();
+                let top = ui.max_rect().top() - f32::from(input_pad_y);
+                ui.painter()
+                    .hline(full.x_range(), top, Stroke::new(1.0, theme::BORDER));
+                column(ui, input_margin, |ui| {
                     notice(ui, chat, &mut actions);
                     if let Some(pending) = &chat.pending_paste {
                         pending_paste_card(ui, pending, images, &mut actions);
@@ -211,25 +180,36 @@ pub fn show(
                         }
                     }
                 });
+            });
 
-            egui::CentralPanel::default()
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::PANEL)
-                        .inner_margin(Margin::same(16)),
-                )
-                .show(ui, |ui| {
-                    messages(
-                        ui,
-                        chat,
-                        participants,
-                        local_identity,
-                        is_admin,
-                        images,
-                        &mut actions,
-                    );
-                });
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(0, 16)),
+            )
+            .show(ui, |ui| {
+                messages(
+                    ui,
+                    chat,
+                    participants,
+                    local_identity,
+                    is_admin,
+                    images,
+                    message_margin,
+                    &mut actions,
+                );
+            });
+    };
+    if side {
+        egui::Panel::right("chat_panel")
+            .default_size(320.0)
+            .size_range(240.0..=480.0)
+            .frame(egui::Frame::new().fill(theme::PANEL))
+            .show(ui, body);
+    } else {
+        body(ui);
+    }
 
     let hovered_files = ui.ctx().input(|i| i.raw.hovered_files.len());
     if hovered_files > 0 {
@@ -237,6 +217,59 @@ pub fn show(
     }
 
     actions
+}
+
+/// Side margin that keeps lines readable when the chat fills a wide center.
+fn center_margin(width: f32) -> f32 {
+    ((width - CENTER_COLUMN_WIDTH) * 0.5).max(CENTER_MIN_MARGIN)
+}
+
+fn column<R>(ui: &mut egui::Ui, margin: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let rect = ui.available_rect_before_wrap();
+    let rect = rect.shrink2(egui::vec2(margin, 0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), content)
+        .inner
+}
+
+fn side_header(ui: &mut egui::Ui, actions: &mut Vec<UserAction>) {
+    egui::Panel::top("chat_header")
+        .exact_size(HEADER_HEIGHT)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(Margin {
+            left: 10,
+            right: 16,
+            top: 0,
+            bottom: 0,
+        }))
+        .show(ui, |ui| {
+            let rect = ui.max_rect();
+            ui.allocate_ui_with_layout(
+                rect.size(),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if icons::icon_button(ui, 28.0, icons::arrow_bar_right, false, "Recolher chat")
+                        .clicked()
+                    {
+                        actions.push(UserAction::ToggleChat);
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("Chat da sala")
+                                .font(theme::display(16.0))
+                                .color(theme::TEXT),
+                        )
+                        .truncate(),
+                    );
+                },
+            );
+            let full = ui.clip_rect();
+            ui.painter().hline(
+                full.x_range(),
+                rect.bottom(),
+                Stroke::new(1.0, theme::BORDER),
+            );
+        });
 }
 
 fn drop_overlay(ctx: &egui::Context, count: usize) {
@@ -293,18 +326,13 @@ fn author_color(
     local_identity: &str,
 ) -> egui::Color32 {
     if outgoing {
-        return theme::name_color(local_identity, true);
+        return theme::name_color(local_identity);
     }
-    if let Some(p) = participants
+    let identity = participants
         .iter()
         .find(|p| p.name == sender || p.identity == sender)
-    {
-        let is_self = !local_identity.is_empty() && p.identity == local_identity;
-        theme::name_color(&p.identity, is_self)
-    } else {
-        let is_self = !local_identity.is_empty() && sender == local_identity;
-        theme::name_color(sender, is_self)
-    }
+        .map_or(sender, |p| p.identity.as_str());
+    theme::name_color(identity)
 }
 
 fn notice(ui: &mut egui::Ui, chat: &ChatState, actions: &mut Vec<UserAction>) {
@@ -362,6 +390,10 @@ fn day_divider(ui: &mut egui::Ui, label: &str) {
     ui.add_space(6.0);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "egui list takes chat state, identity, image cache and layout directly"
+)]
 fn messages(
     ui: &mut egui::Ui,
     chat: &ChatState,
@@ -369,6 +401,7 @@ fn messages(
     local_identity: &str,
     is_admin: bool,
     images: &mut ChatImages,
+    side_margin: f32,
     actions: &mut Vec<UserAction>,
 ) {
     let jump_bottom_id = ui.make_persistent_id("chat_jump_to_bottom");
@@ -382,7 +415,7 @@ fn messages(
         .stick_to_bottom(true)
         .auto_shrink([false, false]);
 
-    let scroll_out = scroll.show(ui, |ui| {
+    let list = |ui: &mut egui::Ui| {
         if chat.has_more {
             if chat.history_loading {
                 ui.horizontal(|ui| {
@@ -432,7 +465,8 @@ fn messages(
                 egui::style::ScrollAnimation::none(),
             );
         }
-    });
+    };
+    let scroll_out = scroll.show(ui, |ui| column(ui, side_margin, list));
 
     if !chat.messages.is_empty()
         && !jump_to_bottom
@@ -442,7 +476,7 @@ fn messages(
             scroll_out.state.clamped_offset().y,
         )
     {
-        let anchor = scroll_out.inner_rect;
+        let anchor = scroll_out.inner_rect.shrink2(egui::vec2(side_margin, 0.0));
         let btn_area = egui::Rect::from_min_max(
             egui::pos2(anchor.left(), (anchor.bottom() - 36.0).max(anchor.top())),
             egui::pos2(anchor.right(), (anchor.bottom() - 4.0).max(anchor.top())),
@@ -476,7 +510,7 @@ fn text_entry(
     actions: &mut Vec<UserAction>,
 ) {
     let is_self = !local_identity.is_empty() && message.sender_id == local_identity;
-    let color = theme::name_color(&message.sender_id, is_self);
+    let color = theme::name_color(&message.sender_id);
     let entry = ui.push_id(&message.id, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -850,36 +884,22 @@ mod tests {
     }
 
     #[test]
-    fn author_color_uses_self_color_for_local_user_and_palette_for_others() {
-        let participants = vec![
-            ParticipantView {
-                identity: "id-self".to_owned(),
-                name: "Você".to_owned(),
-                muted: false,
-                deafened: false,
-                speaking: false,
-                avatar_version: None,
-            },
-            ParticipantView {
-                identity: "id-ana".to_owned(),
-                name: "Ana".to_owned(),
-                muted: false,
-                deafened: false,
-                speaking: false,
-                avatar_version: None,
-            },
-        ];
-        assert_eq!(
-            author_color("Você", false, &participants, "id-self"),
-            theme::ACCENT_TEXT
-        );
+    fn author_color_follows_the_identity_behind_the_name() {
+        let participants = vec![ParticipantView {
+            identity: "id-ana".to_owned(),
+            name: "Ana".to_owned(),
+            muted: false,
+            deafened: false,
+            speaking: false,
+            avatar_version: None,
+        }];
         assert_eq!(
             author_color("Qualquer", true, &participants, "id-self"),
-            theme::ACCENT_TEXT
+            theme::name_color("id-self")
         );
         assert_eq!(
             author_color("Ana", false, &participants, "id-self"),
-            theme::name_color("id-ana", false)
+            theme::name_color("id-ana")
         );
     }
 
@@ -907,6 +927,7 @@ mod tests {
                         "id-self",
                         false,
                         &mut state.images,
+                        ChatPlacement::Side,
                     );
                 },
                 ChatHarness {
@@ -970,6 +991,7 @@ mod tests {
                         "id-self",
                         false,
                         &mut state.images,
+                        ChatPlacement::Side,
                     ));
                 },
                 ChatHarness {
@@ -1034,6 +1056,7 @@ mod tests {
                         "id-self",
                         false,
                         &mut state.images,
+                        ChatPlacement::Side,
                     );
                 },
                 ChatHarness {
@@ -1094,6 +1117,7 @@ mod tests {
                         "id-self",
                         false,
                         &mut state.images,
+                        ChatPlacement::Side,
                     ));
                 },
                 ChatHarness {
@@ -1165,6 +1189,7 @@ mod tests {
                         "id-self",
                         false,
                         &mut state.images,
+                        ChatPlacement::Side,
                     );
                 },
                 ChatHarness {
