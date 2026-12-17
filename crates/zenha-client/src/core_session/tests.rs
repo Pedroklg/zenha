@@ -686,6 +686,14 @@ fn cancel_capture_targets_and_ui_visibility_translate_to_core() {
         to_core(UiCommand::SetUiVisible(true)),
         Command::SetUiVisible(true)
     );
+    assert_eq!(
+        to_core(UiCommand::SetSharePreviewVisible(false)),
+        Command::SetSharePreviewVisible(false)
+    );
+    assert_eq!(
+        to_core(UiCommand::SetSharePreviewVisible(true)),
+        Command::SetSharePreviewVisible(true)
+    );
 }
 
 #[test]

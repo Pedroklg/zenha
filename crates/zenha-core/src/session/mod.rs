@@ -178,6 +178,9 @@ impl Session {
             Command::StopWatching => self.stop_watch().await,
             Command::SetMicMeter(enabled) => self.backend.set_mic_meter(enabled),
             Command::SetUiVisible(visible) => self.backend.set_ui_visible(visible),
+            Command::SetSharePreviewVisible(visible) => {
+                self.backend.set_share_preview_visible(visible);
+            }
             Command::PlayCue(cue) => self.backend.play_cue(cue),
             Command::AdminLogin { password } => self.admin_login(password).await,
             Command::AdminLogout => self.admin_logout(),

@@ -18,17 +18,25 @@ impl App {
     pub(super) fn pump_session(&mut self, ctx: &egui::Context) {
         self.avatars.drain(ctx);
         while let Some(event) = self.session.try_recv() {
-            if let UiEvent::AvatarCached {
-                identity,
-                version,
-                path,
-            } = &event
-            {
-                self.avatars.register(ctx, identity, version, path.clone());
+            match &event {
+                UiEvent::AvatarCached {
+                    identity,
+                    version,
+                    path,
+                } => self.avatars.register(ctx, identity, version, path.clone()),
+                UiEvent::ScreenShareStarted { .. } | UiEvent::WatchingStarted { .. } => {
+                    self.cancel_memory_trim();
+                }
+                UiEvent::ScreenShareStopped | UiEvent::WatchingStopped | UiEvent::Left => {
+                    self.schedule_memory_trim();
+                }
+                _ => {}
             }
             self.state.apply_event(event);
         }
-        if let Some(command) = self.state.poll_refresh(Instant::now()) {
+        if !self.is_hidden(ctx)
+            && let Some(command) = self.state.poll_refresh(Instant::now())
+        {
             self.session.send(command);
         }
         self.flush_state_effects(ctx);

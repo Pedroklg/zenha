@@ -126,6 +126,8 @@ struct Flags {
     /// Echo cancellation of the own capture, against what this app plays.
     echo_cancellation: AtomicBool,
     ui_visible: UiVisibleFlag,
+    /// Whether the local share preview is expanded on a visible window; off until opened.
+    preview_visible: Arc<AtomicBool>,
     share_sids: ShareSids,
     /// 100 minus the stream volume, so the zero default means full volume.
     stream_attenuation: Arc<AtomicU8>,
@@ -502,6 +504,10 @@ impl MediaBackend for LiveKitBackend {
 
     async fn stop_watching(&self) -> Result<(), SessionError> {
         self.stop_watching_share().await
+    }
+
+    fn set_share_preview_visible(&self, visible: bool) {
+        self.flags.preview_visible.store(visible, Ordering::SeqCst);
     }
 
     fn set_mic_meter(&self, enabled: bool) {

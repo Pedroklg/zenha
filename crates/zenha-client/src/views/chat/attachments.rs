@@ -177,13 +177,20 @@ pub(super) fn file_entry(
                     ui.colored_label(theme::ERROR, format!("Falhou: {message}"));
                 }
                 TransferStateView::Done { path } => {
-                    let thumb = if file.is_image {
-                        images.texture(ui.ctx(), &file.id, path)
+                    let probe = egui::Rect::from_min_size(
+                        ui.cursor().min,
+                        egui::vec2(THUMB_MAX.0.min(ui.available_width()).max(1.0), THUMB_MAX.1),
+                    );
+                    let visible = ui.is_rect_visible(probe);
+                    let thumb = if !file.is_image {
+                        Some(ThumbState::Failed)
+                    } else if visible {
+                        Some(images.texture(ui.ctx(), &file.id, path))
                     } else {
-                        ThumbState::Failed
+                        images.cached_texture(ui.ctx(), &file.id)
                     };
                     let show_caption = match thumb {
-                        ThumbState::Ready(texture) => {
+                        Some(ThumbState::Ready(texture)) => {
                             let size = texture.resolution_vec2();
                             let max_w = THUMB_MAX.0.min(ui.available_width());
                             let (width, height) = fit_within(size.x, size.y, max_w, THUMB_MAX.1);
@@ -201,11 +208,22 @@ pub(super) fn file_entry(
                             }
                             true
                         }
-                        ThumbState::Loading => {
-                            ui.spinner();
+                        Some(ThumbState::Loading) => {
+                            if visible {
+                                ui.spinner();
+                            } else {
+                                ui.allocate_exact_size(
+                                    egui::vec2(160.0, 90.0),
+                                    egui::Sense::hover(),
+                                );
+                            }
                             true
                         }
-                        ThumbState::Failed => {
+                        None => {
+                            ui.allocate_exact_size(egui::vec2(160.0, 90.0), egui::Sense::hover());
+                            true
+                        }
+                        Some(ThumbState::Failed) => {
                             ui.label(RichText::new(label).font(theme::semibold(13.0)));
                             false
                         }

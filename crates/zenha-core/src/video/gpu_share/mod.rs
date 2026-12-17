@@ -164,7 +164,7 @@ pub(crate) struct GpuShareConfig {
 pub(crate) struct ShareOutput {
     pub fan_out: Arc<VideoFanOut>,
     pub preview: FrameSlot,
-    pub ui_visible: Arc<AtomicBool>,
+    pub preview_visible: Arc<AtomicBool>,
     pub on_end: Box<dyn FnOnce(CaptureEnd) + Send>,
     pub on_fps_adapted: Box<dyn FnMut(u32) + Send>,
 }
@@ -494,13 +494,13 @@ fn run(
     }
     let mut share = Share {
         config,
-        device,
-        context,
         pipeline: Some(pipeline),
+        context,
+        device,
         fan_out: output.fan_out,
         preview: output.preview,
         preview_gate: PreviewGate::new(SHARE_PREVIEW_INTERVAL),
-        ui_visible: output.ui_visible,
+        preview_visible: output.preview_visible,
         on_fps_adapted: output.on_fps_adapted,
     };
     let end = match share.run(stop) {
@@ -516,14 +516,27 @@ fn run(
 
 struct Share {
     config: GpuShareConfig,
-    device: ID3D11Device,
-    context: ID3D11DeviceContext,
+    // Drop the pipeline before the D3D11 context/device so ClearState+Flush releases GPU views.
     pipeline: Option<Pipeline>,
+    context: ID3D11DeviceContext,
+    device: ID3D11Device,
     fan_out: Arc<VideoFanOut>,
     preview: FrameSlot,
     preview_gate: PreviewGate,
-    ui_visible: Arc<AtomicBool>,
+    preview_visible: Arc<AtomicBool>,
     on_fps_adapted: Box<dyn FnMut(u32) + Send>,
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        self.pipeline = None;
+        self.preview.clear();
+        // SAFETY: `context` is a live D3D11 immediate context owned by this thread.
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
+        }
+    }
 }
 
 impl Share {
@@ -689,7 +702,7 @@ impl Share {
     }
 
     fn push_preview(&mut self, now: Instant) {
-        if !self.ui_visible.load(Ordering::Relaxed) || !self.preview_gate.take(now) {
+        if !self.preview_visible.load(Ordering::Relaxed) || !self.preview_gate.take(now) {
             return;
         }
         let Some(pipeline) = self.pipeline.as_mut() else {

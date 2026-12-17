@@ -158,6 +158,8 @@ impl MediaBackend for NoMediaBackend {
 
     fn set_ui_visible(&self, _visible: bool) {}
 
+    fn set_share_preview_visible(&self, _visible: bool) {}
+
     fn set_mic_meter(&self, _enabled: bool) {}
 
     fn play_cue(&self, _cue: Cue) {}

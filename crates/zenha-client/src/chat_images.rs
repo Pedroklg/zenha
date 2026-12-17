@@ -9,6 +9,7 @@ use image::{ImageReader, Limits};
 use zenha_protocol::MAX_FILE_BYTES;
 
 const MAX_ENTRIES: usize = 64;
+const MAX_IN_FLIGHT: usize = 2;
 const MAX_SIDE: u32 = 8192;
 const MAX_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 const THUMB_WIDTH: u32 = 480;
@@ -33,6 +34,8 @@ type Decoded = (String, Result<egui::ColorImage, ()>);
 pub struct ChatImages {
     slots: HashMap<String, Slot>,
     order: VecDeque<String>,
+    pending: VecDeque<(String, PathBuf)>,
+    in_flight: usize,
     sender: Sender<Decoded>,
     receiver: Receiver<Decoded>,
 }
@@ -43,6 +46,8 @@ impl Default for ChatImages {
         Self {
             slots: HashMap::new(),
             order: VecDeque::new(),
+            pending: VecDeque::new(),
+            in_flight: 0,
             sender,
             receiver,
         }
@@ -50,14 +55,17 @@ impl Default for ChatImages {
 }
 
 impl ChatImages {
+    pub fn cached_texture(&mut self, ctx: &egui::Context, id: &str) -> Option<ThumbState> {
+        self.drain(ctx);
+        self.slots.get(id).map(slot_state)
+    }
+
     pub fn texture(&mut self, ctx: &egui::Context, id: &str, path: &Path) -> ThumbState {
         self.drain(ctx);
         match self.slots.get(id) {
-            Some(Slot::Loading) => ThumbState::Loading,
-            Some(Slot::Ready(texture)) => ThumbState::Ready(texture.clone()),
-            Some(Slot::Failed) => ThumbState::Failed,
+            Some(slot) => slot_state(slot),
             None => {
-                self.start(ctx, id, path);
+                self.enqueue(ctx, id, path);
                 match self.slots.get(id) {
                     Some(Slot::Failed) => ThumbState::Failed,
                     _ => ThumbState::Loading,
@@ -69,6 +77,7 @@ impl ChatImages {
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.slots.retain(|id, _| keep(id));
         self.order.retain(|id| self.slots.contains_key(id));
+        self.pending.retain(|(id, _)| self.slots.contains_key(id));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -79,11 +88,15 @@ impl ChatImages {
     pub fn clear(&mut self) {
         self.slots.clear();
         self.order.clear();
-        while self.receiver.try_recv().is_ok() {}
+        self.pending.clear();
+        while self.receiver.try_recv().is_ok() {
+            self.in_flight = self.in_flight.saturating_sub(1);
+        }
     }
 
     fn drain(&mut self, ctx: &egui::Context) {
         while let Ok((id, result)) = self.receiver.try_recv() {
+            self.in_flight = self.in_flight.saturating_sub(1);
             let Some(slot) = self.slots.get_mut(&id) else {
                 continue;
             };
@@ -96,40 +109,55 @@ impl ChatImages {
                 Err(()) => Slot::Failed,
             };
         }
+        self.pump_queue(ctx);
     }
 
-    fn start(&mut self, ctx: &egui::Context, id: &str, path: &Path) {
+    fn enqueue(&mut self, ctx: &egui::Context, id: &str, path: &Path) {
         while self.order.len() >= MAX_ENTRIES {
             if let Some(oldest) = self.order.pop_front() {
                 self.slots.remove(&oldest);
+                self.pending.retain(|(queued, _)| queued != &oldest);
             }
         }
         self.order.push_back(id.to_owned());
         self.slots.insert(id.to_owned(), Slot::Loading);
+        self.pending.push_back((id.to_owned(), path.to_owned()));
+        self.pump_queue(ctx);
+    }
 
-        let sender = self.sender.clone();
-        let ctx = ctx.clone();
-        let id = id.to_owned();
-        let path: PathBuf = path.to_owned();
-        let task_id = id.clone();
-        let spawned = std::thread::Builder::new()
-            .name("chat-thumbnail".to_owned())
-            .spawn(move || {
-                let result = decode_thumbnail(&path)
-                    .map(|image| {
-                        let size = [image.width() as usize, image.height() as usize];
-                        egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw())
-                    })
-                    .map_err(|err| {
-                        tracing::debug!(%err, path = %path.display(), "could not decode chat image");
-                    });
-                if sender.send((task_id, result)).is_ok() {
-                    ctx.request_repaint();
+    fn pump_queue(&mut self, ctx: &egui::Context) {
+        while self.in_flight < MAX_IN_FLIGHT {
+            let Some((id, path)) = self.pending.pop_front() else {
+                break;
+            };
+            if !matches!(self.slots.get(&id), Some(Slot::Loading)) {
+                continue;
+            }
+            let sender = self.sender.clone();
+            let ctx = ctx.clone();
+            let task_id = id.clone();
+            let spawned = std::thread::Builder::new()
+                .name("chat-thumbnail".to_owned())
+                .spawn(move || {
+                    let result = decode_thumbnail(&path)
+                        .map(|image| {
+                            let size = [image.width() as usize, image.height() as usize];
+                            egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw())
+                        })
+                        .map_err(|err| {
+                            tracing::debug!(%err, path = %path.display(), "could not decode chat image");
+                        });
+                    if sender.send((task_id, result)).is_ok() {
+                        ctx.request_repaint();
+                    }
+                });
+            match spawned {
+                Ok(_) => self.in_flight += 1,
+                Err(err) => {
+                    tracing::debug!(%err, "could not start thumbnail thread");
+                    self.slots.insert(id, Slot::Failed);
                 }
-            });
-        if let Err(err) = spawned {
-            tracing::debug!(%err, "could not start thumbnail thread");
-            self.slots.insert(id, Slot::Failed);
+            }
         }
     }
 }
@@ -464,11 +492,27 @@ mod tests {
         let mut images = ChatImages::default();
         images.slots.insert("a".to_owned(), Slot::Loading);
         images.order.push_back("a".to_owned());
+        images
+            .pending
+            .push_back(("b".to_owned(), PathBuf::from("b.png")));
+        images.in_flight = 1;
         let _ = images.sender.send(("a".to_owned(), Err(())));
         images.clear();
         assert!(images.is_empty());
         assert!(images.order.is_empty());
+        assert!(images.pending.is_empty());
+        assert_eq!(images.in_flight, 0);
         assert!(images.receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn cached_texture_does_not_enqueue_missing_ids() {
+        let ctx = egui::Context::default();
+        let mut images = ChatImages::default();
+        assert!(images.cached_texture(&ctx, "missing").is_none());
+        assert!(images.is_empty());
+        assert!(images.pending.is_empty());
+        assert_eq!(images.in_flight, 0);
     }
 
     #[test]

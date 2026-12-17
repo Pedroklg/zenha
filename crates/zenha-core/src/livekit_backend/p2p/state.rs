@@ -512,6 +512,20 @@ impl P2pState {
         Vec::new()
     }
 
+    pub(super) fn is_sharing(&self) -> bool {
+        self.share.is_some()
+    }
+
+    pub(super) fn needs_tick(&self) -> bool {
+        self.watching.is_some()
+            || self.share.as_ref().is_some_and(|share| {
+                share
+                    .viewers
+                    .values()
+                    .any(|entry| matches!(entry.link, Link::Draining { .. }))
+            })
+    }
+
     /// `watch_mode` and `last_p2p_frame` come from the `Watch`, which switches transports itself.
     pub(super) fn tick(
         &mut self,
@@ -1876,7 +1890,11 @@ mod tests {
         };
         let t0 = Instant::now();
         let mut sharer = P2pState::with_timing(true, 1, timing);
+        assert!(!sharer.is_sharing());
+        assert!(!sharer.needs_tick());
         sharer.share_started(EPOCH, true);
+        assert!(sharer.is_sharing());
+        assert!(!sharer.needs_tick());
         assert_eq!(
             sharer.signal(ALICE, request("a1"), t0),
             vec![open(ALICE, "a1")]

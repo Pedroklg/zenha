@@ -61,6 +61,7 @@ pub enum BackendCall {
     },
     StopWatching,
     SetUiVisible(bool),
+    SetSharePreviewVisible(bool),
     PlayCue(Cue),
 }
 
@@ -495,6 +496,12 @@ impl MediaBackend for FakeBackend {
         let mut state = lock(&self.state);
         state.calls.push(BackendCall::SetUiVisible(visible));
         state.ui_hidden = !visible;
+    }
+
+    fn set_share_preview_visible(&self, visible: bool) {
+        lock(&self.state)
+            .calls
+            .push(BackendCall::SetSharePreviewVisible(visible));
     }
 
     fn set_mic_meter(&self, enabled: bool) {

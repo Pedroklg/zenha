@@ -1,7 +1,7 @@
 //! Noise suppression, noise gate and microphone level reading.
 
 use crate::platform::settings::NoiseMode;
-use crate::state::AppState;
+use crate::state::{AppState, SettingsTab};
 use crate::ui_model::UiCommand;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,9 +32,9 @@ impl AppState {
         vec![UiCommand::SetEchoCancellation(enabled)]
     }
 
-    /// The level meter only matters while the settings are open on a visible window.
+    /// The level meter only matters while the Audio tab is open on a visible window.
     pub fn sync_mic_meter(&mut self, window_visible: bool) -> Option<UiCommand> {
-        let wanted = self.audio.open && window_visible;
+        let wanted = self.audio.open && window_visible && self.settings_tab == SettingsTab::Audio;
         if self.audio.mic_meter_on == wanted {
             return None;
         }
@@ -161,6 +161,22 @@ mod tests {
             Some(UiCommand::SetMicMeter(false))
         );
         assert_eq!(state.sync_mic_meter(true), None);
+
+        state.audio.open = true;
+        assert_eq!(
+            state.sync_mic_meter(true),
+            Some(UiCommand::SetMicMeter(true))
+        );
+        state.settings_tab = SettingsTab::Profile;
+        assert_eq!(
+            state.sync_mic_meter(true),
+            Some(UiCommand::SetMicMeter(false))
+        );
+        state.settings_tab = SettingsTab::Audio;
+        assert_eq!(
+            state.sync_mic_meter(true),
+            Some(UiCommand::SetMicMeter(true))
+        );
     }
 
     #[test]

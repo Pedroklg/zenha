@@ -40,7 +40,6 @@ impl DeferredAction {
         }
     }
 
-    #[cfg(any(windows, test))]
     pub(super) fn cancel(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
     }
@@ -79,6 +78,22 @@ impl App {
         if visible != self.ui_visible {
             self.ui_visible = visible;
             self.session.send(UiCommand::SetUiVisible(visible));
+            if visible {
+                self.cancel_memory_trim();
+            } else {
+                self.on_hidden(ctx);
+            }
+        }
+    }
+
+    pub(super) fn sync_share_preview_visible(&mut self, ctx: &egui::Context) {
+        let visible = !self.is_hidden(ctx)
+            && self.state.is_sharing_local()
+            && !self.state.is_share_preview_collapsed();
+        if visible != self.share_preview_visible {
+            self.share_preview_visible = visible;
+            self.session
+                .send(UiCommand::SetSharePreviewVisible(visible));
         }
     }
 
@@ -89,10 +104,20 @@ impl App {
         }
     }
 
-    pub(super) fn on_hidden_to_tray(&mut self, ctx: &egui::Context) {
+    pub(super) fn schedule_memory_trim(&self) {
+        if !cfg!(test) {
+            self.tray_trim.arm(TRAY_TRIM_DELAY, trim_working_set);
+        }
+    }
+
+    pub(super) fn cancel_memory_trim(&self) {
+        self.tray_trim.cancel();
+    }
+
+    pub(super) fn on_hidden(&mut self, ctx: &egui::Context) {
         self.release_hidden_textures();
         ctx.request_repaint();
-        self.tray_trim.arm(TRAY_TRIM_DELAY, trim_working_set);
+        self.schedule_memory_trim();
     }
 
     pub(super) fn release_hidden_textures(&mut self) {
