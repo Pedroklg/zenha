@@ -42,6 +42,11 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env().context("loading configuration")?;
+
+    if std::env::args().nth(1).as_deref() == Some("grant-admin") {
+        let store = ChatStore::open(&config.chat_db_path).context("opening database")?;
+        return grant_admin(&store, std::env::args().nth(2)).await;
+    }
     tracing::info!(?config, "starting");
 
     let db_path = config.chat_db_path.clone();
@@ -92,6 +97,29 @@ async fn main() -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await
     .context("serving")
+}
+
+/// Without an id, lists the accounts so the owner can pick theirs.
+async fn grant_admin(store: &ChatStore, user_id: Option<String>) -> anyhow::Result<()> {
+    let users = store.list_users().await?;
+    let Some(user_id) = user_id else {
+        for user in users {
+            let role = if user.is_admin { "admin" } else { "" };
+            println!("{}\t{}\t{role}", user.user_id, user.last_name);
+        }
+        return Ok(());
+    };
+    let user = users
+        .iter()
+        .find(|user| user.user_id == user_id)
+        .context("no account with this id; open the app on this server first")?;
+    anyhow::ensure!(
+        user.device_count > 0,
+        "this account has no linked PC yet; open the app on this server first"
+    );
+    store.add_admin(user_id).await?;
+    println!("admin granted to {}", user.last_name);
+    Ok(())
 }
 
 async fn shutdown_signal() {
