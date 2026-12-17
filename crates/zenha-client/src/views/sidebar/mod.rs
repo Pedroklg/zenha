@@ -5,10 +5,11 @@ mod rooms;
 
 use std::collections::BTreeMap;
 
-use eframe::egui::{self, Margin, RichText, Stroke};
+use eframe::egui::{self, Align, Layout, Margin, RichText, Stroke};
 use zenha_protocol::RoomSummary;
 
 use super::room::{FOOTER_HEIGHT, HEADER_HEIGHT};
+use crate::icons;
 use crate::state::{
     ConnectionStatus, LocalShare, ModerationScope, ShareState, UpdateBanner, UserAction,
     room_display_title,
@@ -46,6 +47,7 @@ pub(super) struct SidebarArgs<'a> {
     pub(super) local_identity: &'a str,
     pub(super) participants: &'a [ParticipantView],
     pub(super) share: Option<&'a ShareState>,
+    pub(super) stream_volume: u8,
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
     pub(super) rooms_error: Option<&'a str>,
@@ -53,6 +55,7 @@ pub(super) struct SidebarArgs<'a> {
     pub(super) update_banner: Option<&'a UpdateBanner>,
     pub(super) moderation: &'a ModerationScope,
 }
+
 pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Vec<UserAction>) {
     let sidebar_width = sidebar_width_for_window(ui.max_rect().width());
     let compact = sidebar_width < SIDEBAR_WIDTH;
@@ -75,33 +78,37 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                 )
                 .show(ui, |ui| {
                     let rect = ui.max_rect();
-                    let brand_font = theme::display(20.0);
-                    let host_font = egui::FontId::proportional(12.0);
-                    let line_gap = 1.0;
-                    let (brand_h, host_h) = ui.fonts_mut(|fonts| {
-                        (fonts.row_height(&brand_font), fonts.row_height(&host_font))
-                    });
-                    let content_h = if args.server_host.is_empty() {
-                        brand_h
+                    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+                    let subtitle = if args.server_host.is_empty() {
+                        version.to_owned()
                     } else {
-                        brand_h + line_gap + host_h
+                        format!("{version} · {}", args.server_host)
                     };
-                    let top_pad = ((rect.height() - content_h) * 0.5).max(0.0);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.add_space(top_pad);
-                        ui.label(RichText::new("Zenha").font(brand_font).color(theme::TEXT));
-                        if !args.server_host.is_empty() {
-                            ui.add_space(line_gap);
+                    let brand_font = theme::display(18.0);
+                    let subtitle_font = egui::FontId::proportional(11.0);
+                    let content_h = ui.fonts_mut(|fonts| {
+                        fonts.row_height(&brand_font) + fonts.row_height(&subtitle_font)
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if args.moderation.can_manage_server()
+                            && icons::icon_button(ui, 28.0, icons::plus, false, "Criar sala")
+                                .clicked()
+                        {
+                            actions.push(UserAction::OpenCreateRoom);
+                        }
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.add_space(((rect.height() - content_h) * 0.5).max(0.0));
+                            ui.label(RichText::new("Zenha").font(brand_font).color(theme::TEXT));
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(args.server_host)
-                                        .font(host_font)
+                                    RichText::new(subtitle)
+                                        .font(subtitle_font)
                                         .color(theme::TEXT_WEAK),
                                 )
                                 .truncate(),
                             );
-                        }
+                        });
                     });
                     let full = ui.clip_rect();
                     ui.painter().hline(
@@ -165,7 +172,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                 .frame(
                     egui::Frame::new()
                         .fill(theme::PANEL)
-                        .inner_margin(Margin::same(12)),
+                        .inner_margin(Margin::symmetric(8, 8)),
                 )
                 .show(ui, |ui| {
                     rooms_list(
@@ -175,6 +182,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                             local_identity: args.local_identity,
                             participants: args.participants,
                             share: args.share,
+                            stream_volume: args.stream_volume,
                             participant_volumes: args.participant_volumes,
                             rooms: args.rooms,
                             rooms_error: args.rooms_error,

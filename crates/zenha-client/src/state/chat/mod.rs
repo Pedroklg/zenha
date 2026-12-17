@@ -371,7 +371,7 @@ impl AppState {
         }
         match &self.screen {
             Screen::InRoom(room) => {
-                room.chat.open
+                (room.chat.open || room.share.watching.is_none())
                     && room.chat.viewer.is_none()
                     && !room.share.watching.as_ref().is_some_and(|w| w.fullscreen)
             }

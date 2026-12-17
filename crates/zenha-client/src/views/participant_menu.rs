@@ -1,72 +1,20 @@
-//! Context menu for individual volume and admin actions on participants.
+//! Menu of a person in the sidebar: watch, stream sound, individual volume and admin actions.
 
-use eframe::egui::{self, RichText, Vec2};
+use eframe::egui::{self, RichText};
 use zenha_protocol::RoomSummary;
 
+use super::room_watch::stream_volume_slider;
 use crate::state::{DEFAULT_PARTICIPANT_VOLUME, MAX_PARTICIPANT_VOLUME, UserAction};
 use crate::theme;
 
-pub(super) const VOLUME_MENU_TOOLTIP: &str = "Clique direito para ajustar o volume";
-pub(super) const ADMIN_MENU_TOOLTIP: &str = "Clique direito para moderar";
+const MENU_WIDTH: f32 = 216.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum VolumeMenuScope {
-    Sidebar,
-    Grid,
-    Strip,
+fn participant_menu_id(identity: &str) -> egui::Id {
+    egui::Id::unique(("participant_menu", identity))
 }
 
-fn participant_volume_popup_id(scope: VolumeMenuScope, identity: &str) -> egui::Id {
-    egui::Id::unique(("participant_volume_popup", scope, identity))
-}
-
-pub(super) fn is_volume_menu_open(
-    ctx: &egui::Context,
-    scope: VolumeMenuScope,
-    identity: &str,
-) -> bool {
-    egui::Popup::is_id_open(ctx, participant_volume_popup_id(scope, identity))
-}
-
-pub(super) fn menu_trigger_button(
-    ui: &mut egui::Ui,
-    size: Vec2,
-    active: bool,
-    emphasized: bool,
-    label: &str,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let color = if active {
-        theme::ACCENT_TEXT
-    } else if response.hovered() || response.is_pointer_button_down_on() || emphasized {
-        theme::TEXT_SECONDARY
-    } else {
-        theme::TEXT_WEAK
-    };
-    if ui.is_rect_visible(rect) {
-        let bg = if active || response.is_pointer_button_down_on() {
-            Some(theme::CONTROL_HOVER)
-        } else if response.hovered() {
-            Some(theme::CONTROL)
-        } else {
-            None
-        };
-        if let Some(fill) = bg {
-            ui.painter()
-                .rect_filled(rect, egui::CornerRadius::same(6), fill);
-        }
-        let center = rect.center();
-        let radius = 1.4;
-        let step_y = 3.8;
-        for dy in [-step_y, 0.0, step_y] {
-            ui.painter()
-                .circle_filled(egui::pos2(center.x, center.y + dy), radius, color);
-        }
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
+pub(super) fn is_participant_menu_open(ctx: &egui::Context, identity: &str) -> bool {
+    egui::Popup::is_id_open(ctx, participant_menu_id(identity))
 }
 
 pub(super) fn participant_volume_badge(volume: u16, is_self: bool) -> Option<String> {
@@ -77,72 +25,77 @@ pub(super) fn participant_volume_badge(volume: u16, is_self: bool) -> Option<Str
     }
 }
 
-pub(super) struct ParticipantMenuCtx<'a> {
-    pub(super) scope: VolumeMenuScope,
-    pub(super) identity: &'a str,
-    pub(super) current_volume: Option<u16>,
-    pub(super) is_admin: bool,
-    pub(super) is_sharing: bool,
-    pub(super) current_room: &'a str,
-    pub(super) rooms: &'a [RoomSummary],
-    pub(super) trigger_response: Option<&'a egui::Response>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StreamMenu {
+    pub(super) watching: bool,
+    pub(super) volume: u8,
 }
 
-pub(super) fn participant_volume_menu(
-    card_response: &egui::Response,
+pub(super) struct ParticipantMenuCtx<'a> {
+    pub(super) identity: &'a str,
+    pub(super) current_volume: Option<u16>,
+    /// `Some` while this person shares their screen in the current room.
+    pub(super) stream: Option<StreamMenu>,
+    pub(super) is_admin: bool,
+    pub(super) current_room: &'a str,
+    pub(super) rooms: &'a [RoomSummary],
+}
+
+impl ParticipantMenuCtx<'_> {
+    fn tooltip(&self) -> &'static str {
+        if self.stream.is_some() {
+            "Assistir, volume e opções"
+        } else if self.current_volume.is_some() {
+            "Volume e opções"
+        } else {
+            "Moderar"
+        }
+    }
+}
+
+/// Opens with either mouse button or the keyboard, anchored to the row.
+pub(super) fn participant_menu(
+    row: egui::Response,
     menu: ParticipantMenuCtx<'_>,
     actions: &mut Vec<UserAction>,
 ) {
-    let ctx = &card_response.ctx;
-    let popup_id = participant_volume_popup_id(menu.scope, menu.identity);
+    let ctx = &row.ctx;
+    let popup_id = participant_menu_id(menu.identity);
     let dirty_id = popup_id.with("dirty");
-    let anchor_id = popup_id.with("btn_anchor");
     let mut needs_save = ctx.data_mut(|d| d.get_temp::<bool>(dirty_id).unwrap_or(false));
-    let trigger_clicked = menu.trigger_response.is_some_and(egui::Response::clicked);
 
-    let open_command = if trigger_clicked {
-        if egui::Popup::is_id_open(ctx, popup_id) {
-            ctx.data_mut(|d| d.remove::<egui::Rect>(anchor_id));
-            Some(egui::SetOpenCommand::Bool(false))
-        } else {
-            if let Some(trigger) = menu.trigger_response {
-                let mut rect = trigger.interact_rect;
-                if let Some(to_global) = ctx.layer_transform_to_global(trigger.layer_id) {
-                    rect = to_global * rect;
-                }
-                ctx.data_mut(|d| d.insert_temp(anchor_id, rect));
-            }
-            Some(egui::SetOpenCommand::Bool(true))
-        }
-    } else if card_response.container_secondary_clicked() {
-        ctx.data_mut(|d| d.remove::<egui::Rect>(anchor_id));
+    let open_command = if row.clicked() {
+        Some(egui::SetOpenCommand::Toggle)
+    } else if row.secondary_clicked() {
         Some(egui::SetOpenCommand::Bool(true))
-    } else if card_response.container_clicked() {
-        ctx.data_mut(|d| d.remove::<egui::Rect>(anchor_id));
-        Some(egui::SetOpenCommand::Bool(false))
     } else {
         None
     };
-
-    let button_anchor = ctx.data(|d| d.get_temp::<egui::Rect>(anchor_id));
-    let mut builder = egui::Popup::menu(card_response)
+    let popup = egui::Popup::menu(&row)
         .id(popup_id)
         .open_memory(open_command)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    builder = match button_anchor {
-        Some(rect) => builder.anchor(egui::PopupAnchor::ParentRect(rect)),
-        None => builder.at_pointer_fixed(),
-    };
 
-    let popup = builder.show(|ui| {
+    let popup = popup.show(|ui| {
+        ui.set_width(MENU_WIDTH);
         ui.spacing_mut().item_spacing.y = 6.0;
+        ui.spacing_mut().slider_width = MENU_WIDTH - 72.0;
+        if let Some(stream) = menu.stream {
+            if stream.watching {
+                if ui.button("Parar de assistir").clicked() {
+                    actions.push(UserAction::StopWatching);
+                    ui.close();
+                }
+                ui.label(RichText::new("Som da transmissão").color(theme::TEXT_SECONDARY));
+                stream_volume_slider(ui, stream.volume, actions);
+            } else if ui.button("Assistir transmissão").clicked() {
+                actions.push(UserAction::Watch(menu.identity.to_owned()));
+                ui.close();
+            }
+            ui.separator();
+        }
         if let Some(current_volume) = menu.current_volume {
-            ui.label(
-                RichText::new("Volume")
-                    .font(theme::semibold(13.0))
-                    .color(theme::TEXT),
-            );
-            ui.spacing_mut().slider_width = 160.0;
+            ui.label(RichText::new("Volume").color(theme::TEXT_SECONDARY));
             let mut value = current_volume;
             let slider = ui.add(
                 egui::Slider::new(&mut value, 0..=MAX_PARTICIPANT_VOLUME)
@@ -185,7 +138,7 @@ pub(super) fn participant_volume_menu(
                 });
                 ui.close();
             }
-            if menu.is_sharing && ui.button("Parar transmissão").clicked() {
+            if menu.stream.is_some() && ui.button("Parar transmissão").clicked() {
                 actions.push(UserAction::AdminStopShareParticipant {
                     identity: menu.identity.to_owned(),
                 });
@@ -223,9 +176,6 @@ pub(super) fn participant_volume_menu(
 
     let closing = popup.as_ref().is_some_and(|p| p.response.should_close())
         || !egui::Popup::is_id_open(ctx, popup_id);
-    if closing {
-        ctx.data_mut(|d| d.remove::<egui::Rect>(anchor_id));
-    }
     if needs_save && closing {
         actions.push(UserAction::SaveAudioSettings);
         needs_save = false;
@@ -237,6 +187,7 @@ pub(super) fn participant_volume_menu(
             d.remove::<bool>(dirty_id);
         }
     });
+    row.on_hover_text(menu.tooltip());
 }
 
 #[cfg(test)]
@@ -255,73 +206,77 @@ mod tests {
     }
 
     #[test]
-    fn participant_volume_popup_ids_are_stable_and_distinct_per_scope() {
-        let sidebar_a1 = participant_volume_popup_id(VolumeMenuScope::Sidebar, "id-ana");
-        let sidebar_a2 = participant_volume_popup_id(VolumeMenuScope::Sidebar, "id-ana");
-        let grid_a = participant_volume_popup_id(VolumeMenuScope::Grid, "id-ana");
-        let strip_a = participant_volume_popup_id(VolumeMenuScope::Strip, "id-ana");
-        let sidebar_b = participant_volume_popup_id(VolumeMenuScope::Sidebar, "id-bruno");
-
-        assert_eq!(sidebar_a1, sidebar_a2);
-        assert_ne!(sidebar_a1, grid_a);
-        assert_ne!(sidebar_a1, strip_a);
-        assert_ne!(grid_a, strip_a);
-        assert_ne!(sidebar_a1, sidebar_b);
-    }
-
-    #[test]
-    fn menu_trigger_button_opens_volume_popup_on_left_click() {
+    fn menu_opens_with_either_button_and_offers_watch_only_while_sharing() {
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
 
+        struct MenuHarness {
+            stream: Option<StreamMenu>,
+            actions: Vec<UserAction>,
+        }
+
         let mut harness = Harness::builder()
-            .with_size(Vec2::new(400.0, 300.0))
+            .with_size(egui::Vec2::new(400.0, 400.0))
             .with_accessibility_check(false)
             .with_context_setup(theme::install)
-            .build_ui(|ui| {
-                let mut trigger = None;
-                let resp = egui::Frame::new()
-                    .show(ui, |ui| {
-                        ui.label("Ana");
-                        trigger = Some(menu_trigger_button(
-                            ui,
-                            Vec2::splat(24.0),
-                            false,
-                            true,
-                            "Ajustar volume",
-                        ));
-                    })
-                    .response;
-                let mut actions = Vec::new();
-                participant_volume_menu(
-                    &resp,
-                    ParticipantMenuCtx {
-                        scope: VolumeMenuScope::Grid,
-                        identity: "id-ana",
-                        current_volume: Some(100),
-                        is_admin: false,
-                        is_sharing: false,
-                        current_room: "geral",
-                        rooms: &[],
-                        trigger_response: trigger.as_ref(),
-                    },
-                    &mut actions,
-                );
-            });
+            .build_ui_state(
+                |ui, state: &mut MenuHarness| {
+                    let row = ui.button("Ana");
+                    participant_menu(
+                        row,
+                        ParticipantMenuCtx {
+                            identity: "id-ana",
+                            current_volume: Some(100),
+                            stream: state.stream,
+                            is_admin: false,
+                            current_room: "geral",
+                            rooms: &[],
+                        },
+                        &mut state.actions,
+                    );
+                },
+                MenuHarness {
+                    stream: None,
+                    actions: Vec::new(),
+                },
+            );
         harness.run_steps(2);
-        assert!(!is_volume_menu_open(
-            &harness.ctx,
-            VolumeMenuScope::Grid,
-            "id-ana"
-        ));
+        assert!(!is_participant_menu_open(&harness.ctx, "id-ana"));
 
-        harness.get_by_label("Ajustar volume").click();
-        harness.run_steps(2);
-        assert!(is_volume_menu_open(
-            &harness.ctx,
-            VolumeMenuScope::Grid,
-            "id-ana"
-        ));
+        harness.get_by_label("Ana").click();
+        harness.run_steps(3);
+        assert!(is_participant_menu_open(&harness.ctx, "id-ana"));
         assert!(harness.query_by_label("Restaurar 100%").is_some());
+        assert!(harness.query_by_label("Assistir transmissão").is_none());
+
+        harness.get_by_label("Ana").click();
+        harness.run_steps(3);
+        assert!(!is_participant_menu_open(&harness.ctx, "id-ana"));
+
+        harness.state_mut().stream = Some(StreamMenu {
+            watching: false,
+            volume: 80,
+        });
+        harness.get_by_label("Ana").click_secondary();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Som da transmissão").is_none());
+        harness.get_by_label("Assistir transmissão").click();
+        harness.run_steps(3);
+        assert_eq!(
+            harness.state().actions,
+            vec![UserAction::Watch("id-ana".to_owned())]
+        );
+        assert!(!is_participant_menu_open(&harness.ctx, "id-ana"));
+
+        harness.state_mut().stream = Some(StreamMenu {
+            watching: true,
+            volume: 80,
+        });
+        harness.get_by_label("Ana").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Som da transmissão").is_some());
+        harness.get_by_label("Parar de assistir").click();
+        harness.run_steps(3);
+        assert!(harness.state().actions.contains(&UserAction::StopWatching));
     }
 }

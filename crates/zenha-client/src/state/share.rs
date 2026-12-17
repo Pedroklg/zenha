@@ -161,7 +161,7 @@ impl ShareState {
             UiEvent::ScreenShareStarted { preview } => {
                 self.serial += 1;
                 self.local = LocalShare::Active;
-                self.preview_collapsed = false;
+                self.preview_collapsed = true;
                 self.adapted_fps = None;
                 self.preview = Some(PreviewState {
                     feed: preview,
@@ -171,7 +171,7 @@ impl ShareState {
             UiEvent::ScreenShareStopped => {
                 self.local = LocalShare::Idle;
                 self.preview = None;
-                self.preview_collapsed = false;
+                self.preview_collapsed = true;
                 self.adapted_fps = None;
             }
             UiEvent::ShareFpsAdapted { fps } => {
@@ -184,7 +184,7 @@ impl ShareState {
                 if self.local == LocalShare::Starting {
                     self.local = LocalShare::Idle;
                     self.preview = None;
-                    self.preview_collapsed = false;
+                    self.preview_collapsed = true;
                     self.adapted_fps = None;
                 }
             }
@@ -212,7 +212,7 @@ impl ShareState {
     pub(super) fn start(&mut self) {
         self.error = None;
         self.local = LocalShare::Starting;
-        self.preview_collapsed = false;
+        self.preview_collapsed = true;
         self.adapted_fps = None;
     }
 
@@ -331,19 +331,7 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::state::UserAction;
-    use crate::state::test_support::{in_room, person, room, state_with_code};
-
-    struct NoFrames;
-
-    impl crate::ui_model::FrameFeed for NoFrames {
-        fn take_newer(&self, _last_seen: &mut u64) -> Option<crate::ui_model::UiFrame> {
-            None
-        }
-    }
-
-    fn feed() -> FeedHandle {
-        FeedHandle(std::sync::Arc::new(NoFrames))
-    }
+    use crate::state::test_support::{feed, in_room, person, room, state_with_code};
 
     fn target(id: &str, kind: TargetKindView) -> CaptureTargetView {
         CaptureTargetView {
@@ -624,44 +612,31 @@ mod tests {
     }
 
     #[test]
-    fn local_share_preview_toggles_collapse_and_restarts_expanded() {
+    fn local_share_preview_starts_collapsed_and_collapses_again_on_restart() {
         let mut state = state_with_code();
         in_room(&mut state);
+        let toggle = |state: &mut AppState| {
+            assert!(
+                state
+                    .handle_action(UserAction::ToggleSharePreviewCollapsed)
+                    .is_empty()
+            );
+        };
 
-        assert!(
-            state
-                .handle_action(UserAction::ToggleSharePreviewCollapsed)
-                .is_empty()
-        );
+        toggle(&mut state);
         assert!(!room(&state).share.preview_collapsed);
 
         state.apply_event(UiEvent::ScreenShareStarted { preview: feed() });
-        assert!(!room(&state).share.preview_collapsed);
-        assert!(!state.is_share_preview_collapsed());
-
-        assert!(
-            state
-                .handle_action(UserAction::ToggleSharePreviewCollapsed)
-                .is_empty()
-        );
-        assert!(room(&state).share.preview_collapsed);
         assert!(state.is_share_preview_collapsed());
-
-        assert!(
-            state
-                .handle_action(UserAction::ToggleSharePreviewCollapsed)
-                .is_empty()
-        );
-        assert!(!room(&state).share.preview_collapsed);
-
-        state.handle_action(UserAction::ToggleSharePreviewCollapsed);
-        assert!(room(&state).share.preview_collapsed);
+        toggle(&mut state);
+        assert!(!state.is_share_preview_collapsed());
+        toggle(&mut state);
+        assert!(state.is_share_preview_collapsed());
+        toggle(&mut state);
 
         state.apply_event(UiEvent::ScreenShareStopped);
-        assert!(!room(&state).share.preview_collapsed);
-
         state.apply_event(UiEvent::ScreenShareStarted { preview: feed() });
-        assert!(!room(&state).share.preview_collapsed);
+        assert!(state.is_share_preview_collapsed());
     }
 
     #[test]

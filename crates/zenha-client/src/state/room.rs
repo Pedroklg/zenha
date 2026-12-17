@@ -543,7 +543,11 @@ pub(super) fn apply_room_event(
         | UiEvent::ShareFailed { .. }
         | UiEvent::WatchingStarted { .. }
         | UiEvent::WatchingStopped) => {
+            let chat_was_centered = state.share.watching.is_none();
             state.share.apply(share);
+            if chat_was_centered {
+                state.chat.unread = 0;
+            }
             None
         }
         UiEvent::Joined { .. }

@@ -6,7 +6,7 @@ use zenha_protocol::MAX_RECOVERY_CODE_INPUT_LEN;
 use crate::state::{AccountState, RoomState, UserAction, recovery_prompt_message};
 use crate::theme;
 
-pub(crate) fn account_recovery_banner(
+pub(super) fn account_recovery_banner(
     ui: &mut egui::Ui,
     account: &mut AccountState,
     actions: &mut Vec<UserAction>,
@@ -67,7 +67,7 @@ pub(crate) fn account_recovery_banner(
     ui.add_space(12.0);
 }
 
-pub(crate) fn share_error_banner(
+pub(super) fn share_error_banner(
     ui: &mut egui::Ui,
     error: Option<&str>,
     actions: &mut Vec<UserAction>,
@@ -85,7 +85,7 @@ pub(crate) fn share_error_banner(
     }
 }
 
-pub(crate) fn collapsed_chat_notice_banner(
+pub(super) fn collapsed_chat_notice_banner(
     ui: &mut egui::Ui,
     state: &RoomState,
     chat_visible: bool,
@@ -123,8 +123,9 @@ pub(super) fn dismissible_banner(
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Fechar").clicked() {
+            let row = egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Fechar").clicked() {
                     actions.push(dismiss_action());
                 }
                 ui.add_space(8.0);

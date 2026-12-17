@@ -62,9 +62,9 @@ impl VoiceMode {
 
 /// Default noise gate: cuts what is not voice between words in the own capture modes.
 pub const DEFAULT_NOISE_GATE_DB: i8 = -45;
-pub const DEFAULT_WINDOW_WIDTH: u32 = 960;
+pub const DEFAULT_WINDOW_WIDTH: u32 = 720;
 pub const DEFAULT_WINDOW_HEIGHT: u32 = 600;
-pub const MIN_WINDOW_WIDTH: u32 = 800;
+pub const MIN_WINDOW_WIDTH: u32 = 720;
 pub const MIN_WINDOW_HEIGHT: u32 = 440;
 
 const MIN_VISIBLE_PX_X: i64 = 100;
@@ -978,6 +978,6 @@ mod tests {
             ),
             None
         );
-        assert_eq!(centered_default_position(primary), (480, 240));
+        assert_eq!(centered_default_position(primary), (600, 240));
     }
 }

@@ -99,21 +99,12 @@ fn header(ui: &mut egui::Ui, post: &WebhookPost) {
         ui.label(
             RichText::new(&post.name)
                 .font(theme::semibold(14.0))
-                .color(theme::ACCENT_TEXT),
+                .color(theme::TEXT),
         );
-        egui::Frame::new()
-            .fill(theme::PANEL_DARK)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .corner_radius(CornerRadius::same(4))
-            .inner_margin(Margin::symmetric(5, 1))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(BADGE_LABEL)
-                        .size(10.5)
-                        .color(theme::TEXT_WEAK),
-                );
-            });
-        ui.weak(format_local_hhmm(post.sent_at_unix_ms));
+        ui.weak(format!(
+            "{}, {BADGE_LABEL}",
+            format_local_hhmm(post.sent_at_unix_ms)
+        ));
     });
 }
 
@@ -237,7 +228,8 @@ mod tests {
         harness.run_steps(2);
 
         harness.get_by_label("Gamers Club");
-        harness.get_by_label(BADGE_LABEL);
+        harness.get_by_label_contains(BADGE_LABEL);
+        assert!(harness.query_by_label(BADGE_LABEL).is_none());
         harness.get_by_label("Partida pronta");
         harness.get_by_label("IP da partida:");
         harness.get_by_label("Mapa:");

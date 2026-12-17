@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, CornerRadius, Margin, RichText, Sense, Stroke, Vec2};
 
+use crate::icons;
 use crate::state::{SharePicker, UserAction, WatchState, aspect_fit};
 use crate::theme;
 use crate::ui_model::{CaptureTargetView, FeedHandle, SharePresetView};
@@ -126,7 +127,7 @@ impl VideoRenderer {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, watch: &WatchState) {
-        self.show_feed(ui, watch.serial, &watch.feed, "Aguardando vídeo...");
+        self.show_feed(ui, watch.serial, &watch.feed, "Aguardando vídeo…");
     }
 
     pub fn show_feed(
@@ -196,11 +197,7 @@ pub fn picker(
                         .color(theme::TEXT),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new("×").frame(false))
-                        .on_hover_text("Fechar")
-                        .clicked()
-                    {
+                    if icons::icon_button(ui, 32.0, icons::close, false, "Fechar").clicked() {
                         actions.push(UserAction::CloseSharePicker);
                     }
                 });
@@ -234,7 +231,7 @@ fn content(
     if !picker.loaded {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.weak("Procurando telas e janelas...");
+            ui.weak("Procurando telas e janelas…");
         });
     } else if picker.targets.is_empty() {
         ui.weak("Nenhuma tela ou janela encontrada.");
@@ -455,6 +452,38 @@ mod picker_tests {
             screen.contains_rect(window),
             "{window:?} outside {screen:?}"
         );
+    }
+
+    #[test]
+    fn picker_close_button_is_a_named_icon_button() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(960.0, 620.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (state, cache, sent): &mut (SharePicker, ThumbnailCache, Vec<UserAction>)| {
+                    theme::install(ui.ctx());
+                    sent.extend(super::picker(ui.ctx(), state, cache));
+                },
+                (
+                    SharePicker {
+                        open: true,
+                        loaded: true,
+                        ..SharePicker::default()
+                    },
+                    ThumbnailCache::default(),
+                    Vec::new(),
+                ),
+            );
+        harness.run_steps(3);
+
+        assert!(harness.query_by_label("×").is_none());
+        let close = harness.get_by_label("Fechar");
+        assert_eq!(close.rect().size(), Vec2::splat(32.0));
+        close.click();
+        harness.run_steps(2);
+        assert!(harness.state().2.contains(&UserAction::CloseSharePicker));
     }
 
     #[test]
