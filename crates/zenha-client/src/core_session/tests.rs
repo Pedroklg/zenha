@@ -702,16 +702,6 @@ fn mic_meter_translates_to_core() {
 
 #[test]
 fn admin_commands_translate_to_core() {
-    assert_eq!(
-        to_core(UiCommand::AdminLogin {
-            password: "pw".to_owned(),
-        }),
-        Command::AdminLogin {
-            password: "pw".to_owned(),
-        }
-    );
-    assert_eq!(to_core(UiCommand::AdminLogout), Command::AdminLogout);
-
     let action = zenha_core::AdminAction::MuteParticipant {
         room: "sala-1".to_owned(),
         identity: "bob".to_owned(),

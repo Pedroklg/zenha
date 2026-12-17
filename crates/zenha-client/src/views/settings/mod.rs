@@ -372,5 +372,5 @@ fn server_tab(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<
         ui.small(RichText::new("Link copiado.").color(theme::ACCENT_TEXT));
     }
 
-    admin_section(ui, view.can_admin, view.admin, view.rooms, actions);
+    admin_section(ui, view.admin, view.rooms, actions);
 }

@@ -12,6 +12,8 @@ use super::admin::AdminSession;
 
 impl Session {
     pub(super) async fn recover_account(&mut self, code: String) {
+        // Someone recovering an account must not get a new one from the lobby if the code is wrong.
+        self.lobby_registration_tried = true;
         let Some(canonical) = normalize_recovery_code(&code) else {
             self.emit(Event::CommandFailed(SessionError::InvalidRecoveryCode));
             return;
@@ -102,8 +104,10 @@ impl Session {
         }
     }
 
+    /// Finds out once whether the account moderates, then renews the hourly token on expiry.
     pub(super) async fn try_auto_admin_login(&mut self) {
-        if self.auto_admin_checked || self.admin.is_some() {
+        let expired = self.admin.is_some() && self.active_admin_token().is_none();
+        if !expired && (self.auto_admin_checked || self.admin.is_some()) {
             return;
         }
         let Some(device_secret) = self.config.device_secret.clone() else {
@@ -126,6 +130,7 @@ impl Session {
             }
             Err(SessionError::AdminForbidden | SessionError::AdminDisabled) => {
                 self.auto_admin_checked = true;
+                self.admin_logout();
             }
             Err(SessionError::DeviceSecretRejected) => {
                 self.auto_admin_checked = true;
@@ -153,6 +158,66 @@ mod tests {
     use crate::testing::AdminTokenCall;
 
     use super::super::test_support::{config, harness, harness_with};
+
+    #[tokio::test(start_paused = true)]
+    async fn opening_the_lobby_links_the_pc_and_reloads_rooms_as_a_member() {
+        let mut h = harness();
+        h.tokens.enable_accounts();
+        h.send(Command::RefreshRooms);
+        assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+        assert!(matches!(h.next().await, Event::AccountReady { .. }));
+        assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+        assert_eq!(
+            h.tokens.rooms_device_secrets(),
+            vec![None, Some("fake-device-secret-1".to_owned())]
+        );
+        assert_eq!(h.tokens.register_calls().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rejected_recovery_code_does_not_create_another_account() {
+        let mut h = harness();
+        h.tokens.enable_accounts();
+        h.tokens
+            .push_recover_result(Err(SessionError::InvalidRecoveryCode));
+        h.send(Command::RecoverAccount {
+            code: "ABCD2-EFGH3-JKMN4-PQRST".to_owned(),
+        });
+        assert_eq!(
+            h.next().await,
+            Event::CommandFailed(SessionError::InvalidRecoveryCode)
+        );
+        h.send(Command::RefreshRooms);
+        assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+        h.send(Command::RefreshRooms);
+        assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+        assert!(h.tokens.register_calls().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_moderation_token_is_renewed_until_the_role_is_revoked() {
+        let mut cfg = config();
+        cfg.device_secret = Some("saved-secret".to_owned());
+        let mut h = harness_with(cfg);
+        for _ in 0..2 {
+            h.tokens.push_admin_login_result(Ok(AdminLoginResponse {
+                token: "expired".to_owned(),
+                expires_at: 1,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+            }));
+        }
+        h.tokens
+            .push_admin_login_result(Err(SessionError::AdminForbidden));
+        for active in [true, true, false] {
+            h.send(Command::RefreshRooms);
+            assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+            assert!(matches!(
+                h.next().await,
+                Event::AdminChanged { active: now, .. } if now == active
+            ));
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn first_private_room_unlock_uses_the_new_device() {

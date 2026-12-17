@@ -302,9 +302,17 @@ The token server keeps saved messages, rooms (seeded once from `ZENHA_ROOM_LIST`
 
 ### Admin
 
-Admin routes are off by default: without `ZENHA_ADMIN_CODE_HASH`, every `/admin/*` route returns `404`.
+Admins are accounts. To make yours the first one, open the app on your server once, then run on the VM:
 
-To set or rotate the admin password:
+```bash
+cd /opt/zenha
+docker compose exec token-server zenha-server grant-admin            # lists account ids and names
+docker compose exec token-server zenha-server grant-admin <account-id>
+```
+
+Restart the app to see the admin tools. No password is needed.
+
+Clients up to v0.3.0 can also sign in with an admin password. To set or rotate it:
 
 1. Hash it with `echo "password" | cargo run --quiet -p zenha-server -- hash-password`, or on the VM with `docker run --rm -i "$ZENHA_IMAGE" hash-password`.
 2. Set `ZENHA_ADMIN_CODE_HASH='$argon2id$...'` in `/opt/zenha/.env` (single quotes, so `$` is not expanded), or rerun `setup-server.sh` with `ADMIN_PASSWORD=...` or `ZENHA_ADMIN_CODE_HASH=...`.

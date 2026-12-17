@@ -61,7 +61,7 @@ impl Session {
             return;
         }
         // A first visit can be to a private room. Bind the password check to the account.
-        self.register_before_unlock().await;
+        self.register_now().await;
         let request = UnlockRoomRequest {
             invite_code: self.config.invite_code.clone(),
             password,
@@ -163,6 +163,7 @@ impl Session {
                     .filter_map(|r| Some((r.name.clone(), r.parent.clone()?)))
                     .collect();
                 self.emit(Event::RoomsUpdated(rooms));
+                self.register_from_lobby().await;
                 self.try_auto_admin_login().await;
             }
             Err(SessionError::DeviceSecretRejected) => {

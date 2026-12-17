@@ -7,27 +7,16 @@ use crate::state::{AdminTab, room_display_title};
 
 pub(super) fn admin_section(
     ui: &mut egui::Ui,
-    can_admin: bool,
     admin: &mut AdminState,
     rooms: &[RoomSummary],
     actions: &mut Vec<UserAction>,
 ) {
-    section_heading(ui, "Administração", true);
-
-    if !can_admin {
-        ui.weak("Entre em um servidor para usar as ferramentas de administrador.");
+    if !admin.active && admin.error.is_none() && admin.notice.is_none() {
         return;
     }
+    section_heading(ui, "Administração", true);
 
     if admin.is_global_admin() {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = ROW_GAP;
-            ui.label(RichText::new("Admin ativo").color(theme::ACCENT_TEXT));
-            if ui.button("Sair do admin").clicked() {
-                actions.push(UserAction::AdminLogout);
-            }
-        });
-        ui.add_space(ROW_GAP);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
             if ui
@@ -75,42 +64,15 @@ pub(super) fn admin_section(
                 people_section(ui, admin, rooms, actions);
             }
         }
-    } else {
-        if admin.active && !admin.moderated_rooms.is_empty() {
-            let titles: Vec<&str> = admin
-                .moderated_rooms
-                .iter()
-                .map(|id| room_display_title(rooms, id))
-                .collect();
-            ui.label(
-                RichText::new(format!("Moderador em: {}", titles.join(", ")))
-                    .color(theme::ACCENT_TEXT),
-            );
-            ui.add_space(ROW_GAP);
-        }
-        ui.label("Senha de administrador");
-        ui.add_space(CONTROL_GAP);
-        let pw_resp = ui.add_enabled(
-            !admin.logging_in,
-            egui::TextEdit::singleline(&mut admin.password_input)
-                .password(true)
-                .desired_width(COMBO_WIDTH),
+    } else if admin.active && !admin.moderated_rooms.is_empty() {
+        let titles: Vec<&str> = admin
+            .moderated_rooms
+            .iter()
+            .map(|id| room_display_title(rooms, id))
+            .collect();
+        ui.label(
+            RichText::new(format!("Moderador em: {}", titles.join(", "))).color(theme::ACCENT_TEXT),
         );
-        ui.add_space(ROW_GAP);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = ROW_GAP;
-            let enter = pw_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui
-                .add_enabled(!admin.logging_in, egui::Button::new("Entrar como admin"))
-                .clicked()
-                || (!admin.logging_in && enter)
-            {
-                actions.push(UserAction::AdminLogin);
-            }
-            if admin.logging_in {
-                ui.spinner();
-            }
-        });
     }
 
     let message = match (&admin.error, &admin.notice) {
@@ -157,7 +119,7 @@ mod tests {
             .with_context_setup(theme::install)
             .build_ui_state(
                 |ui, (state, actions): &mut (AdminState, Vec<UserAction>)| {
-                    admin_section(ui, true, state, &[], actions);
+                    admin_section(ui, state, &[], actions);
                 },
                 (admin, Vec::new()),
             );
@@ -179,7 +141,7 @@ mod tests {
     }
 
     #[test]
-    fn admin_people_tab_manages_roles_ticket_and_unlinking_while_hiding_password_field() {
+    fn admin_people_tab_manages_roles_ticket_and_unlinking() {
         let rooms = vec![
             RoomSummary {
                 name: "geral".to_owned(),
@@ -228,14 +190,12 @@ mod tests {
                         Vec<RoomSummary>,
                         Vec<UserAction>,
                     )| {
-                        admin_section(ui, true, state, rooms, actions);
+                        admin_section(ui, state, rooms, actions);
                     },
                     (admin, rooms, Vec::new()),
                 );
         harness.run_steps(2);
 
-        // Password login is hidden when already global admin.
-        assert!(harness.query_by_label("Senha de administrador").is_none());
         assert!(harness.query_by_label("Pessoas").is_some());
         assert!(harness.query_by_label("Ana").is_some());
         assert!(harness.query_by_label("TKT01-ZENHA-23456-789AB").is_some());
@@ -321,7 +281,7 @@ mod tests {
                         Vec<RoomSummary>,
                         Vec<UserAction>,
                     )| {
-                        admin_section(ui, true, state, rooms, actions);
+                        admin_section(ui, state, rooms, actions);
                     },
                     (admin, rooms, Vec::new()),
                 );

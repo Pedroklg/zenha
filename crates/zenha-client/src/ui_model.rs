@@ -71,10 +71,6 @@ pub enum UiCommand {
     SetUiVisible(bool),
     SetMicMeter(bool),
     PlayCue(zenha_core::Cue),
-    AdminLogin {
-        password: String,
-    },
-    AdminLogout,
     Admin(AdminAction),
     RecoverAccount {
         code: String,
@@ -152,11 +148,6 @@ impl fmt::Debug for UiCommand {
             Self::SetUiVisible(visible) => f.debug_tuple("SetUiVisible").field(visible).finish(),
             Self::SetMicMeter(on) => f.debug_tuple("SetMicMeter").field(on).finish(),
             Self::PlayCue(cue) => f.debug_tuple("PlayCue").field(cue).finish(),
-            Self::AdminLogin { .. } => f
-                .debug_struct("AdminLogin")
-                .field("password", &"<redacted>")
-                .finish(),
-            Self::AdminLogout => f.write_str("AdminLogout"),
             Self::Admin(action) => f.debug_tuple("Admin").field(action).finish(),
             Self::RecoverAccount { .. } => f
                 .debug_struct("RecoverAccount")
@@ -510,11 +501,6 @@ mod tests {
 
     #[test]
     fn command_debug_redacts_admin_secrets() {
-        let login = UiCommand::AdminLogin {
-            password: "admin-secret-password".to_owned(),
-        };
-        assert!(!format!("{login:?}").contains("admin-secret-password"));
-
         let invite = UiCommand::Admin(AdminAction::RotateInvite {
             new_code: "new-secret-invite-123".to_owned(),
         });

@@ -105,6 +105,7 @@ impl Session {
     }
 
     fn clear_expired_admin(&mut self) {
+        self.auto_admin_checked = false;
         if self.admin.take().is_some() {
             self.emit(Event::AdminChanged {
                 active: false,
@@ -124,16 +125,10 @@ impl Session {
     }
 
     pub(super) async fn run_admin_action(&mut self, action: AdminAction) {
-        let jwt = match &self.admin {
-            Some(admin) if !admin.is_expired(unix_ms() / 1000) => admin.token.clone(),
-            Some(_) => {
-                self.clear_expired_admin();
-                return;
-            }
-            None => {
-                self.emit(Event::CommandFailed(SessionError::AdminUnauthorized));
-                return;
-            }
+        self.try_auto_admin_login().await;
+        let Some(jwt) = self.active_admin_token() else {
+            self.clear_expired_admin();
+            return;
         };
         if let Err(err) = validate_admin_action(&action) {
             self.emit(Event::CommandFailed(err));

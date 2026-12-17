@@ -436,6 +436,17 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     check_labels(&harness, &["Gamers Club"]);
 
     click_tab(&mut harness, "Servidor");
+    check_labels(&harness, &["Servidor:", "Copiar link de convite"]);
+    assert!(harness.query_by_label("Administração").is_none());
+    harness
+        .state_mut()
+        .state
+        .apply_event(crate::ui_model::UiEvent::AdminChanged {
+            active: true,
+            is_admin: true,
+            moderated_rooms: Vec::new(),
+        });
+    harness.run_steps(2);
     check_labels(
         &harness,
         &["Servidor:", "Copiar link de convite", "Administração"],

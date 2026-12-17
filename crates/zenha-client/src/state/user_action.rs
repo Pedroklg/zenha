@@ -102,8 +102,6 @@ pub enum UserAction {
     DismissUpdate,
     DismissLobbyNotice,
     RefreshRooms,
-    AdminLogin,
-    AdminLogout,
     #[cfg(test)]
     RotateInvite,
     RequestRotateInvite,

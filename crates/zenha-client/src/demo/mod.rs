@@ -27,7 +27,6 @@ pub const DEMO_PASSWORD: &str = "demo";
 pub const DEMO_AVATAR_IDENTITY: &str = "demo-ana";
 pub const DEMO_AVATAR_VERSION: &str = "demo";
 pub const DEMO_RECOVERY_CODE: &str = "DEMO2-ZENHA-34567-89ABC";
-pub const DEMO_MOD_PASSWORD: &str = "mod";
 const FAILING_ROOM: &str = "falha";
 /// Password of the "VIP" room (and its child "Cantinho") in demo mode.
 pub const DEMO_ROOM_PASSWORD: &str = "demo";

@@ -98,9 +98,30 @@ impl Session {
             })
     }
 
-    pub(super) async fn register_before_unlock(&mut self) {
+    /// Links this PC outside a join. A join in progress registers on its own; doing both would
+    /// claim the account twice.
+    pub(super) async fn register_now(&mut self) {
+        if matches!(self.phase, Phase::Connecting { .. }) {
+            return;
+        }
         let registration = register_device(self.tokens.as_ref(), self.registration_request()).await;
         self.apply_registration(registration);
+    }
+
+    /// Private rooms only open for members, so the PC must be linked before the first join.
+    /// Tried once per session; later joins retry.
+    pub(super) async fn register_from_lobby(&mut self) {
+        if self.lobby_registration_tried
+            || self.config.device_secret.is_some()
+            || !matches!(self.phase, Phase::Idle)
+        {
+            return;
+        }
+        self.lobby_registration_tried = true;
+        self.register_now().await;
+        if self.config.device_secret.is_some() {
+            self.refresh_rooms_or_queue();
+        }
     }
 
     fn apply_registration(&mut self, registration: Option<RegisterStep>) {
