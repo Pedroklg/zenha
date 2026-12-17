@@ -16,7 +16,7 @@ Voice rooms for friends who play together on Windows. See who's online, talk whi
 
 Want to explore on your own? Run `zenha.exe --demo` to try simulated rooms, messages and screen sharing without a server.
 
-> **Coming in v0.3.0** · Zenha creates an account automatically on each server. Save the recovery code shown on first connection to restore your account on another PC. Server admins can grant membership and assign moderators.
+> Zenha creates an account automatically on each server. Save the recovery code shown on first connection to restore your account on another PC. Server admins can grant membership and assign moderators.
 
 ## Inside a room
 
