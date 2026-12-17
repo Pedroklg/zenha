@@ -12,6 +12,7 @@ pub const ADMIN_TOKEN_KIND: &str = "zenha-admin";
 pub const ADMIN_ROLE_ATTR: &str = "zenha_role";
 pub const ADMIN_AUTH_ATTR: &str = "zenha_auth";
 pub const ADMIN_AUTH_ACCOUNT: &str = "account";
+pub const ADMIN_DEVICE_ATTR: &str = "zenha_device";
 
 const SERVER_TOKEN_TTL_SECS: u64 = 60;
 const NBF_LEEWAY_SECS: i64 = 5;
@@ -157,13 +158,19 @@ pub fn mint_admin(config: &Config, client_id: &str) -> Result<(String, u64), Tok
     )
 }
 
-pub fn mint_account_admin(config: &Config, user_id: &str) -> Result<(String, u64), TokenError> {
+/// Bound to the device (`device_hash`), so unlinking it revokes the token.
+pub fn mint_account_admin(
+    config: &Config,
+    user_id: &str,
+    device_hash: String,
+) -> Result<(String, u64), TokenError> {
     mint_admin_with_attributes(
         config,
         user_id,
         HashMap::from([
             (ADMIN_ROLE_ATTR.to_owned(), "admin".to_owned()),
             (ADMIN_AUTH_ATTR.to_owned(), ADMIN_AUTH_ACCOUNT.to_owned()),
+            (ADMIN_DEVICE_ATTR.to_owned(), device_hash),
         ]),
     )
 }
@@ -440,7 +447,7 @@ mod tests {
         assert_eq!(claims.video.can_publish_data, Some(false));
         assert_eq!(claims.video.can_update_own_metadata, None);
 
-        let (acct_jwt, _) = mint_account_admin(&cfg, "user-mod-1").unwrap();
+        let (acct_jwt, _) = mint_account_admin(&cfg, "user-mod-1", "hash".to_owned()).unwrap();
         let acct_claims =
             verify_token(&cfg.livekit_api_key, &cfg.livekit_api_secret, &acct_jwt).unwrap();
         assert_eq!(acct_claims.sub, "user-mod-1");

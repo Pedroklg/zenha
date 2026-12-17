@@ -15,15 +15,8 @@ use crate::secrets::{
 };
 use crate::store::{RegisterOutcome, now_unix_ms};
 
-use super::admin::{OptionalPeerIp, resolved_client_ip};
+use super::admin::{OptionalPeerIp, ip_rate_limit_key};
 use super::{ApiError, AppState, verify_invite};
-
-fn ip_rate_limit_key(peer_ip: Option<std::net::IpAddr>, headers: &HeaderMap) -> String {
-    match resolved_client_ip(peer_ip, headers) {
-        Some(ip) => format!("ip:{ip}"),
-        None => "ip:anon".to_owned(),
-    }
-}
 
 fn generate_credentials() -> Result<(String, String, String, String, String), ApiError> {
     let device_id = Uuid::new_v4().simple().to_string();
@@ -62,9 +55,12 @@ pub(super) async fn register_account(
         tracing::warn!("account register rate limited");
         return Err(ApiError::RateLimited);
     }
-    if !verify_invite(&state, &request.invite_code).await? {
-        return Err(ApiError::Unauthorized);
-    }
+    verify_invite(
+        &state,
+        &ip_rate_limit_key(peer_ip, &headers),
+        &request.invite_code,
+    )
+    .await?;
     validate_client_id(&request.client_id).map_err(|_| ApiError::Invalid("invalid client id"))?;
     validate_display_name(&request.display_name)
         .map_err(|_| ApiError::Invalid("invalid display name"))?;
@@ -109,9 +105,12 @@ pub(super) async fn recover_account(
 ) -> Result<Json<AccountResponse>, ApiError> {
     let request: RecoverAccountRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
-    if !verify_invite(&state, &request.invite_code).await? {
-        return Err(ApiError::Unauthorized);
-    }
+    verify_invite(
+        &state,
+        &ip_rate_limit_key(peer_ip, &headers),
+        &request.invite_code,
+    )
+    .await?;
     validate_display_name(&request.display_name)
         .map_err(|_| ApiError::Invalid("invalid display name"))?;
     let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
@@ -167,8 +166,16 @@ pub(super) async fn recover_account(
 
 pub(super) async fn rotate_recovery_code(
     State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<RecoveryCodeResponse>, ApiError> {
+    if !state
+        .account_register_limiter
+        .check(&ip_rate_limit_key(peer_ip, &headers))
+    {
+        return Err(ApiError::RateLimited);
+    }
     let request: RotateRecoveryCodeRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
     if validate_device_secret(&request.device_secret).is_err() {
@@ -199,6 +206,50 @@ pub(super) async fn rotate_recovery_code(
 
     tracing::info!(%user_id, "recovery code rotated");
     Ok(Json(RecoveryCodeResponse { recovery_code }))
+}
+
+pub(super) async fn devices(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<zenha_protocol::DevicesResponse>, ApiError> {
+    if !state
+        .account_register_limiter
+        .check(&ip_rate_limit_key(peer_ip, &headers))
+    {
+        return Err(ApiError::RateLimited);
+    }
+    let req: zenha_protocol::DevicesRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
+    validate_device_secret(&req.device_secret).map_err(|_| ApiError::InvalidDeviceSecret)?;
+    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+    let mut new_code = None;
+    let unlink = if let Some(id) = req.unlink {
+        let code = generate_recovery_code().map_err(|_| ApiError::SecretGenerationFailure)?;
+        let hash = hash_recovery_code(&code).ok_or(ApiError::SecretGenerationFailure)?;
+        new_code = Some(code);
+        Some((id, hash))
+    } else {
+        None
+    };
+    let (devices, code_valid, removed) = chat
+        .manage_devices(
+            hash_device_secret(&req.device_secret),
+            req.cached_code.as_deref().and_then(hash_recovery_code),
+            unlink,
+        )
+        .await
+        .map_err(|_| ApiError::ChatStoreFailure)?
+        .ok_or(ApiError::InvalidDeviceSecret)?;
+    if !removed {
+        new_code = None;
+    }
+    Ok(Json(zenha_protocol::DevicesResponse {
+        devices,
+        code_valid,
+        new_code,
+    }))
 }
 
 #[cfg(test)]

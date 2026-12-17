@@ -24,7 +24,7 @@ use crate::store::{
 
 use super::chat::validate_chat_id;
 use super::{
-    ApiError, AppState, authenticate_device_secret, authenticate_global_admin,
+    ApiError, AppState, ModerationActor, authenticate_device_secret, authenticate_global_admin,
     authenticate_moderation, room_records, verify_password_hash,
 };
 
@@ -66,6 +66,13 @@ pub(super) fn resolved_client_ip(peer_ip: Option<IpAddr>, headers: &HeaderMap) -
     }
 }
 
+pub(super) fn ip_rate_limit_key(peer_ip: Option<IpAddr>, headers: &HeaderMap) -> String {
+    match resolved_client_ip(peer_ip, headers) {
+        Some(ip) => format!("ip:{ip}"),
+        None => "ip:anon".to_owned(),
+    }
+}
+
 fn forwarded_ip(headers: &HeaderMap) -> Option<IpAddr> {
     let raw = headers.get("x-forwarded-for")?.to_str().ok()?;
     raw.rsplit(',')
@@ -79,6 +86,34 @@ fn validate_room_and_identity(room: &str, identity: &str) -> Result<(), ApiError
     validate_room_name(room).map_err(|_| ApiError::Invalid("invalid room name"))?;
     validate_client_id(identity).map_err(|_| ApiError::Invalid("invalid participant identity"))?;
     Ok(())
+}
+
+/// Room moderators act only in their rooms and never on a global admin.
+async fn authorize_target(
+    state: &AppState,
+    headers: &HeaderMap,
+    room: &str,
+    identity: &str,
+) -> Result<ModerationActor, ApiError> {
+    let actor = authenticate_moderation(state, headers).await?;
+    validate_room_and_identity(room, identity)?;
+    if !actor.can_moderate(room) {
+        return Err(ApiError::ForbiddenAdmin);
+    }
+    if !actor.is_global_admin() {
+        let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+        let target = chat
+            .get_user_roles(identity.to_owned())
+            .await
+            .map_err(|err| {
+                tracing::error!(%err, "loading target roles failed");
+                ApiError::ChatStoreFailure
+            })?;
+        if target.is_admin {
+            return Err(ApiError::ForbiddenAdmin);
+        }
+    }
+    Ok(actor)
 }
 
 async fn hash_room_password(password: String) -> Result<String, ApiError> {
@@ -114,6 +149,7 @@ pub(super) async fn admin_login(
 
     if let Some(secret) = request.device_secret.as_deref() {
         let user_id = authenticate_device_secret(&state, secret, None).await?;
+        let device_hash = crate::secrets::hash_device_secret(secret);
         let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
         if request.password.is_empty() {
             let roles = chat.get_user_roles(user_id.clone()).await.map_err(|err| {
@@ -123,11 +159,13 @@ pub(super) async fn admin_login(
             if !roles.has_any_moderation_role() {
                 return Err(ApiError::ForbiddenAdmin);
             }
-            let (token, expires_at) = crate::token::mint_account_admin(&state.config, &user_id)
-                .map_err(|err| {
-                    tracing::error!(%err, "minting admin token failed");
-                    ApiError::TokenFailure
-                })?;
+            let (token, expires_at) =
+                crate::token::mint_account_admin(&state.config, &user_id, device_hash).map_err(
+                    |err| {
+                        tracing::error!(%err, "minting admin token failed");
+                        ApiError::TokenFailure
+                    },
+                )?;
             let mut moderated_rooms: Vec<String> = roles.moderated_rooms.into_iter().collect();
             moderated_rooms.sort();
             tracing::info!(%user_id, "account moderator logged in");
@@ -161,11 +199,13 @@ pub(super) async fn admin_login(
             tracing::error!(%err, "promoting user to admin failed");
             ApiError::ChatStoreFailure
         })?;
-        let (token, expires_at) = crate::token::mint_account_admin(&state.config, &user_id)
-            .map_err(|err| {
-                tracing::error!(%err, "minting admin token failed");
-                ApiError::TokenFailure
-            })?;
+        let (token, expires_at) =
+            crate::token::mint_account_admin(&state.config, &user_id, device_hash).map_err(
+                |err| {
+                    tracing::error!(%err, "minting admin token failed");
+                    ApiError::TokenFailure
+                },
+            )?;
         tracing::info!(%user_id, "account promoted to admin and logged in");
         return Ok(Json(AdminLoginResponse {
             token,
@@ -361,11 +401,7 @@ pub(super) async fn admin_mute_participant(
     Path((room, identity)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let actor = authenticate_moderation(&state, &headers).await?;
-    validate_room_and_identity(&room, &identity)?;
-    if !actor.can_moderate(&room) {
-        return Err(ApiError::ForbiddenAdmin);
-    }
+    let actor = authorize_target(&state, &headers, &room, &identity).await?;
     map_moderation_result(
         state.moderator.mute_microphone(&room, &identity).await,
         "mute_microphone",
@@ -379,11 +415,7 @@ pub(super) async fn admin_stop_share_participant(
     Path((room, identity)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let actor = authenticate_moderation(&state, &headers).await?;
-    validate_room_and_identity(&room, &identity)?;
-    if !actor.can_moderate(&room) {
-        return Err(ApiError::ForbiddenAdmin);
-    }
+    let actor = authorize_target(&state, &headers, &room, &identity).await?;
     map_moderation_result(
         state.moderator.mute_screen_share(&room, &identity).await,
         "mute_screen_share",
@@ -410,11 +442,7 @@ pub(super) async fn admin_kick_participant(
     Path((room, identity)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let actor = authenticate_moderation(&state, &headers).await?;
-    validate_room_and_identity(&room, &identity)?;
-    if !actor.can_moderate(&room) {
-        return Err(ApiError::ForbiddenAdmin);
-    }
+    let actor = authorize_target(&state, &headers, &room, &identity).await?;
     map_moderation_result(
         state.moderator.remove_participant(&room, &identity).await,
         "remove_participant",
@@ -429,11 +457,7 @@ pub(super) async fn admin_move_participant(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    let actor = authenticate_moderation(&state, &headers).await?;
-    validate_room_and_identity(&room, &identity)?;
-    if !actor.can_moderate(&room) {
-        return Err(ApiError::ForbiddenAdmin);
-    }
+    let actor = authorize_target(&state, &headers, &room, &identity).await?;
     let request: MoveParticipantRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
     validate_room_name(&request.to_room)

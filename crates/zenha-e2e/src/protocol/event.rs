@@ -393,6 +393,7 @@ impl BotEvent {
             | Event::AvatarCached { .. }
             | Event::RoomUnlocked { .. }
             | Event::AccountReady { .. }
+            | Event::DevicesUpdated { .. }
             | Event::RecoveryCodeRotated { .. }
             | Event::AccountRecoveryRequired { .. }
             | Event::AdminWebhooks(_)

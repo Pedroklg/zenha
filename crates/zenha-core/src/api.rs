@@ -434,6 +434,10 @@ pub enum Command {
         code: String,
     },
     /// Generates a new recovery code for this account (invalidates the previous one).
+    ManageDevices {
+        cached: Option<RecoveryCode>,
+        unlink: Option<String>,
+    },
     RotateRecoveryCode,
 }
 
@@ -511,6 +515,7 @@ impl fmt::Debug for Command {
                 .debug_struct("RecoverAccount")
                 .field("code", &"<redacted>")
                 .finish(),
+            Self::ManageDevices { .. } => f.write_str("ManageDevices"),
             Self::RotateRecoveryCode => f.write_str("RotateRecoveryCode"),
         }
     }
@@ -628,6 +633,11 @@ pub enum Event {
         recovery_code: RecoveryCode,
     },
     /// Recovery code rotated on user request; shown once.
+    DevicesUpdated {
+        devices: Vec<zenha_protocol::LinkedDevice>,
+        code_valid: bool,
+        new_code: Option<RecoveryCode>,
+    },
     RecoveryCodeRotated {
         recovery_code: RecoveryCode,
     },

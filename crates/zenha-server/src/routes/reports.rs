@@ -7,11 +7,13 @@ use zenha_protocol::ClientReport;
 
 use crate::store::now_unix_ms;
 
+use super::admin::{OptionalPeerIp, ip_rate_limit_key};
 use super::rooms::INVITE_HEADER;
 use super::{ApiError, AppState, verify_invite};
 
 pub(super) async fn post_client_report(
     State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
@@ -19,9 +21,7 @@ pub(super) async fn post_client_report(
         .get(INVITE_HEADER)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    if !verify_invite(&state, provided).await? {
-        return Err(ApiError::Unauthorized);
-    }
+    verify_invite(&state, &ip_rate_limit_key(peer_ip, &headers), provided).await?;
     let report: ClientReport =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
     report.validate().map_err(ApiError::Invalid)?;

@@ -128,6 +128,14 @@ impl App {
         if self.is_demo {
             return;
         }
+        if std::mem::take(&mut self.state.account.pending_save_code)
+            && let Some(code) = &self.state.account.cached_code
+        {
+            credentials::store_recovery_code(
+                self.state.form.server_url.trim().to_owned(),
+                code.0.clone(),
+            );
+        }
         for op in credential_ops {
             match op {
                 CredentialOp::Store { server, password } => {

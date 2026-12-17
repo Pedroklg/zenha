@@ -53,6 +53,39 @@ impl Session {
         }
     }
 
+    pub(super) async fn manage_devices(
+        &mut self,
+        cached: Option<RecoveryCode>,
+        unlink: Option<String>,
+    ) {
+        let Some(device_secret) = self.config.device_secret.clone() else {
+            self.emit(Event::CommandFailed(SessionError::AccountRequired));
+            return;
+        };
+        let request = zenha_protocol::DevicesRequest {
+            device_secret,
+            cached_code: cached.map(|c| c.0),
+            unlink,
+        };
+        match self.tokens.manage_devices(request).await {
+            Ok(r) => self.emit(Event::DevicesUpdated {
+                devices: r.devices,
+                code_valid: r.code_valid,
+                new_code: r.new_code.map(RecoveryCode),
+            }),
+            Err(err) => self.emit_device_error(err),
+        }
+    }
+
+    fn emit_device_error(&mut self, err: SessionError) {
+        if matches!(err, SessionError::DeviceSecretRejected) {
+            self.emit(Event::AccountRecoveryRequired {
+                reason: AccountRecoveryReason::DeviceSecretRejected,
+            });
+        }
+        self.emit(Event::CommandFailed(err));
+    }
+
     pub(super) async fn rotate_recovery_code(&mut self) {
         let Some(device_secret) = self.config.device_secret.clone() else {
             self.emit(Event::CommandFailed(SessionError::AccountRequired));
@@ -65,13 +98,7 @@ impl Session {
                     recovery_code: RecoveryCode(resp.recovery_code),
                 });
             }
-            Err(SessionError::DeviceSecretRejected) => {
-                self.emit(Event::AccountRecoveryRequired {
-                    reason: AccountRecoveryReason::DeviceSecretRejected,
-                });
-                self.emit(Event::CommandFailed(SessionError::DeviceSecretRejected));
-            }
-            Err(err) => self.emit(Event::CommandFailed(err)),
+            Err(err) => self.emit_device_error(err),
         }
     }
 

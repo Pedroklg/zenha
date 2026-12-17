@@ -4,6 +4,7 @@ use super::*;
 use zenha_protocol::MAX_RECOVERY_CODE_INPUT_LEN;
 
 const AVATAR_PREVIEW_SIZE: f32 = 48.0;
+const UNLINK_WARNING: &str = "Esse dispositivo não entra mais na conta e um novo código de recuperação será gerado. Se ele estiver em uma chamada, pode continuar nela até sair.";
 
 pub(super) fn profile_tab(
     ui: &mut egui::Ui,
@@ -53,11 +54,15 @@ fn account_section(
     ui.label(RichText::new(status).color(theme::TEXT_SECONDARY));
     ui.add_space(ROW_GAP);
 
+    if has_device_secret {
+        device_controls(ui, account, actions);
+    }
     ui.label("Usar código de recuperação");
     ui.add_space(CONTROL_GAP);
     let rec_resp = ui.add_enabled(
         !account.busy,
         egui::TextEdit::singleline(&mut account.recovery_input)
+            .password(true)
             .char_limit(MAX_RECOVERY_CODE_INPUT_LEN)
             .desired_width(COMBO_WIDTH)
             .hint_text("XXXXX-XXXXX-XXXXX-XXXXX"),
@@ -143,6 +148,63 @@ fn avatar_row(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<User
     }
 }
 
+fn device_controls(ui: &mut egui::Ui, a: &mut AccountState, actions: &mut Vec<UserAction>) {
+    ui.add_enabled_ui(!a.busy, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if a.revealed
+                && let Some(code) = &a.cached_code
+            {
+                ui.monospace(&code.0);
+                if ui.button("Copiar").clicked() {
+                    ui.ctx().copy_text(code.0.clone());
+                }
+                if ui.button("Ocultar").clicked() {
+                    a.revealed = false;
+                }
+            } else if ui.button("Mostrar código de recuperação").clicked() {
+                actions.push(UserAction::ManageDevices {
+                    reveal: true,
+                    unlink: None,
+                });
+            }
+            if ui.button("Dispositivos vinculados").clicked() {
+                actions.push(UserAction::ManageDevices {
+                    reveal: false,
+                    unlink: None,
+                });
+            }
+        });
+        if let Some(devices) = &a.devices {
+            for d in devices {
+                ui.horizontal_wrapped(|ui| {
+                    let used = crate::format::format_local_last_used(Some(d.last_used_unix_ms));
+                    let id = d.id.chars().take(6).collect::<String>();
+                    ui.label(format!("{} · {id} · {used}", d.last_name));
+                    if d.current {
+                        ui.weak("Este PC");
+                    } else if ui.button("Desvincular").clicked() {
+                        a.confirm_unlink = Some(d.id.clone());
+                    }
+                });
+                if a.confirm_unlink.as_ref() == Some(&d.id) {
+                    ui.weak(UNLINK_WARNING);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancelar").clicked() {
+                            a.confirm_unlink = None;
+                        }
+                        if ui.button("Confirmar desvinculação").clicked() {
+                            actions.push(UserAction::ManageDevices {
+                                reveal: false,
+                                unlink: Some(d.id.clone()),
+                            });
+                        }
+                    });
+                }
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +213,46 @@ mod tests {
     fn remove_avatar_is_enabled_only_with_a_photo() {
         assert!(!can_remove_avatar(None));
         assert!(can_remove_avatar(Some("0123456789abcdef")));
+    }
+
+    #[test]
+    fn unlinking_another_device_needs_confirmation() {
+        use egui_kittest::{Harness, kittest::Queryable as _};
+
+        let device = |id: &str, current| zenha_protocol::LinkedDevice {
+            id: id.to_owned(),
+            current,
+            last_name: "Ana".to_owned(),
+            last_used_unix_ms: 1_712_000_000_000,
+        };
+        let account = AccountState {
+            devices: Some(vec![device("a1b2c3", true), device("d4e5f6", false)]),
+            ..AccountState::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(560.0, 640.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut (AccountState, Vec<UserAction>)| {
+                    device_controls(ui, &mut state.0, &mut state.1);
+                },
+                (account, Vec::new()),
+            );
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Este PC").is_some());
+        harness.get_by_label("Desvincular").click();
+        harness.run_steps(2);
+        assert!(harness.state().1.is_empty());
+        assert!(harness.query_by_label(UNLINK_WARNING).is_some());
+        harness.get_by_label("Confirmar desvinculação").click();
+        harness.run_steps(2);
+        assert_eq!(
+            harness.state().1,
+            vec![UserAction::ManageDevices {
+                reveal: false,
+                unlink: Some("d4e5f6".to_owned()),
+            }]
+        );
     }
 }

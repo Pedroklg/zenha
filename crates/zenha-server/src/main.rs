@@ -17,7 +17,8 @@ use crate::config::Config;
 use crate::directory::{LiveKitDirectory, OccupantsCache};
 use crate::routes::{
     AccountRecoverLimiter, AccountRegisterLimiter, AdminLoginLimiter, AppState, AvatarRateLimiter,
-    ChatRateLimiter, DEFAULT_ADMIN_FAILURE_DELAY, InviteCache, RoomUnlockLimiter, router,
+    ChatRateLimiter, DEFAULT_ADMIN_FAILURE_DELAY, InviteCache, InviteLimiter, RoomUnlockLimiter,
+    router,
 };
 use crate::store::ChatStore;
 
@@ -45,31 +46,15 @@ async fn main() -> anyhow::Result<()> {
 
     let db_path = config.chat_db_path.clone();
     let seed_rooms = config.rooms.clone();
-    let chat = match tokio::task::spawn_blocking(move || -> anyhow::Result<ChatStore> {
+    let store = tokio::task::spawn_blocking(move || -> anyhow::Result<ChatStore> {
         let store = ChatStore::open(&db_path)?;
         store.seed_rooms_if_empty_sync(&seed_rooms)?;
         Ok(store)
     })
     .await
-    {
-        Ok(Ok(store)) => Some(Arc::new(store)),
-        Ok(Err(err)) => {
-            tracing::error!(
-                path = %config.chat_db_path.display(),
-                %err,
-                "failed to open database; room admin, chat, and invite routes will return 503"
-            );
-            None
-        }
-        Err(err) => {
-            tracing::error!(
-                path = %config.chat_db_path.display(),
-                %err,
-                "database init task failed; room admin, chat, and invite routes will return 503"
-            );
-            None
-        }
-    };
+    .context("database init task failed")?
+    .context("opening account and room database")?;
+    let chat = Some(Arc::new(store));
 
     let listener = TcpListener::bind(config.bind_addr)
         .await
@@ -94,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
         avatar_limiter: Arc::new(AvatarRateLimiter::default()),
         admin_login_limiter: Arc::new(AdminLoginLimiter::default()),
         unlock_limiter: Arc::new(RoomUnlockLimiter::default()),
+        invite_limiter: Arc::new(InviteLimiter::default()),
         account_register_limiter: Arc::new(AccountRegisterLimiter::default()),
         account_recover_limiter: Arc::new(AccountRecoverLimiter::default()),
         admin_failure_delay: DEFAULT_ADMIN_FAILURE_DELAY,

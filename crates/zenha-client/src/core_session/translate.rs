@@ -272,6 +272,15 @@ impl Translator {
                 device_secret,
                 recovery_code,
             }],
+            Event::DevicesUpdated {
+                devices,
+                code_valid,
+                new_code,
+            } => vec![UiEvent::DevicesUpdated {
+                devices,
+                code_valid,
+                new_code,
+            }],
             Event::RecoveryCodeRotated { recovery_code } => {
                 vec![UiEvent::RecoveryCodeRotated { recovery_code }]
             }

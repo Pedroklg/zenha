@@ -138,6 +138,10 @@ pub enum UserAction {
     SubmitRecoveryCode,
     DismissRecoveryPrompt,
     DismissAccountNotice,
+    ManageDevices {
+        reveal: bool,
+        unlink: Option<String>,
+    },
     RequestRotateRecoveryCode,
     SelectAdminTab(AdminTab),
     RefreshAdminUsers,

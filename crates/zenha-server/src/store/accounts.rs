@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use zenha_protocol::AdminUser;
+use zenha_protocol::{AdminUser, LinkedDevice};
 
 use super::{ChatStore, ChatStoreError};
 
@@ -106,6 +106,10 @@ impl ChatStore {
             tx.execute(
                 "UPDATE devices SET last_used_unix_ms = ?1 WHERE device_id = ?2",
                 params![to_sql_ms(now_unix_ms), device_id],
+            )?;
+            tx.execute(
+                "DELETE FROM recovery_tickets WHERE user_id=?1",
+                params![user_id],
             )?;
             tx.execute(
                 "UPDATE users SET recovery_hash = ?1 WHERE user_id = ?2",
@@ -333,6 +337,72 @@ impl ChatStore {
         .await
     }
 
+    /// Lists the caller's devices and optionally unlinks another one of them, which also
+    /// replaces the recovery code the removed device may have saved.
+    /// Returns `(devices, cached code still valid, removed)`, or `None` for an unknown secret.
+    pub async fn manage_devices(
+        &self,
+        secret_hash: String,
+        cached_code_hash: Option<String>,
+        unlink: Option<(String, String)>,
+    ) -> Result<Option<(Vec<LinkedDevice>, bool, bool)>, ChatStoreError> {
+        self.with_conn(move |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let found: Option<(String, String, Option<String>)> = tx
+                .query_row(
+                    "SELECT d.device_id, d.user_id, u.recovery_hash
+                     FROM devices d JOIN users u ON u.user_id = d.user_id
+                     WHERE d.secret_hash = ?1",
+                    params![secret_hash],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((own_device, user_id, recovery_hash)) = found else {
+                return Ok(None);
+            };
+            let mut removed = false;
+            if let Some((target, new_recovery_hash)) = unlink
+                && target != own_device
+            {
+                removed = tx.execute(
+                    "DELETE FROM devices WHERE device_id = ?1 AND user_id = ?2",
+                    params![target, user_id],
+                )? == 1;
+                if removed {
+                    tx.execute(
+                        "UPDATE users SET recovery_hash = ?1 WHERE user_id = ?2",
+                        params![new_recovery_hash, user_id],
+                    )?;
+                    tx.execute(
+                        "DELETE FROM recovery_tickets WHERE user_id = ?1",
+                        params![user_id],
+                    )?;
+                }
+            }
+            let devices = tx
+                .prepare(
+                    "SELECT device_id, last_name, last_used_unix_ms FROM devices
+                     WHERE user_id = ?1
+                     ORDER BY device_id = ?2 DESC, last_used_unix_ms DESC",
+                )?
+                .query_map(params![user_id, own_device], |row| {
+                    let id: String = row.get(0)?;
+                    Ok(LinkedDevice {
+                        current: id == own_device,
+                        id,
+                        last_name: row.get(1)?,
+                        last_used_unix_ms: from_sql_ms(row.get(2)?),
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            tx.commit()?;
+            let code_valid =
+                !removed && cached_code_hash.is_some() && cached_code_hash == recovery_hash;
+            Ok(Some((devices, code_valid, removed)))
+        })
+        .await
+    }
+
     pub async fn unlink_user_devices(
         &self,
         user_id: String,
@@ -349,6 +419,15 @@ impl ChatStore {
             if exists.is_none() {
                 return Ok(None);
             }
+            tx.execute(
+                "DELETE FROM recovery_tickets WHERE user_id=?1",
+                params![user_id],
+            )?;
+            // The removed PCs may have the recovery code saved; only a new admin ticket restores access.
+            tx.execute(
+                "UPDATE users SET recovery_hash = 'revoked:' || user_id WHERE user_id = ?1",
+                params![user_id],
+            )?;
             let removed = tx.execute("DELETE FROM devices WHERE user_id = ?1", params![user_id])?;
             tx.commit()?;
             Ok(Some(removed))
@@ -466,6 +545,10 @@ fn recover_account_sync(
         return Ok(None);
     };
 
+    tx.execute(
+        "DELETE FROM recovery_tickets WHERE user_id=?1",
+        params![user_id],
+    )?;
     tx.execute(
         "UPDATE users SET recovery_hash = ?1 WHERE user_id = ?2",
         params![new_recovery_hash, user_id],

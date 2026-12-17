@@ -17,7 +17,7 @@ use crate::api::SessionError;
 
 #[test]
 fn room_keys_go_in_the_rooms_header_and_the_token_body() {
-    let client = HttpTokenClient::new("http://server.invalid/").unwrap();
+    let client = HttpTokenClient::new("https://server.invalid/").unwrap();
     let keys = BTreeMap::from([
         ("geral".to_owned(), "k1".to_owned()),
         ("vip".to_owned(), "k2".to_owned()),
@@ -26,7 +26,7 @@ fn room_keys_go_in_the_rooms_header_and_the_token_body() {
         .rooms_http_request("convite", &keys, Some("admin-jwt"), Some("dev-secret-1"))
         .build()
         .unwrap();
-    assert_eq!(rooms.url().as_str(), "http://server.invalid/rooms");
+    assert_eq!(rooms.url().as_str(), "https://server.invalid/rooms");
     assert_eq!(rooms.headers()[ROOM_KEYS_HEADER], "geral=k1,vip=k2");
     assert_eq!(rooms.headers()[INVITE_HEADER], "convite");
     assert_eq!(
@@ -193,30 +193,30 @@ fn chat_status_mapping() {
 
 #[test]
 fn url_joins_without_double_slash() {
-    let client = HttpTokenClient::new("http://host:8080/").map(|c| c.url("/token"));
-    assert_eq!(client.as_deref(), Ok("http://host:8080/token"));
+    let client = HttpTokenClient::new("https://host:8080/").map(|c| c.url("/token"));
+    assert_eq!(client.as_deref(), Ok("https://host:8080/token"));
 }
 
 #[test]
 fn chat_urls_build_and_validate() {
-    let Ok(client) = HttpTokenClient::new("http://host:8080/") else {
+    let Ok(client) = HttpTokenClient::new("https://host:8080/") else {
         panic!("valid url should construct client");
     };
     assert_eq!(
         client.chat_url("geral").as_deref(),
-        Ok("http://host:8080/rooms/geral/chat")
+        Ok("https://host:8080/rooms/geral/chat")
     );
     assert_eq!(
         client.chat_history_url("geral", None).as_deref(),
-        Ok("http://host:8080/rooms/geral/chat")
+        Ok("https://host:8080/rooms/geral/chat")
     );
     assert_eq!(
         client.chat_history_url("geral", Some("msg_9-a")).as_deref(),
-        Ok("http://host:8080/rooms/geral/chat?before=msg_9-a")
+        Ok("https://host:8080/rooms/geral/chat?before=msg_9-a")
     );
     assert_eq!(
         client.chat_delete_url("geral", "msg_9-a").as_deref(),
-        Ok("http://host:8080/rooms/geral/chat/msg_9-a")
+        Ok("https://host:8080/rooms/geral/chat/msg_9-a")
     );
     assert!(client.chat_url("../bad").is_err());
     assert!(client.chat_history_url("geral", Some("a&b")).is_err());
@@ -309,22 +309,22 @@ fn admin_action_status_mapping_distinguishes_404_401_403_429() {
 
 #[test]
 fn admin_urls_build_and_validate() {
-    let Ok(client) = HttpTokenClient::new("http://host:8080/") else {
+    let Ok(client) = HttpTokenClient::new("https://host:8080/") else {
         panic!("valid url should construct client");
     };
     assert_eq!(
         client.admin_room_url("geral").as_deref(),
-        Ok("http://host:8080/admin/rooms/geral")
+        Ok("https://host:8080/admin/rooms/geral")
     );
     assert_eq!(
         client
             .admin_participant_url("geral", "ana-1", "kick")
             .as_deref(),
-        Ok("http://host:8080/admin/rooms/geral/participants/ana-1/kick")
+        Ok("https://host:8080/admin/rooms/geral/participants/ana-1/kick")
     );
     assert_eq!(
         client.admin_chat_delete_url("geral", "msg_1").as_deref(),
-        Ok("http://host:8080/admin/rooms/geral/chat/msg_1")
+        Ok("https://host:8080/admin/rooms/geral/chat/msg_1")
     );
     assert!(client.admin_room_url("../bad").is_err());
     assert!(
@@ -337,31 +337,31 @@ fn admin_urls_build_and_validate() {
 
 #[test]
 fn webhook_urls_build_and_validate() {
-    let client = HttpTokenClient::new("http://host:8080/").unwrap();
+    let client = HttpTokenClient::new("https://host:8080/").unwrap();
     assert_eq!(
         client.admin_webhook_url("abc123").as_deref(),
-        Ok("http://host:8080/admin/webhooks/abc123")
+        Ok("https://host:8080/admin/webhooks/abc123")
     );
     assert!(client.admin_webhook_url("../bad").is_err());
     assert!(client.admin_webhook_url("").is_err());
     assert_eq!(
         client.url("/hooks/abc123/tok"),
-        "http://host:8080/hooks/abc123/tok"
+        "https://host:8080/hooks/abc123/tok"
     );
 }
 
 #[test]
 fn avatar_urls_and_status_errors_validate() {
-    let client = HttpTokenClient::new("http://host:8080/").unwrap();
+    let client = HttpTokenClient::new("https://host:8080/").unwrap();
     assert_eq!(
         client
             .avatar_get_url("client-ana", Some("0123456789abcdef"))
             .as_deref(),
-        Ok("http://host:8080/avatar/client-ana?v=0123456789abcdef")
+        Ok("https://host:8080/avatar/client-ana?v=0123456789abcdef")
     );
     assert_eq!(
         client.avatar_get_url("client-ana", None).as_deref(),
-        Ok("http://host:8080/avatar/client-ana")
+        Ok("https://host:8080/avatar/client-ana")
     );
     assert!(client.avatar_get_url("../bad", None).is_err());
     assert!(client.avatar_get_url("client-ana", Some("../bad")).is_err());
@@ -382,4 +382,24 @@ fn avatar_urls_and_status_errors_validate() {
         avatar_status_error(StatusCode::BAD_REQUEST, Some("bad format")),
         SessionError::Avatar("bad format".to_owned())
     );
+}
+
+#[test]
+fn remote_servers_require_tls() {
+    for url in [
+        "http://example.org",
+        "http://localhost.example.org",
+        "http://localhost@remote.org",
+        "ftp://localhost",
+    ] {
+        assert!(HttpTokenClient::new(url).is_err());
+    }
+    for url in [
+        "https://example.org",
+        "http://127.0.0.1:7000",
+        "http://localhost",
+        "http://[::1]",
+    ] {
+        assert!(HttpTokenClient::new(url).is_ok());
+    }
 }

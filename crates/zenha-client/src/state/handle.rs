@@ -328,6 +328,7 @@ impl AppState {
                 self.account.notice = None;
                 Vec::new()
             }
+            UserAction::ManageDevices { reveal, unlink } => self.manage_devices(reveal, unlink),
             UserAction::RequestRotateRecoveryCode => self.request_rotate_recovery_code(),
             UserAction::SelectAdminTab(tab) => {
                 self.admin.tab = tab;

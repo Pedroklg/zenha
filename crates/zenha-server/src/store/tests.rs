@@ -1311,6 +1311,21 @@ async fn account_recovery_tickets_expiry_and_device_unlink_behavior() {
         store.lookup_device_user("sec2".to_owned()).await.unwrap(),
         None
     );
+    // The removed PCs may have the current recovery code saved, so it must be dead too.
+    assert_eq!(
+        store
+            .recover_account(
+                "rec2".to_owned(),
+                "d4".to_owned(),
+                "sec4".to_owned(),
+                "rec4".to_owned(),
+                "Ana".to_owned(),
+                5_500,
+            )
+            .await
+            .unwrap(),
+        None
+    );
     assert_eq!(
         store
             .register_account(

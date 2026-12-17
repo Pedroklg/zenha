@@ -162,6 +162,34 @@ pub fn store_device_secret_in_background(server: String, secret: String) {
     std::thread::spawn(move || store_device_secret(&server, &secret));
 }
 
+#[cfg(windows)]
+const RECOVERY_SERVICE: &str = "Zenha.RecoveryCode";
+
+pub fn load_recovery_code(_server: &str) -> Option<String> {
+    #[cfg(windows)]
+    if !_server.is_empty() {
+        return zenha_core::win_platform::credentials::read_password(RECOVERY_SERVICE, _server)
+            .ok()
+            .flatten();
+    }
+    None
+}
+
+pub fn store_recovery_code(_server: String, _code: String) {
+    #[cfg(windows)]
+    if !_server.is_empty() {
+        std::thread::spawn(move || {
+            if let Err(err) = zenha_core::win_platform::credentials::write_password(
+                RECOVERY_SERVICE,
+                &_server,
+                &_code,
+            ) {
+                tracing::warn!(%err,"failed to save recovery code");
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

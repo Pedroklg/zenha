@@ -16,6 +16,7 @@ impl AppState {
         match event {
             UiEvent::RoomsUpdated(rooms) => self.on_rooms_updated(rooms),
             UiEvent::RoomsFailed { message } => {
+                self.release_account_request(&message);
                 if self.room_password.as_ref().is_some_and(|d| d.busy) {
                     self.on_room_unlock_failed(message);
                 } else {
@@ -80,6 +81,11 @@ impl AppState {
                 device_secret,
                 recovery_code,
             } => self.on_account_ready(user_id, device_secret.0, recovery_code.0),
+            UiEvent::DevicesUpdated {
+                devices,
+                code_valid,
+                new_code,
+            } => self.devices_updated(devices, code_valid, new_code),
             UiEvent::RecoveryCodeRotated { recovery_code } => {
                 self.on_recovery_code_rotated(recovery_code.0);
             }
@@ -133,6 +139,7 @@ impl AppState {
             UiEvent::RemovedFromRoom { reason } => self.on_removed_from_room(reason),
             UiEvent::AdminFailed { message } => self.on_admin_failed(message),
             UiEvent::CommandFailed { message } => {
+                self.release_account_request(&message);
                 self.route_banner_error(message);
             }
             other => self.on_room_event(other),

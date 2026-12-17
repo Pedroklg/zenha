@@ -1474,3 +1474,105 @@ async fn account_moderation_works_without_the_admin_password() {
         assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {uri}");
     }
 }
+
+#[tokio::test]
+async fn devices_are_scoped_to_the_account_and_unlink_rotates_recovery() {
+    let config = test_admin_config();
+    let store = seeded_store(&config.rooms);
+    let app = router(state_with(
+        config,
+        default_fake_dir(),
+        Some(store.clone()),
+        Duration::ZERO,
+    ));
+    let first = register_user(&app, "ana", "Ana PC").await;
+    let other = register_user(&app, "bia", "Bia").await;
+    let req = serde_json::to_string(&RecoverAccountRequest {
+        invite_code: INVITE.into(),
+        code: first.recovery_code.clone(),
+        display_name: "Notebook".into(),
+    })
+    .unwrap();
+    let res = app
+        .clone()
+        .oneshot(json_req("POST", "/account/recover", None, &req))
+        .await
+        .unwrap();
+    let second: AccountResponse = serde_json::from_slice(&body_bytes(res).await).unwrap();
+    let request = |device: &AccountResponse, unlink: Option<String>| {
+        let body = serde_json::to_string(&zenha_protocol::DevicesRequest {
+            device_secret: device.device_secret.clone(),
+            cached_code: Some(device.recovery_code.clone()),
+            unlink,
+        })
+        .unwrap();
+        app.clone()
+            .oneshot(json_req("POST", "/account/devices", None, &body))
+    };
+    let decode = async |res| -> zenha_protocol::DevicesResponse {
+        serde_json::from_slice(&body_bytes(res).await).unwrap()
+    };
+    let list = decode(request(&first, None).await.unwrap()).await;
+    assert!(!list.code_valid);
+    assert_eq!(list.devices.len(), 2);
+    assert!(list.devices[0].current);
+    let target = list.devices[1].id.clone();
+    let foreign = decode(request(&other, Some(target.clone())).await.unwrap()).await;
+    assert_eq!(foreign.devices.len(), 1);
+    assert!(foreign.new_code.is_none());
+    let unchanged = decode(request(&second, Some(target.clone())).await.unwrap()).await;
+    assert!(unchanged.code_valid);
+    assert_eq!(unchanged.devices.len(), 2);
+    let updated = decode(request(&first, Some(target)).await.unwrap()).await;
+    assert_eq!(updated.devices.len(), 1);
+    assert!(updated.new_code.is_some());
+    assert_eq!(
+        request(&second, None).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn moderators_cannot_act_on_the_admin_and_unlinking_revokes_moderation_tokens() {
+    let config = test_admin_config();
+    let store = seeded_store(&config.rooms);
+    let dir = Arc::new(FakeDirectory::default().with_participants("geral", &["u-admin", "bia"]));
+    let app = router(state_with(config, dir, Some(store), Duration::ZERO));
+    let admin = register_user(&app, "u-admin", "Admin").await;
+    let moderator = register_user(&app, "u-mod", "Mod").await;
+    let admin_auth = bearer_for_device(&app, &admin.device_secret, ADMIN_PASSWORD).await;
+    let send = |method: &'static str, uri: String, auth: String| {
+        app.clone().oneshot(empty_req(method, &uri, Some(&auth)))
+    };
+    let added = send(
+        "PUT",
+        "/admin/rooms/geral/moderators/u-mod".to_owned(),
+        admin_auth.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(added.status(), StatusCode::NO_CONTENT);
+    let mod_auth = bearer_for_device(&app, &moderator.device_secret, "").await;
+
+    for action in ["mute", "stop-share", "kick", "move"] {
+        let uri = format!("/admin/rooms/geral/participants/u-admin/{action}");
+        let res = send("POST", uri, mod_auth.clone()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{action}");
+    }
+    let kick_other = "/admin/rooms/geral/participants/bia/kick".to_owned();
+    let res = send("POST", kick_other.clone(), mod_auth.clone())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let unlinked = send(
+        "DELETE",
+        "/admin/users/u-mod/devices".to_owned(),
+        admin_auth,
+    )
+    .await
+    .unwrap();
+    assert_eq!(unlinked.status(), StatusCode::NO_CONTENT);
+    let res = send("POST", kick_other, mod_auth).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}

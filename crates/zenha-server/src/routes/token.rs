@@ -3,22 +3,29 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
+use axum::http::HeaderMap;
 use zenha_protocol::{TokenRequest, TokenResponse, validate_display_name, validate_room_name};
 
 use crate::room_access::{key_matches, lock_owners, move_key_matches};
 
+use super::admin::{OptionalPeerIp, ip_rate_limit_key};
 use super::{ApiError, AppState, resolve_request_identity, room_records, verify_invite};
 
 pub(super) async fn issue_token(
     State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<TokenResponse>, ApiError> {
     let request: TokenRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
 
-    if !verify_invite(&state, &request.invite_code).await? {
-        return Err(ApiError::Unauthorized);
-    }
+    verify_invite(
+        &state,
+        &ip_rate_limit_key(peer_ip, &headers),
+        &request.invite_code,
+    )
+    .await?;
     validate_display_name(&request.display_name)
         .map_err(|_| ApiError::Invalid("invalid display name"))?;
     validate_room_name(&request.room).map_err(|_| ApiError::Invalid("invalid room name"))?;

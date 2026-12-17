@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -16,6 +16,7 @@ use crate::directory::ModerationError;
 use crate::room_access::hmac_sha256;
 use crate::store::{now_unix_ms, token_hash};
 
+use super::admin::{OptionalPeerIp, ip_rate_limit_key};
 use super::{ApiError, AppState, resolve_request_identity, room_records, verify_invite};
 
 const PREFLIGHT_MAX_AGE_SECS: &str = "86400";
@@ -43,13 +44,18 @@ fn personal_hook_sig_matches(secret: &str, identity: &str, provided: &str) -> bo
 
 pub(super) async fn issue_personal_hook(
     State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<PersonalHookResponse>, ApiError> {
     let request: PersonalHookRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
-    if !verify_invite(&state, &request.invite_code).await? {
-        return Err(ApiError::Unauthorized);
-    }
+    verify_invite(
+        &state,
+        &ip_rate_limit_key(peer_ip, &headers),
+        &request.invite_code,
+    )
+    .await?;
     let (identity, _) = resolve_request_identity(
         &state,
         request.device_secret.as_deref(),

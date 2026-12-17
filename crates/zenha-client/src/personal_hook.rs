@@ -58,6 +58,9 @@ fn fetch_blocking(fetch: &PersonalHookFetch) -> Result<String, String> {
     if base.is_empty() {
         return Err("Servidor não configurado.".to_owned());
     }
+    if !zenha_core::secure_server_url(base) {
+        return Err("Use HTTPS para servidores remotos.".into());
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -69,6 +72,7 @@ fn fetch_blocking(fetch: &PersonalHookFetch) -> Result<String, String> {
     zenha_core::install_crypto_provider();
     runtime.block_on(async {
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|err| {
