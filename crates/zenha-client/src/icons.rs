@@ -1,8 +1,7 @@
 //! Icons drawn as glyphs of the bundled Lucide font, and the icon buttons.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Painter, Rect, Response, Sense, Stroke,
-    StrokeKind, Vec2,
+    self, Color32, CornerRadius, FontId, Painter, Rect, Response, Sense, Stroke, StrokeKind, Vec2,
 };
 
 use crate::theme;
@@ -11,13 +10,10 @@ const BUTTON_ICON_SIZE: f32 = 16.0;
 
 fn glyph(painter: &Painter, rect: Rect, color: Color32, code: char) {
     let size = rect.width().min(rect.height());
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        code,
-        FontId::new(size, theme::icon_family()),
-        color,
-    );
+    let font = FontId::new(size, theme::icon_family());
+    let galley = painter.layout_no_wrap(code.to_string(), font, color);
+    let origin = rect.center() - galley.mesh_bounds.center().to_vec2();
+    painter.galley(origin, galley, color);
 }
 
 pub fn mic(painter: &Painter, rect: Rect, color: Color32, off: bool) {
@@ -80,7 +76,26 @@ pub fn close(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
 }
 
 pub fn padlock(painter: &Painter, rect: Rect, color: Color32) {
-    glyph(painter, rect, color, '\u{E10B}');
+    let center = rect.center();
+    let stroke = Stroke::new(1.0, color);
+    let point = |x, y| center + egui::vec2(x, y);
+    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+        [
+            point(-2.5, -0.5),
+            point(-2.5, -7.0),
+            point(2.5, -7.0),
+            point(2.5, -0.5),
+        ],
+        false,
+        Color32::TRANSPARENT,
+        stroke,
+    ));
+    painter.rect_stroke(
+        Rect::from_center_size(point(0.0, 2.5), egui::vec2(9.0, 6.0)),
+        CornerRadius::same(1),
+        stroke,
+        StrokeKind::Middle,
+    );
 }
 
 pub fn bookmark(painter: &Painter, rect: Rect, color: Color32) {
@@ -303,6 +318,32 @@ mod tests {
     }
 
     #[test]
+    fn hover_centers_the_visible_icon_in_the_button() {
+        let mut harness = Harness::builder()
+            .with_context_setup(theme::install)
+            .build_ui(|ui| {
+                icon_button(ui, 32.0, plus, false, "Criar sala");
+            });
+        let button = harness.get_by_label("Criar sala");
+        let center = button.rect().center();
+        button.hover();
+        harness.run_steps(2);
+        let shapes = &harness.output().shapes;
+        assert!(
+            shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+            if r.fill == theme::CONTROL_HOVER && r.rect.center() == center))
+        );
+        assert!(
+            shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.visual_bounding_rect().center().distance(center) <= 0.5))
+        );
+    }
+
+    #[test]
     fn icon_font_has_every_glyph_and_buttons_have_accessible_names() {
         let mut harness = Harness::builder()
             .with_context_setup(theme::install)
@@ -310,7 +351,7 @@ mod tests {
                 accent_icon_button(ui, 32.0, send, false, "Enviar mensagem");
                 danger_icon_button(ui, 32.0, phone_off, "Sair da sala");
                 let font = FontId::new(16.0, theme::icon_family());
-                let codes = "\u{E118}\u{E119}\u{E0F1}\u{E629}\u{E1AB}\u{E1AC}\u{E154}\u{E12D}\u{E10E}\u{E459}\u{E116}\u{E112}\u{E13D}\u{E10B}\u{E060}\u{E152}\u{E11D}\u{E1B2}";
+                let codes = "\u{E118}\u{E119}\u{E0F1}\u{E629}\u{E1AB}\u{E1AC}\u{E154}\u{E12D}\u{E10E}\u{E459}\u{E116}\u{E112}\u{E13D}\u{E060}\u{E152}\u{E11D}\u{E1B2}";
                 assert!(ui.fonts_mut(|fonts| fonts.has_glyphs(&font, codes)));
             });
         harness.run_steps(2);

@@ -18,7 +18,7 @@ use crate::views::participant_menu::{
     participant_volume_badge,
 };
 
-const ROOM_ROW_HEIGHT: f32 = 34.0;
+const ROOM_ROW_HEIGHT: f32 = 38.0;
 const OCCUPANT_ROW_HEIGHT: f32 = 28.0;
 const OCCUPANT_AVATAR_SIZE: f32 = 20.0;
 const ROW_ICON_SIZE: f32 = 14.0;
@@ -166,7 +166,7 @@ pub(super) fn rooms_list(
                         occupant_row(ui, &occupant, depth, menu, actions)
                     });
                 }
-                ui.add_space(if occupants.is_empty() { 2.0 } else { 6.0 });
+                ui.add_space(if occupants.is_empty() { 4.0 } else { 8.0 });
             }
         });
 }
@@ -185,7 +185,7 @@ fn room_row(
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().clone();
         let bg = if is_current {
-            theme::CONTROL_HOVER
+            theme::ACTIVE_ROOM_BG
         } else if response.is_pointer_button_down_on() {
             theme::CONTROL_PRESSED
         } else if response.hovered() {
@@ -198,29 +198,15 @@ fn room_row(
         }
         focus_ring(ui, rect, &response);
         let (name_font, name_color) = if is_current {
-            (theme::semibold(14.0), theme::TEXT)
+            (theme::semibold(14.0), theme::ACCENT_TEXT)
         } else {
             (egui::FontId::proportional(14.0), theme::TEXT_SECONDARY)
         };
-        let count_space = match (locked, count > 0) {
-            (true, true) => 54.0,
-            (true, false) | (false, true) => 34.0,
-            (false, false) => 10.0,
-        };
-        let left_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 10.0, rect.top()),
-            egui::pos2(
-                (rect.right() - count_space).max(rect.left() + 32.0),
-                rect.bottom(),
-            ),
-        );
+        let mut name_right = rect.right() - 10.0;
         if locked {
             let icon = egui::Rect::from_center_size(
-                egui::pos2(
-                    rect.right() - if count > 0 { 40.0 } else { 17.0 },
-                    rect.center().y,
-                ),
-                Vec2::splat(13.0),
+                egui::pos2(rect.right() - 18.0, rect.center().y),
+                Vec2::splat(14.0),
             );
             icons::padlock(&painter, icon, theme::TEXT_WEAK);
             let lock_resp = ui.interact(
@@ -229,7 +215,21 @@ fn room_row(
                 Sense::hover(),
             );
             lock_resp.on_hover_text("Sala protegida por senha");
+            name_right = icon.left() - 8.0;
         }
+        if count > 0 {
+            let count_rect = painter.text(
+                egui::pos2(name_right, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                count.to_string(),
+                egui::FontId::proportional(12.0),
+                theme::TEXT_WEAK,
+            );
+            name_right = count_rect.left() - 8.0;
+        }
+        let left_rect = rect
+            .with_min_x(rect.left() + 10.0)
+            .with_max_x(name_right.max(rect.left() + 10.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
             ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -240,15 +240,6 @@ fn room_row(
                 );
             });
         });
-        if count > 0 {
-            painter.text(
-                egui::pos2(rect.right() - 10.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                count.to_string(),
-                egui::FontId::proportional(12.0),
-                theme::TEXT_WEAK,
-            );
-        }
     }
     let label = if is_current {
         format!("Sala atual: {name}")

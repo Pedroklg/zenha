@@ -230,7 +230,13 @@ fn center_without_streams_is_just_notices_and_chat_at_the_minimum_window() {
     let brand = harness.get_by_label("Zenha").rect();
     let version = concat!("v", env!("CARGO_PKG_VERSION"), " · voz.exemplo");
     let subtitle = harness.get_by_label(version).rect();
-    assert!(brand.bottom() <= subtitle.top() && subtitle.bottom() <= 48.0 + brand.top());
+    let first_room = harness.get_by_label("Sala atual: Geral").rect();
+    assert!(brand.bottom() + 2.0 <= subtitle.top());
+    assert!(subtitle.bottom() + 16.0 <= first_room.top());
+    assert!(harness.query_all_by_label("Geral").any(|label| {
+        first_room.contains(label.rect().center())
+            && (brand.left() - label.rect().left()).abs() < 1.0
+    }));
 
     let share = harness.get_by_label("Transmitir tela").rect();
     let leave = harness.get_by_label("Sair da sala").rect();

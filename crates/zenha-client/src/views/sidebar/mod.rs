@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, Align, Layout, Margin, RichText, Stroke};
 use zenha_protocol::RoomSummary;
 
-use super::room::{FOOTER_HEIGHT, HEADER_HEIGHT};
+use super::room::FOOTER_HEIGHT;
 use crate::icons;
 use crate::state::{
     AdminState, ConnectionStatus, LocalShare, ShareState, UpdateBanner, UserAction,
@@ -22,6 +22,8 @@ use rooms::{RoomsListView, rooms_list};
 const SIDEBAR_WIDTH: f32 = 256.0;
 const COMPACT_SIDEBAR_WIDTH: f32 = 216.0;
 const COMPACT_SIDEBAR_BREAKPOINT: f32 = 860.0;
+const BRAND_HEIGHT: f32 = 60.0;
+const BRAND_GAP: f32 = 3.0;
 
 pub(crate) fn sidebar_width_for_window(window_width: f32) -> f32 {
     if window_width < COMPACT_SIDEBAR_BREAKPOINT {
@@ -69,13 +71,13 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
         )
         .show(ui, |ui| {
             egui::Panel::top("sidebar_brand")
-                .exact_size(HEADER_HEIGHT)
+                .exact_size(BRAND_HEIGHT)
                 .show_separator_line(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::PANEL)
-                        .inner_margin(Margin::symmetric(16, 0)),
-                )
+                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(Margin {
+                    left: 18,
+                    right: 10,
+                    ..Margin::ZERO
+                }))
                 .show(ui, |ui| {
                     let rect = ui.max_rect();
                     let version = concat!("v", env!("CARGO_PKG_VERSION"));
@@ -87,17 +89,17 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                     let brand_font = theme::display(18.0);
                     let subtitle_font = egui::FontId::proportional(11.0);
                     let content_h = ui.fonts_mut(|fonts| {
-                        fonts.row_height(&brand_font) + fonts.row_height(&subtitle_font)
+                        fonts.row_height(&brand_font) + BRAND_GAP + fonts.row_height(&subtitle_font)
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if args.moderation.is_global_admin()
-                            && icons::icon_button(ui, 28.0, icons::plus, false, "Criar sala")
+                            && icons::icon_button(ui, 32.0, icons::plus, false, "Criar sala")
                                 .clicked()
                         {
                             actions.push(UserAction::OpenCreateRoom);
                         }
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.spacing_mut().item_spacing.y = BRAND_GAP;
                             ui.add_space(((rect.height() - content_h) * 0.5).max(0.0));
                             ui.label(RichText::new("Zenha").font(brand_font).color(theme::TEXT));
                             ui.add(
@@ -113,7 +115,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                     let full = ui.clip_rect();
                     ui.painter().hline(
                         full.x_range(),
-                        rect.bottom(),
+                        rect.bottom() - 0.5,
                         Stroke::new(1.0, theme::BORDER),
                     );
                 });
@@ -172,7 +174,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                 .frame(
                     egui::Frame::new()
                         .fill(theme::PANEL)
-                        .inner_margin(Margin::symmetric(8, 8)),
+                        .inner_margin(Margin::symmetric(8, 12)),
                 )
                 .show(ui, |ui| {
                     rooms_list(
