@@ -97,6 +97,7 @@ impl eframe::App for App {
         #[cfg(windows)]
         self.pump_elevated_warnings();
         self.sync_ui_visible(ctx);
+        self.sync_share_preview_visible(ctx);
         self.sync_mic_meter(ctx);
         for url in take_steam_urls(ctx) {
             crate::dialogs::open_with_shell(&url);
@@ -335,6 +336,7 @@ impl App {
         self.prune_images();
         self.prune_avatars(ctx);
         self.sync_renderers();
+        self.sync_share_preview_visible(ctx);
         self.sync_mic_meter(ctx);
 
         self.sync_window_geometry(ctx);
@@ -352,8 +354,8 @@ impl App {
             self.renderer.set_paused(true);
             self.preview_renderer.set_paused(true);
             self.sync_ui_visible(ctx);
+            self.sync_share_preview_visible(ctx);
             self.sync_mic_meter(ctx);
-            self.on_hidden_to_tray(ctx);
         } else if ctx.input(|i| i.viewport().close_requested()) {
             self.flush_pending_settings_sync();
         }
@@ -365,8 +367,10 @@ impl App {
         }
         if !self.is_hidden(ctx) {
             let now = Instant::now();
-            let mut wait = if self.state.is_watching()
-                || (self.state.is_sharing_local() && !self.state.is_share_preview_collapsed())
+            // Real sessions wake via FrameSlot's waker; only the demo feed needs a timer.
+            let mut wait = if self.is_demo
+                && (self.state.is_watching()
+                    || (self.state.is_sharing_local() && !self.state.is_share_preview_collapsed()))
             {
                 Some(VIDEO_REPAINT_INTERVAL)
             } else {

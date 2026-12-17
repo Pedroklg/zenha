@@ -234,7 +234,7 @@ impl Coordinator {
                     self.state.signal(&incoming.sender, incoming.signal, Instant::now())
                 }
                 Some(event) = peer_events.recv() => self.peer_event(event),
-                _ = ticker.tick() => {
+                _ = ticker.tick(), if self.state.needs_tick() => {
                     let now = Instant::now();
                     let status = self
                         .receiver
@@ -248,6 +248,9 @@ impl Coordinator {
                 }
             };
             self.execute(actions).await;
+            if !self.state.is_sharing() {
+                self.source = None;
+            }
         }
     }
 

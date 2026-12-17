@@ -987,11 +987,15 @@ fn read_sample(sample: &IMFSample, sequence_header: &[u8]) -> Result<EncodedOutp
 impl Drop for Encoder {
     fn drop(&mut self) {
         self.inbox.close();
-        // SAFETY: ends streaming and shuts the asynchronous transform down before release.
+        // SAFETY: flushes the transform, detaches the DXGI device manager and shuts it down.
         unsafe {
             let _ = self
                 .transform
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            let _ = self
+                .transform
+                .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
             if let Ok(shutdown) = self.transform.cast::<IMFShutdown>() {
                 let _ = shutdown.Shutdown();
             }

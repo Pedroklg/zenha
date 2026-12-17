@@ -341,7 +341,7 @@ impl LiveKitBackend {
                 p2p_raw_test_source: is_test_pattern,
             },
             preview,
-            Arc::clone(&self.flags.ui_visible.0),
+            Arc::clone(&self.flags.preview_visible),
         )
         .await?;
         let sid_handle = share.sid_handle();

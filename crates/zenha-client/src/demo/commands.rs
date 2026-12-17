@@ -99,7 +99,7 @@ impl DemoSession {
                     self.schedule(Duration::ZERO, UiEvent::WatchingStopped);
                 }
             }
-            UiCommand::SetUiVisible(_) => {}
+            UiCommand::SetUiVisible(_) | UiCommand::SetSharePreviewVisible(_) => {}
             UiCommand::SetMicMeter(enabled) => self.mic_meter_on = enabled,
             UiCommand::RefreshRooms => {
                 let rooms = self.rooms();

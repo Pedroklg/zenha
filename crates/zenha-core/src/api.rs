@@ -419,6 +419,8 @@ pub enum Command {
     StopWatching,
     /// Tells the core whether the window is visible, to skip hidden video conversions.
     SetUiVisible(bool),
+    /// Tells the core whether the local share preview is expanded and visible.
+    SetSharePreviewVisible(bool),
     /// Short confirmation sound, only for the app user.
     PlayCue(Cue),
     /// Authenticates as administrator on the token server (token kept in memory only).
@@ -505,6 +507,10 @@ impl fmt::Debug for Command {
             Self::PlayCue(cue) => f.debug_tuple("PlayCue").field(cue).finish(),
             Self::CancelCaptureTargets => f.write_str("CancelCaptureTargets"),
             Self::SetUiVisible(visible) => f.debug_tuple("SetUiVisible").field(visible).finish(),
+            Self::SetSharePreviewVisible(visible) => f
+                .debug_tuple("SetSharePreviewVisible")
+                .field(visible)
+                .finish(),
             Self::AdminLogin { .. } => f
                 .debug_struct("AdminLogin")
                 .field("password", &"<redacted>")

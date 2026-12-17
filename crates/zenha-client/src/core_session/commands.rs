@@ -44,6 +44,7 @@ pub(super) fn to_core(command: UiCommand) -> Command {
         UiCommand::WatchScreenShare { identity } => Command::WatchScreenShare { identity },
         UiCommand::StopWatching => Command::StopWatching,
         UiCommand::SetUiVisible(visible) => Command::SetUiVisible(visible),
+        UiCommand::SetSharePreviewVisible(visible) => Command::SetSharePreviewVisible(visible),
         UiCommand::SetMicMeter(enabled) => Command::SetMicMeter(enabled),
         UiCommand::PlayCue(cue) => Command::PlayCue(cue),
         UiCommand::Admin(action) => Command::Admin(action),

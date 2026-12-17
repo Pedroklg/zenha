@@ -246,13 +246,19 @@ impl FrameSlot {
         }
     }
 
+    /// Drops any retained frame so idle or hidden consumers do not hold large RGBA buffers.
+    pub fn clear(&self) {
+        self.lock().frame = None;
+    }
+
     /// Returns the newest frame if it is newer than `*last_seen`, and updates `last_seen`.
     pub fn take_if_newer(&self, last_seen: &mut u64) -> Option<Arc<VideoFrame>> {
-        let state = self.lock();
+        let mut state = self.lock();
         if state.generation <= *last_seen {
             return None;
         }
         *last_seen = state.generation;
+        state.last_wake = None;
         state.frame.clone()
     }
 }
@@ -346,6 +352,9 @@ mod tests {
         other.push(frame(5));
         let mut seen = 0;
         assert!(slot.take_if_newer(&mut seen).is_some());
+        slot.clear();
+        let mut fresh = 0;
+        assert!(slot.take_if_newer(&mut fresh).is_none());
     }
 
     #[test]

@@ -122,12 +122,14 @@ impl Watch {
         self.lock().as_ref().map(|state| state.identity.clone())
     }
 
-    /// Hiding the window stops the SFU reader only; the P2P link keeps running so it survives.
+    /// Hiding the window stops the SFU reader and drops the retained RGBA frame;
+    /// the P2P link keeps running so it survives.
     pub(crate) fn pause_stream(&self) {
-        if let Some(state) = self.lock().as_mut()
-            && let Some(task) = state.sfu_task.take()
-        {
-            task.abort();
+        if let Some(state) = self.lock().as_mut() {
+            if let Some(task) = state.sfu_task.take() {
+                task.abort();
+            }
+            state.slot.clear();
         }
     }
 

@@ -69,6 +69,7 @@ pub enum UiCommand {
     },
     StopWatching,
     SetUiVisible(bool),
+    SetSharePreviewVisible(bool),
     SetMicMeter(bool),
     PlayCue(zenha_core::Cue),
     Admin(AdminAction),
@@ -146,6 +147,10 @@ impl fmt::Debug for UiCommand {
                 .finish(),
             Self::StopWatching => f.write_str("StopWatching"),
             Self::SetUiVisible(visible) => f.debug_tuple("SetUiVisible").field(visible).finish(),
+            Self::SetSharePreviewVisible(visible) => f
+                .debug_tuple("SetSharePreviewVisible")
+                .field(visible)
+                .finish(),
             Self::SetMicMeter(on) => f.debug_tuple("SetMicMeter").field(on).finish(),
             Self::PlayCue(cue) => f.debug_tuple("PlayCue").field(cue).finish(),
             Self::Admin(action) => f.debug_tuple("Admin").field(action).finish(),

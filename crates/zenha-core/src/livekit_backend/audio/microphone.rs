@@ -322,13 +322,18 @@ struct EchoCanceller {
 }
 
 impl EchoCanceller {
-    fn start() -> Self {
+    fn start(flags: Arc<Flags>) -> Self {
         let apm = Arc::new(StdMutex::new(AudioProcessingModule::new(
             true, false, false, false,
         )));
         let render = apm.clone();
         let reference =
             ShareAudioCapture::start(AudioScope::Process(std::process::id()), move |frame| {
+                if flags.microphone_muted.load(Ordering::Relaxed)
+                    || flags.output_muted.load(Ordering::Relaxed)
+                {
+                    return;
+                }
                 let mut frame = frame.to_vec();
                 let result = render
                     .lock()
@@ -417,7 +422,7 @@ async fn publish_enhanced(
     }
     let capture = MicCapture::start(input, move || {
         let mut apm = AudioProcessingModule::new(false, true, true, false);
-        let canceller = echo.then(EchoCanceller::start);
+        let canceller = echo.then(|| EchoCanceller::start(Arc::clone(&speaker.flags)));
         let mut leak = echo_test.map(EchoTest::start);
         let mut gate = NoiseGate::with_profile(gate_profile);
         let mut meter = LevelMeter::default();

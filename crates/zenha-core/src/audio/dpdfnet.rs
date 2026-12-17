@@ -2,7 +2,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::io::Cursor;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use realfft::num_complex::Complex;
@@ -22,7 +22,7 @@ static MODEL_BYTES: &[u8] = include_bytes!("../../third_party/dpdfnet/dpdfnet2_4
 static INIT_STATE_BYTES: &[u8] =
     include_bytes!("../../third_party/dpdfnet/dpdfnet2_48khz_hr.init_state.f32");
 
-static SHARED_MODEL: OnceLock<Result<Arc<SharedDpdfnet>, String>> = OnceLock::new();
+static SHARED_MODEL: Mutex<Weak<SharedDpdfnet>> = Mutex::new(Weak::new());
 
 #[derive(Debug, thiserror::Error)]
 pub enum DpdfnetError {
@@ -45,10 +45,17 @@ struct SharedDpdfnet {
 
 impl SharedDpdfnet {
     fn get() -> Result<Arc<Self>, DpdfnetError> {
-        SHARED_MODEL
-            .get_or_init(Self::load)
-            .clone()
-            .map_err(DpdfnetError::ModelLoad)
+        Self::get_from(&SHARED_MODEL)
+    }
+
+    fn get_from(cache: &Mutex<Weak<Self>>) -> Result<Arc<Self>, DpdfnetError> {
+        let mut slot = cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(shared) = slot.upgrade() {
+            return Ok(shared);
+        }
+        let shared = Self::load().map_err(DpdfnetError::ModelLoad)?;
+        *slot = Arc::downgrade(&shared);
+        Ok(shared)
     }
 
     fn load() -> Result<Arc<Self>, String> {
@@ -452,6 +459,19 @@ mod tests {
             max_diff_i16 < 2e-3,
             "i16 max diff against reference too high: {max_diff_i16}"
         );
+    }
+
+    #[test]
+    fn shared_model_is_reused_while_live_and_released_when_dropped() {
+        let cache = Mutex::new(Weak::new());
+        let first = SharedDpdfnet::get_from(&cache).expect("load first DPDFNet");
+        let second = SharedDpdfnet::get_from(&cache).expect("reuse shared DPDFNet");
+        assert!(Arc::ptr_eq(&first, &second));
+        let weak = Arc::downgrade(&first);
+        drop(first);
+        assert!(weak.upgrade().is_some());
+        drop(second);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]

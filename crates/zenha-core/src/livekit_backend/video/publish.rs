@@ -17,6 +17,7 @@ use super::convert::BgraToI420Converter;
 use crate::api::SessionError;
 use crate::backend::BackendEvent;
 use crate::backend::support::{ShareMeter, parse_target_id};
+use crate::livekit_backend::TaskGuard;
 use crate::video::capture::{BgraFrame, CaptureEnd, FrameSink, FrameSource, bgra_to_rgba_scaled};
 use crate::video::{
     CaptureTarget, FrameSlot, PreviewGate, SHARE_PREVIEW_INTERVAL, SHARE_PREVIEW_MAX_SIDE,
@@ -91,13 +92,21 @@ pub(crate) struct PublishSink {
     published: (u32, u32),
     preview: FrameSlot,
     preview_gate: PreviewGate,
-    ui_visible: Arc<std::sync::atomic::AtomicBool>,
+    preview_visible: Arc<std::sync::atomic::AtomicBool>,
     converter: BgraToI420Converter,
+}
+
+impl Drop for PublishSink {
+    fn drop(&mut self) {
+        self.preview.clear();
+    }
 }
 
 impl PublishSink {
     fn push_preview(&mut self, frame: &BgraFrame<'_>, now: Instant) {
-        if !self.ui_visible.load(std::sync::atomic::Ordering::Relaxed)
+        if !self
+            .preview_visible
+            .load(std::sync::atomic::Ordering::Relaxed)
             || !self.preview_gate.take(now)
         {
             return;
@@ -180,6 +189,7 @@ pub(crate) struct LocalShare {
     capture: Box<dyn FrameSource>,
     fan_out: Option<Arc<gpu_share::VideoFanOut>>,
     raw_fan_out: Option<Arc<RawVideoFanOut>>,
+    _dynacast: Option<TaskGuard>,
     preset: SharePreset,
     resolution: (u32, u32),
 }
@@ -229,7 +239,7 @@ pub(crate) async fn publish_share(
     target: &CaptureTarget,
     share_options: ShareOptions,
     preview: FrameSlot,
-    ui_visible: Arc<std::sync::atomic::AtomicBool>,
+    preview_visible: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<LocalShare, SessionError> {
     let ShareOptions {
         preset,
@@ -244,7 +254,7 @@ pub(crate) async fn publish_share(
         let output = gpu_share::ShareOutput {
             fan_out: Arc::clone(&fan_out),
             preview: preview.clone(),
-            ui_visible: Arc::clone(&ui_visible),
+            preview_visible: Arc::clone(&preview_visible),
             on_end: Box::new({
                 let events = events.clone();
                 move |reason| {
@@ -278,7 +288,7 @@ pub(crate) async fn publish_share(
         published: (0, 0),
         preview,
         preview_gate: PreviewGate::new(SHARE_PREVIEW_INTERVAL),
-        ui_visible,
+        preview_visible,
         converter: BgraToI420Converter::default(),
     };
     capture.start(target, preset.fps(), Box::new(sink))?;
@@ -348,6 +358,7 @@ pub(crate) async fn publish_share(
         capture,
         fan_out: None,
         raw_fan_out,
+        _dynacast: None,
         preset,
         resolution: (width, height),
     })
@@ -432,13 +443,14 @@ async fn publish_gpu_share(
         codec = publication.publish_options().video_codec.as_str(),
         "gpu screen share started"
     );
-    follow_dynacast(dynacast_track, Arc::clone(&fan_out));
+    let dynacast = follow_dynacast(dynacast_track, Arc::clone(&fan_out));
     Ok(LocalShare {
         room,
         sid: Arc::new(std::sync::Mutex::new(publication.sid())),
         capture,
         fan_out: Some(fan_out),
         raw_fan_out: None,
+        _dynacast: Some(dynacast),
         preset,
         resolution: (width, height),
     })
@@ -446,8 +458,8 @@ async fn publish_gpu_share(
 
 /// The pass-through encoder never sees frames while dynacast pauses the layer, so it cannot
 /// report the pause; mirror the sender's layer state into the SFU sink instead.
-fn follow_dynacast(track: LocalVideoTrack, fan_out: Arc<gpu_share::VideoFanOut>) {
-    tokio::spawn(async move {
+fn follow_dynacast(track: LocalVideoTrack, fan_out: Arc<gpu_share::VideoFanOut>) -> TaskGuard {
+    TaskGuard(tokio::spawn(async move {
         let mut tick = tokio::time::interval(DYNACAST_POLL);
         let mut last = true;
         loop {
@@ -462,7 +474,7 @@ fn follow_dynacast(track: LocalVideoTrack, fan_out: Arc<gpu_share::VideoFanOut>)
                 last = active;
             }
         }
-    });
+    }))
 }
 
 async fn stop_capture(mut capture: Box<dyn FrameSource>) {
