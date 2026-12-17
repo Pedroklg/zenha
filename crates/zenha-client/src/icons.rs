@@ -75,6 +75,10 @@ pub fn plus(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
     glyph(painter, rect, color, '\u{E13D}');
 }
 
+pub fn close(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
+    glyph(painter, rect, color, '\u{E1B2}');
+}
+
 pub fn padlock(painter: &Painter, rect: Rect, color: Color32) {
     glyph(painter, rect, color, '\u{E10B}');
 }
@@ -94,6 +98,10 @@ pub fn monitor(painter: &Painter, rect: Rect, color: Color32) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tone {
     Plain,
+    /// A toggle that is on, shown without color: raised fill and bright icon.
+    Selected,
+    /// A main action shown without color: bright icon, fill only on hover.
+    Strong,
     /// Something is switched off, such as the microphone.
     Off,
     /// Something is running, such as the own stream.
@@ -122,6 +130,22 @@ impl Tone {
                     theme::CONTROL_PRESSED,
                 ),
                 pick(theme::TEXT_SECONDARY, theme::TEXT, theme::TEXT),
+            ),
+            Self::Selected => (
+                pick(
+                    theme::CONTROL_HOVER,
+                    theme::BORDER_HOVER,
+                    theme::CONTROL_PRESSED,
+                ),
+                theme::TEXT,
+            ),
+            Self::Strong => (
+                pick(
+                    Color32::TRANSPARENT,
+                    theme::CONTROL_HOVER,
+                    theme::CONTROL_PRESSED,
+                ),
+                theme::TEXT,
             ),
             Self::Off => (
                 pick(
@@ -214,6 +238,26 @@ pub fn accent_icon_button(
     button(ui, size, icon, tone, tooltip)
 }
 
+pub fn toggle_icon_button(
+    ui: &mut egui::Ui,
+    size: f32,
+    icon: fn(&Painter, Rect, Color32),
+    on: bool,
+    tooltip: &str,
+) -> Response {
+    let tone = if on { Tone::Selected } else { Tone::Plain };
+    button(ui, size, icon, tone, tooltip)
+}
+
+pub fn strong_icon_button(
+    ui: &mut egui::Ui,
+    size: f32,
+    icon: fn(&Painter, Rect, Color32),
+    tooltip: &str,
+) -> Response {
+    button(ui, size, icon, Tone::Strong, tooltip)
+}
+
 pub fn danger_icon_button(
     ui: &mut egui::Ui,
     size: f32,
@@ -238,7 +282,14 @@ mod tests {
 
     #[test]
     fn every_tone_changes_fill_on_hover_and_press_and_tones_differ() {
-        let tones = [Tone::Plain, Tone::Off, Tone::Active, Tone::Danger];
+        let tones = [
+            Tone::Plain,
+            Tone::Selected,
+            Tone::Strong,
+            Tone::Off,
+            Tone::Active,
+            Tone::Danger,
+        ];
         for tone in tones {
             let idle = tone.colors(false, false);
             let hover = tone.colors(true, false);
@@ -259,7 +310,7 @@ mod tests {
                 accent_icon_button(ui, 32.0, send, false, "Enviar mensagem");
                 danger_icon_button(ui, 32.0, phone_off, "Sair da sala");
                 let font = FontId::new(16.0, theme::icon_family());
-                let codes = "\u{E118}\u{E119}\u{E0F1}\u{E629}\u{E1AB}\u{E1AC}\u{E154}\u{E12D}\u{E10E}\u{E459}\u{E116}\u{E112}\u{E13D}\u{E10B}\u{E060}\u{E152}\u{E11D}";
+                let codes = "\u{E118}\u{E119}\u{E0F1}\u{E629}\u{E1AB}\u{E1AC}\u{E154}\u{E12D}\u{E10E}\u{E459}\u{E116}\u{E112}\u{E13D}\u{E10B}\u{E060}\u{E152}\u{E11D}\u{E1B2}";
                 assert!(ui.fonts_mut(|fonts| fonts.has_glyphs(&font, codes)));
             });
         harness.run_steps(2);
