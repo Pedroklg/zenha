@@ -1,54 +1,71 @@
 # Zenha
 
-Zenha is a Windows desktop app for voice rooms, text chat, file sharing and screen sharing among a small group of friends. Media goes through a self-hosted [LiveKit](https://github.com/livekit/livekit) SFU; everything else in this repository is Rust.
+Voice rooms for friends who play together on Windows. See who's online, talk while you play and join a Gamers Club match from the room chat.
 
-> The public docs are in English. The app UI is in Brazilian Portuguese.
+**[Download for Windows x64](https://github.com/Pedroklg/zenha/releases/latest)** · [Gamers Club setup](#gamers-club) · [Host a server](docs/deploy.md) · [Build from source](#building-from-source)
 
-![A voice room with the participant cards, the room chat and the voice controls at the bottom of the sidebar](docs/images/room.png)
+![A voice room with a live screen share available, Gamers Club lobby and match cards, and an image shared in chat](docs/images/chat.png)
 
-| Watching a screen share | Settings |
+<sub>Captured in demo mode with fictional data. The app is in Brazilian Portuguese.</sub>
+
+## Get started
+
+1. Pick the **setup.exe** installer or extract the **portable ZIP** from [GitHub Releases](https://github.com/Pedroklg/zenha/releases). The installer adds a Start Menu shortcut and opens `zenha://` invites without requiring administrator rights.
+2. Open an invite from a friend, or enter the server address and invite code in Zenha. Choose a display name.
+3. Select **Entrar** next to a room to join voice. You can close the window to the tray and stay in the call.
+
+Want to explore on your own? Run `zenha.exe --demo` to try simulated rooms, messages and screen sharing without a server.
+
+> **Coming in v0.3.0** · Zenha creates an account automatically on each server. Save the recovery code shown on first connection to restore your account on another PC. Server admins can grant membership and assign moderators.
+
+## Inside a room
+
+| Find your friends | Watch a screen share |
 | --- | --- |
-| ![Watching a screen share with the stream volume slider](docs/images/screen-share.png) | ![Settings with tabs, open on audio devices, voice mode, noise suppression and the noise gate](docs/images/settings.png) |
-| **Gamers Club cards and an image in the chat** | **Image viewer** |
-| ![Gamers Club lobby and match cards with the Connect button, an image in the chat, and a friend with the microphone and headphones off in the sidebar](docs/images/chat.png) | ![An image from the chat opened in the viewer](docs/images/image-viewer.png) |
+| ![Lobby showing who is in each room and which rooms are locked](docs/images/room.png) | ![Demo video with a volume slider and room chat alongside the stream](docs/images/screen-share.png) |
 
-<sub>Screenshots from `zenha --demo`.</sub>
+- **Voice** — Use voice activation or push-to-talk. Tune noise suppression, echo cancellation and the noise gate with a live level meter. Voice reconnects automatically after a network drop.
+- **In-game controls** — Mute, deafen or talk with global hotkeys. Audio cues tell you when friends join or leave. Windows may block shortcuts if the game runs as administrator.
+- **Screen sharing** — Share a window or monitor at up to 1080p60 with app or system audio. Zenha uses GPU H.264 encoding and tries a direct connection to the first viewer, with server fallback.
+- **Chat** — Save messages, send files up to 50 MB and open [images in the built-in viewer](docs/images/image-viewer.png). Collapse chat while watching a stream and check the unread badge later.
 
-## Features
+## Gamers Club
 
-- **Voice rooms**: live occupant lists, active-speaker highlight, mute and deafen (visible to everyone, in every room), device selection, and screen share and leave controls at the bottom of the sidebar. Voice comes back on its own after a network drop.
-- **Noise suppression**: Off, WebRTC default, Enhanced (RNNoise) or Strong (RNNoise plus WebRTC suppression), optional echo cancellation, plus a noise gate (on by default) with a level meter.
-- **Hotkeys and sounds**: global mute, deafen and push-to-talk, with soft audio cues for them and for someone starting or stopping a share, a new message while Zenha is in the background, and the connection dropping or coming back. Zenha warns when the game in focus runs as administrator, since Windows then blocks the hotkeys.
-- **Screen sharing**: a monitor or window at 720p30, 1080p30 or 1080p60, captured and H.264-encoded on the GPU, with per-app or system audio and a viewer volume slider. The video goes straight to the first viewer (peer to peer) when the network allows it, and through the server otherwise.
-- **Chat and files**: collapsible room chat with unread badge, image thumbnails and viewer, saved messages and file transfers up to 50 MB.
-- **Gamers Club integration**: each user gets a personal webhook URL in Settings that posts lobby links and match cards to whichever room they are currently in (admins can also create room webhooks), with buttons to copy the connect command or join the server through Steam. While Zenha is in the background (minimized, in the tray or behind the game), each new card also pops up as a Windows notification: clicking a lobby notification opens the lobby in the browser, and clicking a match notification copies the connect command and joins the server through Steam, without bringing Zenha to the front.
-- **Invites and tray**: `zenha://` invite links, passwords in Windows Credential Manager, minimize to tray without leaving the call (the tray menu can also deafen), with little CPU and memory use while hidden.
-- **Admin** (optional): manage rooms, mute, stop shares, kick and rotate the invite code.
+Get lobby links and match details in whichever room you're in. Select **Copiar** to copy the connect command or **Conectar** to join through Steam.
 
-## Download
+1. In Zenha, open **Configurações → Integrações** and copy your personal webhook URL. Keep it private.
+2. Open the **Discord** tab in the GamersClub Booster browser extension.
+3. Paste the URL into the webhook field, enter `Zenha` under **Nome do servidor** and select **Testar**. Check the room chat for the test card.
 
-Get the latest build from [GitHub Releases](https://github.com/Pedroklg/zenha/releases):
+When Zenha is in the background, click a Windows notification to open a lobby in your browser or copy the match command and join through Steam.
 
-- `Zenha-<version>-windows-x64-setup.exe`: per-user install in `%LOCALAPPDATA%\Programs\Zenha` (no admin rights), Start Menu shortcut, `zenha://` protocol.
-- `Zenha-<version>-windows-x64.zip`: portable, extract and run `zenha.exe`.
+<details>
+<summary>Show the integration settings</summary>
 
-The binaries are not code-signed yet, so SmartScreen shows "Windows protected your PC" on first launch. Click **More info**, then **Run anyway**.
+![Gamers Club settings with a fictional webhook URL and a copy button](docs/images/settings.png)
 
-Settings live in `%APPDATA%\zenha` and survive uninstall. Server passwords live in Windows Credential Manager.
+</details>
 
-### When it does not open
+## Installation and troubleshooting
+
+The installer uses `%LOCALAPPDATA%\Programs\Zenha`. Settings in `%APPDATA%\zenha` survive uninstall. Windows Credential Manager stores server passwords. The binaries are unsigned, so Windows SmartScreen may show a warning on first launch.
+
+<details>
+<summary>Zenha won't start or a device isn't working</summary>
 
 - Logs of the last runs are in `%LOCALAPPDATA%\zenha\logs`, one file per run.
 - **Zenha (diagnostico)** in the Start Menu (or `zenha.exe --diagnostico`) saves `zenha-diagnostico.txt` on the Desktop: app version, Windows, GPU and audio devices, running `zenha.exe` processes, recent crash entries from the Event Viewer and the tail of the last logs. No passwords.
 - `zenha.exe --debug` logs in more detail. To watch it live in PowerShell: `& "$env:LOCALAPPDATA\Programs\Zenha\zenha.exe" --debug | Out-Host`.
 
+</details>
+
 ## Self-hosting
 
-The server is `livekit-server` plus `zenha-server` behind Caddy, run with Docker Compose. See the [deployment guide](docs/deploy.md).
+Run [LiveKit](https://github.com/livekit/livekit) and `zenha-server` behind Caddy with Docker Compose. Admins can manage rooms, move participants, stop shares and rotate the invite code. See the [deployment guide](docs/deploy.md).
 
 ## Building from source
 
-Requirements:
+You need the following tools to build on Windows.
 
 - Windows 10 or 11 (x64); the target is `x86_64-pc-windows-msvc`
 - [rustup](https://rustup.rs) (the toolchain in [rust-toolchain.toml](rust-toolchain.toml) installs itself)
@@ -56,12 +73,15 @@ Requirements:
 - A `livekit-server` binary for local media tests
 
 ```powershell
-Copy-Item .env.example .env
-cargo ci
+cargo client -- --demo
+```
+
+For a local call, copy `.env.example` to `.env` on first setup. Run each command in a separate terminal from the repository root.
+
+```powershell
 livekit-server --dev
 cargo server
-cargo client            # uses the local token server; no media without livekit-server
-cargo client -- --demo  # simulated rooms and participants, no server needed
+cargo client
 ```
 
 | Command | What it does |
@@ -78,7 +98,7 @@ cargo client -- --demo  # simulated rooms and participants, no server needed
 
 ## Architecture
 
-The `egui` UI (`zenha-client`) talks to the media engine (`zenha-core`) only through `Command` and `Event` channels, so the UI thread never blocks. `zenha-core` is the only crate that uses the LiveKit SDK. `zenha-server` checks the invite code, issues short-lived room tokens and stores rooms and saved chat messages in SQLite.
+The `egui` UI (`zenha-client`) talks to the media engine (`zenha-core`) only through `Command` and `Event` channels, so the UI thread never blocks. `zenha-core` is the only crate that uses the LiveKit SDK. `zenha-server` checks the invite code, issues short-lived room tokens and stores accounts, room memberships and saved messages in SQLite.
 
 See [docs/architecture.md](docs/architecture.md) for diagrams and [docs/adr/](docs/adr/) for decision records.
 
@@ -103,4 +123,4 @@ See [docs/architecture.md](docs/architecture.md) for diagrams and [docs/adr/](do
 
 ## License
 
-MIT or Apache-2.0, at your option: [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE).
+Choose either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
