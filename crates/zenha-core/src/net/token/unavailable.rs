@@ -26,6 +26,7 @@ impl TokenClient for UnavailableTokenClient {
         &self,
         _invite_code: &str,
         _room_keys: &BTreeMap<String, String>,
+        _admin_jwt: Option<&str>,
     ) -> Result<Vec<RoomSummary>, SessionError> {
         Err(SessionError::TokenServer("not signed in".to_owned()))
     }

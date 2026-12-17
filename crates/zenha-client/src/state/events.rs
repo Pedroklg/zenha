@@ -1,8 +1,9 @@
 //! State transition for each `UiEvent` coming from the session.
 
 use zenha_core::{Cue, RemovalReason};
+use zenha_protocol::{RoomSummary, VoiceState};
 
-use crate::ui_model::UiEvent;
+use crate::ui_model::{UiCommand, UiEvent};
 
 use super::admin::upsert_admin_room;
 use super::room::{RoomEventOutcome, apply_room_event};
@@ -14,8 +15,7 @@ impl AppState {
             UiEvent::RoomsUpdated(mut rooms) => {
                 if !matches!(self.screen, Screen::Onboarding) {
                     for room in &mut rooms {
-                        room.participants
-                            .sort_by_cached_key(|name| name.to_lowercase());
+                        sort_room_occupants(room);
                     }
                     self.rooms = rooms;
                     self.lobby_error = None;
@@ -108,6 +108,9 @@ impl AppState {
                     }
                 } else {
                     self.admin.reset();
+                }
+                if !matches!(self.screen, Screen::Onboarding) {
+                    self.pending_commands.push(UiCommand::RefreshRooms);
                 }
             }
             UiEvent::AdminRoomCreated(room) | UiEvent::AdminRoomUpdated(room) => {
@@ -225,6 +228,55 @@ impl AppState {
             Screen::InRoom(room) => room.chat.set_notice(message),
             Screen::Lobby | Screen::Connecting { .. } => self.lobby_error = Some(message),
             Screen::Onboarding => {}
+        }
+    }
+}
+
+fn sort_room_occupants(room: &mut RoomSummary) {
+    let len = room.participants.len();
+    if len <= 1 {
+        if !room.identities.is_empty() && room.identities.len() != len {
+            room.identities.clear();
+        }
+        return;
+    }
+    let has_voice = room.voice.len() == len;
+    let has_identities = room.identities.len() == len;
+    if !has_identities && !room.identities.is_empty() {
+        room.identities.clear();
+    }
+    let mut entries: Vec<(String, VoiceState, String)> = (0..len)
+        .map(|i| {
+            (
+                std::mem::take(&mut room.participants[i]),
+                if has_voice {
+                    room.voice[i]
+                } else {
+                    VoiceState::default()
+                },
+                if has_identities {
+                    std::mem::take(&mut room.identities[i])
+                } else {
+                    String::new()
+                },
+            )
+        })
+        .collect();
+    entries.sort_by_cached_key(|(name, _, _)| name.to_lowercase());
+    room.participants.clear();
+    if has_voice {
+        room.voice.clear();
+    }
+    if has_identities {
+        room.identities.clear();
+    }
+    for (name, voice, identity) in entries {
+        room.participants.push(name);
+        if has_voice {
+            room.voice.push(voice);
+        }
+        if has_identities {
+            room.identities.push(identity);
         }
     }
 }

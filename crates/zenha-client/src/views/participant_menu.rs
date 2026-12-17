@@ -7,6 +7,7 @@ use crate::state::{DEFAULT_PARTICIPANT_VOLUME, MAX_PARTICIPANT_VOLUME, UserActio
 use crate::theme;
 
 pub(super) const VOLUME_MENU_TOOLTIP: &str = "Clique direito para ajustar o volume";
+pub(super) const ADMIN_MENU_TOOLTIP: &str = "Clique direito para moderar";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum VolumeMenuScope {
@@ -32,6 +33,7 @@ pub(super) fn menu_trigger_button(
     size: Vec2,
     active: bool,
     emphasized: bool,
+    label: &str,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let color = if active {
@@ -61,12 +63,10 @@ pub(super) fn menu_trigger_button(
                 .circle_filled(egui::pos2(center.x, center.y + dy), radius, color);
         }
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Ajustar volume")
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Ajustar volume")
+        .on_hover_text(label)
 }
 
 pub(super) fn participant_volume_badge(volume: u16, is_self: bool) -> Option<String> {
@@ -80,7 +80,7 @@ pub(super) fn participant_volume_badge(volume: u16, is_self: bool) -> Option<Str
 pub(super) struct ParticipantMenuCtx<'a> {
     pub(super) scope: VolumeMenuScope,
     pub(super) identity: &'a str,
-    pub(super) current_volume: u16,
+    pub(super) current_volume: Option<u16>,
     pub(super) is_admin: bool,
     pub(super) is_sharing: bool,
     pub(super) current_room: &'a str,
@@ -136,45 +136,49 @@ pub(super) fn participant_volume_menu(
 
     let popup = builder.show(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        ui.label(
-            RichText::new("Volume")
-                .font(theme::semibold(13.0))
-                .color(theme::TEXT),
-        );
-        ui.spacing_mut().slider_width = 160.0;
-        let mut value = menu.current_volume;
-        let slider = ui.add(
-            egui::Slider::new(&mut value, 0..=MAX_PARTICIPANT_VOLUME)
-                .step_by(5.0)
-                .suffix("%"),
-        );
-        if value != menu.current_volume {
-            actions.push(UserAction::SetParticipantVolume {
-                identity: menu.identity.to_owned(),
-                percent: value,
-            });
-            needs_save = true;
-        }
-        if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-            actions.push(UserAction::SaveAudioSettings);
-            needs_save = false;
-        }
-        if ui.button("Restaurar 100%").clicked() {
-            if menu.current_volume != DEFAULT_PARTICIPANT_VOLUME
-                || value != DEFAULT_PARTICIPANT_VOLUME
-            {
+        if let Some(current_volume) = menu.current_volume {
+            ui.label(
+                RichText::new("Volume")
+                    .font(theme::semibold(13.0))
+                    .color(theme::TEXT),
+            );
+            ui.spacing_mut().slider_width = 160.0;
+            let mut value = current_volume;
+            let slider = ui.add(
+                egui::Slider::new(&mut value, 0..=MAX_PARTICIPANT_VOLUME)
+                    .step_by(5.0)
+                    .suffix("%"),
+            );
+            if value != current_volume {
                 actions.push(UserAction::SetParticipantVolume {
                     identity: menu.identity.to_owned(),
-                    percent: DEFAULT_PARTICIPANT_VOLUME,
+                    percent: value,
                 });
+                needs_save = true;
             }
-            actions.push(UserAction::SaveAudioSettings);
-            needs_save = false;
-            ui.close();
+            if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                actions.push(UserAction::SaveAudioSettings);
+                needs_save = false;
+            }
+            if ui.button("Restaurar 100%").clicked() {
+                if current_volume != DEFAULT_PARTICIPANT_VOLUME
+                    || value != DEFAULT_PARTICIPANT_VOLUME
+                {
+                    actions.push(UserAction::SetParticipantVolume {
+                        identity: menu.identity.to_owned(),
+                        percent: DEFAULT_PARTICIPANT_VOLUME,
+                    });
+                }
+                actions.push(UserAction::SaveAudioSettings);
+                needs_save = false;
+                ui.close();
+            }
         }
 
         if menu.is_admin {
-            ui.separator();
+            if menu.current_volume.is_some() {
+                ui.separator();
+            }
             if ui.button("Desligar microfone dele").clicked() {
                 actions.push(UserAction::AdminMuteParticipant {
                     identity: menu.identity.to_owned(),
@@ -279,7 +283,13 @@ mod tests {
                 let resp = egui::Frame::new()
                     .show(ui, |ui| {
                         ui.label("Ana");
-                        trigger = Some(menu_trigger_button(ui, Vec2::splat(24.0), false, true));
+                        trigger = Some(menu_trigger_button(
+                            ui,
+                            Vec2::splat(24.0),
+                            false,
+                            true,
+                            "Ajustar volume",
+                        ));
                     })
                     .response;
                 let mut actions = Vec::new();
@@ -288,7 +298,7 @@ mod tests {
                     ParticipantMenuCtx {
                         scope: VolumeMenuScope::Grid,
                         identity: "id-ana",
-                        current_volume: 100,
+                        current_volume: Some(100),
                         is_admin: false,
                         is_sharing: false,
                         current_room: "geral",

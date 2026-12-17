@@ -45,10 +45,12 @@ impl TokenClient for FakeTokenClient {
         &self,
         _invite_code: &str,
         room_keys: &BTreeMap<String, String>,
+        admin_jwt: Option<&str>,
     ) -> Result<Vec<RoomSummary>, SessionError> {
         let mut state = lock(&self.state);
         state.rooms_calls += 1;
         state.rooms_keys.push(room_keys.clone());
+        state.rooms_admin_tokens.push(admin_jwt.map(str::to_owned));
         if state.reject_invite {
             return Err(SessionError::InviteRejected);
         }

@@ -81,6 +81,7 @@ pub(super) struct TokenState {
     pub(super) rooms: Vec<RoomSummary>,
     pub(super) rooms_calls: usize,
     pub(super) rooms_keys: Vec<BTreeMap<String, String>>,
+    pub(super) rooms_admin_tokens: Vec<Option<String>>,
     pub(super) room_locks: HashMap<String, FakeRoomLock>,
     pub(super) chat_history_pages: HashMap<Option<String>, ChatHistoryResponse>,
     pub(super) save_calls: Vec<(String, String, SaveChatRequest)>,
@@ -131,6 +132,7 @@ impl FakeTokenClient {
                 rooms: Vec::new(),
                 rooms_calls: 0,
                 rooms_keys: Vec::new(),
+                rooms_admin_tokens: Vec::new(),
                 room_locks: HashMap::new(),
                 chat_history_pages: HashMap::new(),
                 save_calls: Vec::new(),
@@ -182,6 +184,11 @@ impl FakeTokenClient {
     /// Keys sent in each `fetch_rooms`.
     pub fn rooms_keys(&self) -> Vec<BTreeMap<String, String>> {
         lock(&self.state).rooms_keys.clone()
+    }
+
+    /// Admin tokens sent in each `fetch_rooms`.
+    pub fn rooms_admin_tokens(&self) -> Vec<Option<String>> {
+        lock(&self.state).rooms_admin_tokens.clone()
     }
 
     pub fn requests(&self) -> Vec<TokenRequest> {

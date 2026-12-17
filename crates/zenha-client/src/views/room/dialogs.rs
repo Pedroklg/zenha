@@ -154,11 +154,12 @@ pub fn admin_dialog(
                         &mut actions,
                     );
                 }
-                AdminDialog::KickParticipant { name, .. } => {
+                AdminDialog::KickParticipant { room, name, .. } => {
+                    let room_title = crate::state::room_display_title(rooms, room);
                     confirm_danger_dialog_ui(
                         ui,
                         "Remover participante",
-                        &format!("Remover \"{name}\" da sala atual?"),
+                        &format!("Remover \"{name}\" da sala \"{room_title}\"?"),
                         "Remover",
                         &mut actions,
                     );

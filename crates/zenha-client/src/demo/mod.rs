@@ -12,7 +12,7 @@ mod webhooks;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use zenha_protocol::AdminWebhook;
+use zenha_protocol::{AdminWebhook, VoiceState};
 
 use crate::core_session::TestFeed;
 use crate::ui_model::{ParticipantView, SessionPort, UiCommand, UiEvent};
@@ -90,11 +90,28 @@ struct Scheduled {
     event: UiEvent,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DemoOccupant {
+    identity: String,
+    name: String,
+    voice: VoiceState,
+}
+
+impl DemoOccupant {
+    fn new(identity: &str, name: &str) -> Self {
+        Self {
+            identity: identity.to_owned(),
+            name: name.to_owned(),
+            voice: VoiceState::default(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct DemoRoom {
     id: String,
     title: String,
-    idle_occupants: Vec<String>,
+    idle_occupants: Vec<DemoOccupant>,
     password: Option<String>,
     parent: Option<String>,
 }
@@ -145,13 +162,23 @@ impl DemoSession {
                 DemoRoom {
                     id: "geral".to_owned(),
                     title: "Geral".to_owned(),
-                    idle_occupants: vec!["Ana".to_owned(), "Bruno".to_owned()],
+                    idle_occupants: vec![
+                        DemoOccupant::new(DEMO_AVATAR_IDENTITY, "Ana"),
+                        DemoOccupant::new("demo-bruno", "Bruno"),
+                    ],
                     ..DemoRoom::default()
                 },
                 DemoRoom {
                     id: "jogos".to_owned(),
                     title: "Jogos".to_owned(),
-                    idle_occupants: vec!["Carla".to_owned()],
+                    idle_occupants: vec![DemoOccupant {
+                        identity: "demo-carla".to_owned(),
+                        name: "Carla".to_owned(),
+                        voice: VoiceState {
+                            muted: true,
+                            deafened: true,
+                        },
+                    }],
                     ..DemoRoom::default()
                 },
                 DemoRoom {
@@ -162,7 +189,7 @@ impl DemoSession {
                 DemoRoom {
                     id: "vip".to_owned(),
                     title: "VIP".to_owned(),
-                    idle_occupants: vec!["Duda".to_owned()],
+                    idle_occupants: vec![DemoOccupant::new("demo-duda", "Duda")],
                     password: Some(DEMO_ROOM_PASSWORD.to_owned()),
                     parent: None,
                 },

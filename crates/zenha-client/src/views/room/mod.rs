@@ -228,7 +228,7 @@ pub fn show_lobby(
         SidebarArgs {
             user,
             current_room: None,
-            local_identity: "",
+            local_identity: avatar.0,
             participants: &[],
             share: None,
             participant_volumes: &empty_volumes,

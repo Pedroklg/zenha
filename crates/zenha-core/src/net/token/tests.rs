@@ -17,15 +17,23 @@ fn room_keys_go_in_the_rooms_header_and_the_token_body() {
         ("geral".to_owned(), "k1".to_owned()),
         ("vip".to_owned(), "k2".to_owned()),
     ]);
-    let rooms = client.rooms_http_request("convite", &keys).build().unwrap();
+    let rooms = client
+        .rooms_http_request("convite", &keys, Some("admin-jwt"))
+        .build()
+        .unwrap();
     assert_eq!(rooms.url().as_str(), "http://server.invalid/rooms");
     assert_eq!(rooms.headers()[ROOM_KEYS_HEADER], "geral=k1,vip=k2");
     assert_eq!(rooms.headers()[INVITE_HEADER], "convite");
+    assert_eq!(
+        rooms.headers()[reqwest::header::AUTHORIZATION],
+        "Bearer admin-jwt"
+    );
     let plain = client
-        .rooms_http_request("convite", &BTreeMap::new())
+        .rooms_http_request("convite", &BTreeMap::new(), None)
         .build()
         .unwrap();
     assert!(!plain.headers().contains_key(ROOM_KEYS_HEADER));
+    assert!(!plain.headers().contains_key(reqwest::header::AUTHORIZATION));
 
     let token = client
         .token_http_request(&TokenRequest {

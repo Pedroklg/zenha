@@ -81,6 +81,14 @@ impl Session {
         self.emit(Event::CommandFailed(SessionError::AdminUnauthorized));
     }
 
+    pub(super) fn active_admin_token(&self) -> Option<String> {
+        let now = unix_ms() / 1000;
+        self.admin
+            .as_ref()
+            .filter(|admin| !admin.is_expired(now))
+            .map(|admin| admin.token.clone())
+    }
+
     pub(super) async fn run_admin_action(&mut self, action: AdminAction) {
         let jwt = match &self.admin {
             Some(admin) if !admin.is_expired(unix_ms() / 1000) => admin.token.clone(),

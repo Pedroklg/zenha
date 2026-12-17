@@ -130,6 +130,7 @@ fn participant_card(
                                     Vec2::new(22.0, 28.0),
                                     menu_open,
                                     true,
+                                    "Ajustar volume",
                                 ));
                             }
                             if is_sharing_remote
@@ -167,7 +168,7 @@ fn participant_card(
             ParticipantMenuCtx {
                 scope: VolumeMenuScope::Grid,
                 identity: &participant.identity,
-                current_volume: volume,
+                current_volume: Some(volume),
                 is_admin,
                 is_sharing: is_sharing_remote,
                 current_room: &state.room,
