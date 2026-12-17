@@ -372,22 +372,18 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     check_labels(
         &harness,
         &[
-            "Áudio",
             "Microfone",
-            "Saída de áudio",
             "Atualizar lista",
+            "Sensibilidade do microfone",
+            "Pega tudo",
             "Modo de voz",
-            "Supressão de ruído",
-            "Porta de ruído (corta o som abaixo do limiar)",
-            "Sensibilidade",
-            "Nível do microfone",
+            "Porta de ruído",
+            "Cancelamento de eco",
         ],
     );
-    let threshold_db = modal_node_rect(&harness, modal_rect, sidebar_max_x, "-45 dB");
-    let level_db = modal_node_rect(&harness, modal_rect, sidebar_max_x, "-35 dB");
-    assert!(
-        (threshold_db.right() - level_db.right()).abs() < 2.0,
-        "dB values misaligned: {threshold_db:?} vs {level_db:?}"
+    check_labels(
+        &harness,
+        &["Saída de áudio", "Passando", "Supressão de ruído"],
     );
 
     click_tab(&mut harness, "Atalhos");
@@ -396,7 +392,7 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
         &[
             "Atalhos globais",
             "Ligar/desligar microfone",
-            "Ligar/desligar áudio",
+            "Ligar/desligar fone",
         ],
     );
     // Starting hotkey capture -> first Esc cancels capture without closing Settings.
@@ -413,7 +409,7 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     assert!(harness.state().state.audio.open);
 
     click_tab(&mut harness, "Perfil");
-    check_labels(&harness, &["Perfil", "Nome:", "Foto:"]);
+    check_labels(&harness, &["Nome:", "Foto:"]);
     let foto_label = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Foto:");
     let choose_photo = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Escolher foto");
     let remove_photo = modal_node_rect(&harness, modal_rect, sidebar_max_x, "Remover foto");
@@ -430,7 +426,6 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     check_labels(
         &harness,
         &[
-            "Geral",
             "Fechar para a bandeja (o app continua na chamada)",
             "Entrar com o microfone desligado",
             "Sons de entrada e saída",
@@ -443,12 +438,7 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
     click_tab(&mut harness, "Servidor");
     check_labels(
         &harness,
-        &[
-            "Servidor",
-            "Servidor:",
-            "Copiar link de convite",
-            "Administração",
-        ],
+        &["Servidor:", "Copiar link de convite", "Administração"],
     );
 
     // Next Esc closes Settings, and reopening remembers the Servidor tab.
@@ -562,21 +552,18 @@ fn local_share_preview_collapses_and_expands_in_room_ui() {
     harness.run_steps(2);
 
     assert!(harness.state().state.is_sharing_local());
+    assert!(harness.state().state.is_share_preview_collapsed());
+    assert!(harness.query_by_label("Você está transmitindo").is_some());
+
+    harness.get_by_label("Ver prévia").click();
+    harness.run_steps(2);
     assert!(!harness.state().state.is_share_preview_collapsed());
     assert!(harness.query_by_label("Você está transmitindo").is_some());
-    assert!(harness.query_by_label("Recolher").is_some());
 
-    harness.get_by_label("Recolher").click();
+    harness.get_by_label("Ocultar prévia").click();
     harness.run_steps(2);
     assert!(harness.state().state.is_share_preview_collapsed());
-    assert!(harness.query_by_label("Recolher").is_none());
-    assert!(harness.query_by_label("Você está transmitindo").is_some());
-    assert!(harness.query_by_label("Expandir").is_some());
-
-    harness.get_by_label("Expandir").click();
-    harness.run_steps(2);
-    assert!(!harness.state().state.is_share_preview_collapsed());
-    assert!(harness.query_by_label("Recolher").is_some());
+    assert!(harness.query_by_label("Ver prévia").is_some());
 }
 
 #[test]
@@ -605,8 +592,8 @@ fn local_share_preview_shows_and_clears_adapted_fps_notice() {
     harness.run_steps(2);
     assert!(harness.query_by_label(notice).is_some());
 
-    // Remains visible when collapsed.
-    harness.get_by_label("Recolher").click();
+    // Stays visible with the preview open.
+    harness.get_by_label("Ver prévia").click();
     harness.run_steps(2);
     assert!(harness.query_by_label(notice).is_some());
 
@@ -625,8 +612,6 @@ fn local_share_preview_shows_and_clears_adapted_fps_notice() {
         .apply_event(crate::ui_model::UiEvent::ShareFpsAdapted { fps: 30 });
     harness.run_steps(2);
     assert!(harness.query_by_label(notice).is_some());
-    harness.get_by_label("Expandir").click();
-    harness.run_steps(2);
     harness.get_by_label("Parar transmissão").click();
     harness.run_steps(2);
     assert!(harness.query_by_label(notice).is_none());
@@ -687,27 +672,25 @@ fn demo_update_footer_prompts_in_room_shows_progress_and_completes() {
 }
 
 #[test]
-fn room_ui_footer_chat_and_participant_card_layout_at_1280x720() {
+fn room_ui_footer_chat_and_stream_line_layout_at_1280x720() {
     let long_name = "NomeMuitoLongoParaRodapeDaBarra";
     let mut harness = demo_harness(egui::Vec2::new(1280.0, 720.0), long_name);
 
     harness.run_steps(2);
-    let assert_footer_fits = |harness: &Harness<'_, App>, status_label: &str| {
-        let dot = harness.get_by_label(status_label).rect();
+    let assert_footer_fits = |harness: &Harness<'_, App>| {
+        let mic = harness.get_by_label("Desligar microfone").rect();
+        let deafen = harness.get_by_label("Desligar fone").rect();
+        let gear = harness.get_by_label("Configurações").rect();
         let name = harness
             .query_all_by_label(long_name)
             .map(|node| node.rect())
-            .find(|rect| rect.left() < 256.0 && (rect.center().y - dot.center().y).abs() < 20.0)
-            .unwrap_or_else(|| panic!("missing footer name {long_name:?} next to {dot:?}"));
-        let mic = harness.get_by_label("Desligar microfone").rect();
-        let deafen = harness.get_by_label("Desligar áudio").rect();
-        let gear = harness.get_by_label("Configurações").rect();
+            .find(|rect| (rect.center().y - mic.center().y).abs() < 20.0)
+            .unwrap_or_else(|| panic!("missing footer name {long_name:?}"));
 
         assert!(
             name.height() < 24.0,
             "footer name wrapped unexpectedly: {name:?}"
         );
-        assert!(dot.right() <= name.left() + 1.0, "{dot:?} vs {name:?}");
         assert!(name.right() <= mic.left() + 1.0, "{name:?} vs {mic:?}");
         assert!(mic.right() <= deafen.left() + 1.0, "{mic:?} vs {deafen:?}");
         assert!(
@@ -715,11 +698,9 @@ fn room_ui_footer_chat_and_participant_card_layout_at_1280x720() {
             "{deafen:?} vs {gear:?}"
         );
         assert!(gear.right() <= 256.0, "footer button pushed out: {gear:?}");
-        assert!(!name.intersects(mic));
-        assert!(!dot.intersects(name));
     };
 
-    assert_footer_fits(&harness, "Fora de sala");
+    assert_footer_fits(&harness);
 
     harness.get_by_label("Geral").click();
     harness.run_steps(2);
@@ -738,7 +719,7 @@ fn room_ui_footer_chat_and_participant_card_layout_at_1280x720() {
         ));
     harness.run_steps(2);
 
-    assert_footer_fits(&harness, "Conectado");
+    assert_footer_fits(&harness);
 
     let attach = harness.get_by_label("Anexar arquivo").rect();
     let chat_input = harness.get_by_role(egui::accesskit::Role::TextInput).rect();
@@ -759,22 +740,9 @@ fn room_ui_footer_chat_and_participant_card_layout_at_1280x720() {
         "{chat_input:?} vs {temp_toggle:?}"
     );
 
-    let status = harness.get_by_label("Transmitindo").rect();
-    let watch = harness.get_by_label("Assistir").rect();
-    assert!(harness.query_by_label("Transmitindo a tela").is_none());
-    assert!(
-        status.height() < 24.0,
-        "card status wrapped to multiple lines: {status:?}"
-    );
-    assert!(
-        status.right() <= watch.left(),
-        "status {status:?} overlaps watch {watch:?}"
-    );
-    assert!(
-        watch.right() <= 1280.0 - 320.0,
-        "watch button out of room panel bounds: {watch:?}"
-    );
-    assert!(!status.intersects(watch));
+    assert!(harness.query_by_label("Transmitindo a tela").is_some());
+    let watch = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Assistir Ana");
+    assert!(watch.rect().right() <= 1280.0, "{watch:?}");
 }
 
 #[test]
@@ -823,15 +791,14 @@ fn settings_mic_meter_messages_for_lobby_waiting_and_muted_states() {
         });
     harness.run_steps(2);
     assert!(harness.query_by_label("Microfone desligado.").is_some());
-    assert!(harness.query_by_label("Nível do microfone").is_none());
+    assert!(harness.query_by_label("Passando").is_none());
 
     harness
         .state_mut()
         .dispatch(&ctx, vec![UserAction::ToggleMute]);
     harness.run_steps(2);
     assert!(harness.query_by_label("Microfone desligado.").is_none());
-    assert!(harness.query_by_label("Nível do microfone").is_some());
-    assert!(harness.query_by_label("-38 dB").is_some());
+    assert!(harness.query_by_label("Passando").is_some());
 }
 
 #[test]

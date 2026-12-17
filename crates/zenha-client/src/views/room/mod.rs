@@ -3,7 +3,8 @@
 mod banners;
 mod center;
 mod dialogs;
-mod participants;
+mod lobby_rooms;
+mod streams;
 #[cfg(test)]
 mod tests;
 
@@ -12,10 +13,8 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, CornerRadius, Layout, Margin, RichText, Stroke};
 use zenha_protocol::RoomSummary;
 
-use super::chat;
-use super::room_watch::{
-    ShareRenderers, clear_fullscreen_overlay_state, fullscreen_watch, watching_center,
-};
+use super::chat::{self, ChatPlacement};
+use super::room_watch::{clear_fullscreen_overlay_state, fullscreen_watch};
 use super::share::VideoRenderer;
 use super::sidebar::{SidebarArgs, SidebarUser, sidebar};
 use crate::chat_images::ChatImages;
@@ -23,12 +22,10 @@ use crate::state::{LobbyVoiceState, RoomState, UpdateBanner, UserAction};
 use crate::theme;
 use crate::ui_model::ParticipantView;
 use banners::dismissible_banner;
-use center::main_center;
+use center::{Renderers, room_center};
+use lobby_rooms::occupied_rooms;
 
 pub use dialogs::{admin_dialog, room_password_dialog, update_confirm_dialog};
-
-pub(crate) use banners::{collapsed_chat_notice_banner, share_error_banner};
-pub(crate) use center::{chat_toggle_button, connection_status_banner, missing_device_banner};
 
 pub(super) const HEADER_HEIGHT: f32 = 48.0;
 /// Shared by the sidebar and chat footers so their top borders line up.
@@ -48,9 +45,26 @@ pub(super) fn chat_max_width_for_remaining(remaining_width: f32) -> Option<f32> 
     }
 }
 
-pub(super) fn should_auto_collapse_chat(prev_width: Option<f32>, current_width: f32) -> bool {
-    prev_width.is_some_and(|prev| prev >= AUTO_COLLAPSE_CHAT_WIDTH)
-        && current_width < AUTO_COLLAPSE_CHAT_WIDTH
+/// Remembers whether the chat was folded away only because the window is too narrow to watch beside it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct ChatFit {
+    width: f32,
+    watching: bool,
+    auto_collapsed: bool,
+}
+
+/// Folds the chat when watching starts in, or the window shrinks to, a narrow width.
+/// It comes back when watching ends, unless the user closed it themselves.
+fn fit_chat(prev: ChatFit, width: f32, watching: bool, open: bool) -> (ChatFit, bool) {
+    let just_got_tight = !prev.watching || prev.width >= AUTO_COLLAPSE_CHAT_WIDTH;
+    let collapse = watching && open && width < AUTO_COLLAPSE_CHAT_WIDTH && just_got_tight;
+    let restore = !watching && prev.auto_collapsed;
+    let next = ChatFit {
+        width,
+        watching,
+        auto_collapsed: collapse || (watching && !open && prev.auto_collapsed),
+    };
+    (next, (open && !collapse) || restore)
 }
 
 #[expect(
@@ -86,13 +100,16 @@ pub fn show(
     clear_fullscreen_overlay_state(ui.ctx());
 
     let window_width = ui.max_rect().width();
-    let prev_width_id = egui::Id::unique("room_prev_window_width");
-    let prev_width = ui.ctx().data(|d| d.get_temp::<f32>(prev_width_id));
-    if state.chat.open && should_auto_collapse_chat(prev_width, window_width) {
-        state.chat.open = false;
-    }
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(prev_width_id, window_width));
+    let fit_id = egui::Id::unique("room_chat_fit");
+    let prev_fit = ui.ctx().data(|d| d.get_temp::<ChatFit>(fit_id));
+    let (fit, chat_open) = fit_chat(
+        prev_fit.unwrap_or_default(),
+        window_width,
+        state.share.watching.is_some(),
+        state.chat.open,
+    );
+    state.chat.open = chat_open;
+    ui.ctx().data_mut(|d| d.insert_temp(fit_id, fit));
 
     let local_name = local_display_name(&state.participants, &state.local_identity);
     let local_avatar = state
@@ -117,6 +134,7 @@ pub fn show(
             local_identity: &state.local_identity,
             participants: &state.participants,
             share: Some(&state.share),
+            stream_volume,
             participant_volumes,
             rooms,
             rooms_error: None,
@@ -128,7 +146,7 @@ pub fn show(
     );
 
     let avail = ui.available_rect_before_wrap();
-    let chat_limit = if state.chat.open {
+    let chat_limit = if state.share.watching.is_some() && state.chat.open {
         chat_max_width_for_remaining(avail.width())
     } else {
         None
@@ -148,6 +166,7 @@ pub fn show(
             &state.local_identity,
             is_admin,
             images,
+            ChatPlacement::Side,
         ));
         let chat_left = chat_host
             .available_rect_before_wrap()
@@ -163,34 +182,19 @@ pub fn show(
             .id_salt("room_center_host")
             .max_rect(center_rect),
     );
-    if let Some(watch) = state.share.watching.clone() {
-        watching_center(
-            &mut center_host,
-            state,
-            rooms,
-            &watch,
-            ShareRenderers {
-                watch: renderer,
-                preview: preview_renderer,
-            },
-            stream_volume,
-            participant_volumes,
-            is_admin,
-            chat_visible,
-            &mut actions,
-        );
-    } else {
-        main_center(
-            &mut center_host,
-            state,
-            rooms,
-            preview_renderer,
-            participant_volumes,
-            is_admin,
-            chat_visible,
-            &mut actions,
-        );
-    }
+    room_center(
+        &mut center_host,
+        state,
+        Renderers {
+            watch: renderer,
+            preview: preview_renderer,
+            images,
+        },
+        stream_volume,
+        chat_visible,
+        is_admin,
+        &mut actions,
+    );
     ui.expand_to_include_rect(avail);
 
     actions
@@ -231,6 +235,7 @@ pub fn show_lobby(
             local_identity: avatar.0,
             participants: &[],
             share: None,
+            stream_volume: 100,
             participant_volumes: &empty_volumes,
             rooms,
             rooms_error: error,
@@ -269,6 +274,9 @@ pub fn show_lobby(
                     || UserAction::DismissLobbyNotice,
                     &mut actions,
                 );
+            }
+            if occupied_rooms(ui, rooms, &mut actions) {
+                return;
             }
             let empty_text = if rooms.is_empty() && error.is_some() {
                 "Não foi possível carregar as salas."

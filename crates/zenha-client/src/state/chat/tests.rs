@@ -1,9 +1,26 @@
 use super::*;
 use crate::state::UserAction;
 use crate::state::test_support::{
-    in_room, message, room, room_mut, saved_message, state_with_code, transfer,
+    feed, in_room, message, room, room_mut, saved_message, state_with_code, transfer,
 };
 use crate::ui_model::UiEvent;
+
+#[test]
+fn unread_starts_at_zero_when_watching_moves_the_chat_out_of_the_center() {
+    let mut state = state_with_code();
+    in_room(&mut state);
+    room_mut(&mut state).chat.open = false;
+    state.apply_event(UiEvent::ChatReceived(message(1)));
+    let watching = |identity: &str| UiEvent::WatchingStarted {
+        identity: identity.to_owned(),
+        feed: feed(),
+    };
+    state.apply_event(watching("ana"));
+    assert_eq!(room(&state).chat.unread, 0);
+    state.apply_event(UiEvent::ChatReceived(message(2)));
+    state.apply_event(watching("bia"));
+    assert_eq!(room(&state).chat.unread, 1, "switching streams keeps it");
+}
 
 #[test]
 fn unread_counts_only_while_chat_is_collapsed() {
@@ -77,16 +94,17 @@ fn can_paste_chat_image_requires_open_chat_without_modals() {
     assert!(!state.can_paste_chat_image());
 
     in_room(&mut state);
-    assert!(matches!(state.screen, Screen::InRoom(_)));
-    if let Screen::InRoom(room) = &mut state.screen {
-        assert!(!room.chat.save);
-        room.chat.open = false;
-    }
+    room_mut(&mut state).chat.open = false;
+    assert!(
+        state.can_paste_chat_image(),
+        "without a stream the chat fills the center"
+    );
+    state.apply_event(UiEvent::WatchingStarted {
+        identity: "ana".to_owned(),
+        feed: feed(),
+    });
     assert!(!state.can_paste_chat_image());
-
-    if let Screen::InRoom(room) = &mut state.screen {
-        room.chat.open = true;
-    }
+    room_mut(&mut state).chat.open = true;
     assert!(state.can_paste_chat_image());
 
     state.audio.open = true;

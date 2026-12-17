@@ -5,7 +5,7 @@ use crate::ui_model::{AudioDeviceView, UiCommand};
 
 pub const DEFAULT_DEVICE_LABEL: &str = "Padrão do sistema";
 pub const MISSING_DEVICE_LABEL: &str = "(indisponível)";
-pub const LOADING_DEVICE_LABEL: &str = "Carregando...";
+pub const LOADING_DEVICE_LABEL: &str = "Carregando…";
 
 pub(super) fn selected_label(
     devices: &[AudioDeviceView],

@@ -2,17 +2,27 @@
 
 use std::collections::BTreeMap;
 
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, Vec2};
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, StrokeKind, Vec2,
+};
 use zenha_protocol::{RoomSummary, VoiceState};
 
 use crate::icons;
-use crate::state::{ShareState, UserAction, participant_volume_for, sidebar_order};
+use crate::state::{LocalShare, ShareState, UserAction, participant_volume_for, sidebar_order};
 use crate::theme;
 use crate::ui_model::ParticipantView;
 use crate::views::participant_menu::{
-    ADMIN_MENU_TOOLTIP, ParticipantMenuCtx, VOLUME_MENU_TOOLTIP, VolumeMenuScope,
-    is_volume_menu_open, menu_trigger_button, participant_volume_badge, participant_volume_menu,
+    ParticipantMenuCtx, StreamMenu, is_participant_menu_open, participant_menu,
+    participant_volume_badge,
 };
+
+const ROOM_ROW_HEIGHT: f32 = 34.0;
+const OCCUPANT_ROW_HEIGHT: f32 = 28.0;
+const OCCUPANT_AVATAR_SIZE: f32 = 20.0;
+const ROW_ICON_SIZE: f32 = 14.0;
+const CHILD_INDENT: f32 = 16.0;
+const SPEAKING_FADE_IN: f32 = 0.08;
+const SPEAKING_FADE_OUT: f32 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RoomsEmptyState {
@@ -43,6 +53,7 @@ pub(super) struct RoomsListView<'a> {
     pub(super) local_identity: &'a str,
     pub(super) participants: &'a [ParticipantView],
     pub(super) share: Option<&'a ShareState>,
+    pub(super) stream_volume: u8,
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
     pub(super) rooms_error: Option<&'a str>,
@@ -54,25 +65,6 @@ pub(super) fn rooms_list(
     view: RoomsListView<'_>,
     actions: &mut Vec<UserAction>,
 ) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("SALAS")
-                .font(theme::semibold(11.0))
-                .color(theme::TEXT_WEAK),
-        );
-        if view.is_admin {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let add = egui::Button::new(RichText::new("+").font(theme::semibold(14.0)))
-                    .small()
-                    .min_size(Vec2::splat(26.0));
-                if ui.add(add).on_hover_text("Criar sala").clicked() {
-                    actions.push(UserAction::OpenCreateRoom);
-                }
-            });
-        }
-    });
-    ui.add_space(6.0);
-
     match rooms_empty_state(view.rooms.is_empty(), view.rooms_error) {
         Some(RoomsEmptyState::Loading) => {
             ui.weak("Carregando salas…");
@@ -95,12 +87,19 @@ pub(super) fn rooms_list(
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             for (room_idx, summary, depth) in sidebar_order(view.rooms) {
                 let is_current = view.current_room == Some(summary.name.as_str());
+                let occupants = visible_occupants(summary, is_current, view.participants);
+                let hidden_count = if occupants.is_empty() {
+                    summary.occupant_count()
+                } else {
+                    0
+                };
                 let row_resp = room_row(
                     ui,
                     summary.display_title(),
-                    summary.occupant_count(),
+                    hidden_count,
                     is_current,
                     summary.locked,
                     f32::from(depth) * CHILD_INDENT,
@@ -146,48 +145,29 @@ pub(super) fn rooms_list(
                         }
                     });
                 }
-                let occupants = visible_occupants(summary, is_current, view.participants);
-                if !occupants.is_empty() {
-                    ui.add_space(2.0);
-                    let names: Vec<&str> =
-                        occupants.iter().map(|(name, _)| name.as_str()).collect();
-                    for (idx, (name, voice)) in occupants.iter().enumerate() {
-                        let speaking = is_occupant_speaking(is_current, name, view.participants);
-                        let target =
-                            occupant_menu_target(is_current, idx, name, &names, summary, &view);
-                        let row_id = target.map_or_else(
-                            || egui::IdSalt::new(("occupant_row_anon", &summary.name, idx, name)),
-                            |target| {
-                                egui::IdSalt::new(("occupant_row", &summary.name, target.identity))
-                            },
-                        );
-                        ui.push_id(row_id, |ui| {
-                            occupant_row(
-                                ui,
-                                name,
-                                *voice,
-                                speaking,
-                                depth,
-                                target,
-                                OccupantAdminCtx {
-                                    is_admin: view.is_admin,
-                                    share: view.share,
-                                    current_room: &summary.name,
-                                    rooms: view.rooms,
-                                },
-                                actions,
-                            );
-                        });
-                    }
-                    ui.add_space(6.0);
-                } else {
-                    ui.add_space(4.0);
+                let names: Vec<&str> = occupants.iter().map(|(name, _)| name.as_str()).collect();
+                for (idx, (name, voice)) in occupants.iter().enumerate() {
+                    let live = unique_live(is_current, name, &names, view.participants);
+                    let menu = occupant_menu(is_current, idx, live, summary, &view);
+                    let row_id = menu.as_ref().map_or_else(
+                        || egui::IdSalt::new(("occupant_row_anon", &summary.name, idx, name)),
+                        |menu| egui::IdSalt::new(("occupant_row", &summary.name, menu.identity)),
+                    );
+                    let occupant = Occupant {
+                        name,
+                        voice: *voice,
+                        speaking: is_occupant_speaking(is_current, name, view.participants),
+                        sharing: live.is_some_and(|p| is_sharing(&view, &p.identity)),
+                        live,
+                    };
+                    ui.push_id(row_id, |ui| {
+                        occupant_row(ui, &occupant, depth, menu, actions)
+                    });
                 }
+                ui.add_space(if occupants.is_empty() { 2.0 } else { 6.0 });
             }
         });
 }
-
-const CHILD_INDENT: f32 = 16.0;
 
 fn room_row(
     ui: &mut egui::Ui,
@@ -197,15 +177,16 @@ fn room_row(
     locked: bool,
     indent: f32,
 ) -> egui::Response {
-    let desired = Vec2::new(ui.available_width(), 44.0);
+    let desired = Vec2::new(ui.available_width(), ROOM_ROW_HEIGHT);
     let (full, response) = ui.allocate_exact_size(desired, Sense::click());
     let rect = full.with_min_x(full.left() + indent);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().clone();
-        let hovered = ui.ctx().dragged_id().is_none() && ui.rect_contains_pointer(rect);
         let bg = if is_current {
-            theme::ACTIVE_ROOM_BG
-        } else if hovered {
+            theme::CONTROL_HOVER
+        } else if response.is_pointer_button_down_on() {
+            theme::CONTROL_PRESSED
+        } else if response.hovered() {
             theme::CONTROL
         } else {
             Color32::TRANSPARENT
@@ -213,19 +194,19 @@ fn room_row(
         if bg != Color32::TRANSPARENT {
             painter.rect_filled(rect, CornerRadius::same(8), bg);
         }
+        focus_ring(ui, rect, &response);
         let (name_font, name_color) = if is_current {
-            (theme::semibold(15.0), theme::ACCENT_TEXT)
+            (theme::semibold(14.0), theme::TEXT)
         } else {
-            (egui::FontId::proportional(15.0), theme::TEXT)
+            (egui::FontId::proportional(14.0), theme::TEXT_SECONDARY)
         };
-        let count_color = if is_current {
-            theme::ACCENT_TEXT
-        } else {
-            theme::TEXT_WEAK
+        let count_space = match (locked, count > 0) {
+            (true, true) => 54.0,
+            (true, false) | (false, true) => 34.0,
+            (false, false) => 10.0,
         };
-        let count_space = if locked { 54.0 } else { 36.0 };
         let left_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 12.0, rect.top()),
+            egui::pos2(rect.left() + 10.0, rect.top()),
             egui::pos2(
                 (rect.right() - count_space).max(rect.left() + 32.0),
                 rect.bottom(),
@@ -233,10 +214,13 @@ fn room_row(
         );
         if locked {
             let icon = egui::Rect::from_center_size(
-                egui::pos2(rect.right() - 40.0, rect.center().y),
+                egui::pos2(
+                    rect.right() - if count > 0 { 40.0 } else { 17.0 },
+                    rect.center().y,
+                ),
                 Vec2::splat(13.0),
             );
-            icons::padlock(&painter, icon, count_color);
+            icons::padlock(&painter, icon, theme::TEXT_WEAK);
             let lock_resp = ui.interact(
                 icon.expand(4.0),
                 response.id.with("padlock"),
@@ -254,236 +238,244 @@ fn room_row(
                 );
             });
         });
-        let right_pos = egui::pos2(rect.right() - 12.0, rect.center().y);
-        painter.text(
-            right_pos,
-            egui::Align2::RIGHT_CENTER,
-            count.to_string(),
-            egui::FontId::proportional(12.0),
-            count_color,
-        );
+        if count > 0 {
+            painter.text(
+                egui::pos2(rect.right() - 10.0, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                count.to_string(),
+                egui::FontId::proportional(12.0),
+                theme::TEXT_WEAK,
+            );
+        }
     }
+    let label = if is_current {
+        format!("Sala atual: {name}")
+    } else {
+        format!("Entrar em {name}")
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
     response
 }
 
-#[derive(Clone, Copy)]
-struct OccupantMenuTarget<'a> {
-    identity: &'a str,
-    volume: Option<u16>,
+fn focus_ring(ui: &egui::Ui, rect: egui::Rect, response: &egui::Response) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(6),
+            Stroke::new(1.5, theme::TEXT),
+            StrokeKind::Inside,
+        );
+    }
 }
 
-struct OccupantAdminCtx<'a> {
-    is_admin: bool,
-    share: Option<&'a ShareState>,
-    current_room: &'a str,
-    rooms: &'a [RoomSummary],
-}
-
-const VOICE_ICON_SIZE: f32 = 13.0;
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "egui row renderer takes occupant voice state, depth, menu target and actions directly"
-)]
-fn occupant_row(
-    ui: &mut egui::Ui,
-    name: &str,
+struct Occupant<'a> {
+    name: &'a str,
     voice: VoiceState,
     speaking: bool,
+    sharing: bool,
+    live: Option<&'a ParticipantView>,
+}
+
+fn occupant_row(
+    ui: &mut egui::Ui,
+    occupant: &Occupant<'_>,
     depth: u8,
-    target: Option<OccupantMenuTarget<'_>>,
-    admin: OccupantAdminCtx<'_>,
+    menu: Option<ParticipantMenuCtx<'_>>,
     actions: &mut Vec<UserAction>,
 ) {
-    let interactive = target.is_some();
-    let sense = if interactive {
+    let sense = if menu.is_some() {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let row_rect = egui::Rect::from_min_size(
-        ui.cursor().min,
-        Vec2::new(ui.available_width(), ui.spacing().interact_size.y),
-    );
-    let menu_open = target.is_some_and(|target| {
-        is_volume_menu_open(ui.ctx(), VolumeMenuScope::Sidebar, target.identity)
-    });
-    let highlight_rect = row_rect.with_min_x(row_rect.left() + f32::from(depth) * CHILD_INDENT);
-    let row_hovered = interactive
-        && (menu_open
-            || (ui.ctx().dragged_id().is_none() && ui.rect_contains_pointer(highlight_rect)));
-    if row_hovered && ui.is_rect_visible(highlight_rect) {
-        ui.painter()
-            .rect_filled(highlight_rect, CornerRadius::same(6), theme::CONTROL);
-    }
-
-    let has_volume = target.is_some_and(|target| target.volume.is_some());
-    let trigger_label = if has_volume {
-        "Ajustar volume"
-    } else {
-        "Moderar participante"
-    };
-    let mut trigger_resp = None;
-    let row_response = ui
-        .scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(row_rect)
-                .layout(Layout::left_to_right(Align::Center))
-                .sense(sense),
-            |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.add_space(occupant_indent(depth));
-                let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                let dot_color = if speaking {
-                    theme::SPEAKING
-                } else {
-                    theme::INACTIVE_DOT
-                };
-                ui.painter()
-                    .circle_filled(dot_rect.center(), 4.0, dot_color);
-                let text_color = if speaking {
-                    theme::TEXT
-                } else {
-                    theme::TEXT_WEAK
-                };
-                let volume_badge = target
-                    .and_then(|target| target.volume)
-                    .and_then(|volume| participant_volume_badge(volume, false));
-                let icon_count = u8::from(voice.muted) + u8::from(voice.deafened);
-                let icons_width = f32::from(icon_count) * (VOICE_ICON_SIZE + 4.0);
-                let badge_width = if volume_badge.is_some() { 44.0 } else { 0.0 };
-                let trigger_width = if row_hovered { 24.0 } else { 0.0 };
-                let max_name_width =
-                    (ui.available_width() - badge_width - icons_width - trigger_width).max(24.0);
-                ui.scope(|ui| {
-                    ui.set_max_width(max_name_width);
-                    let mut label =
-                        egui::Label::new(RichText::new(name).size(13.0).color(text_color))
-                            .truncate();
-                    if interactive {
-                        label = label.selectable(false);
-                    }
-                    ui.add(label);
-                });
-                if let Some(badge) = volume_badge {
-                    ui.label(RichText::new(badge).size(11.0).color(theme::TEXT_WEAK));
-                }
-                if voice.muted {
-                    let (rect, response) =
-                        ui.allocate_exact_size(Vec2::splat(VOICE_ICON_SIZE), Sense::hover());
-                    icons::mic(ui.painter(), rect, theme::TEXT_WEAK, true);
-                    response.on_hover_text("Microfone desligado");
-                }
-                if voice.deafened {
-                    let (rect, response) =
-                        ui.allocate_exact_size(Vec2::splat(VOICE_ICON_SIZE), Sense::hover());
-                    icons::headphones(ui.painter(), rect, theme::TEXT_WEAK, true);
-                    response.on_hover_text("Fone desligado");
-                }
-                if row_hovered {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        trigger_resp = Some(menu_trigger_button(
-                            ui,
-                            Vec2::new(20.0, 22.0),
-                            menu_open,
-                            true,
-                            trigger_label,
-                        ));
-                    });
-                }
-            },
-        )
-        .response;
-
-    if let Some(target) = target {
-        let is_sharing = has_volume
-            && admin
-                .share
-                .is_some_and(|share| share.is_sharing_remote(target.identity));
-        participant_volume_menu(
-            &row_response,
-            ParticipantMenuCtx {
-                scope: VolumeMenuScope::Sidebar,
-                identity: target.identity,
-                current_volume: target.volume,
-                is_admin: admin.is_admin,
-                is_sharing,
-                current_room: admin.current_room,
-                rooms: admin.rooms,
-                trigger_response: trigger_resp.as_ref(),
-            },
-            actions,
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), OCCUPANT_ROW_HEIGHT), sense);
+    if ui.is_rect_visible(rect) {
+        let highlight = rect.with_min_x(rect.left() + f32::from(depth) * CHILD_INDENT);
+        let menu_open = menu
+            .as_ref()
+            .is_some_and(|menu| is_participant_menu_open(ui.ctx(), menu.identity));
+        if menu_open || (menu.is_some() && response.hovered()) {
+            ui.painter()
+                .rect_filled(highlight, CornerRadius::same(6), theme::CONTROL);
+        }
+        focus_ring(ui, highlight, &response);
+        let inner = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + occupant_indent(depth), rect.top()),
+            egui::pos2(rect.right() - 10.0, rect.bottom()),
         );
-        let tooltip = if has_volume {
-            VOLUME_MENU_TOOLTIP
-        } else {
-            ADMIN_MENU_TOOLTIP
-        };
-        row_response.on_hover_text(tooltip);
+        let ring_id = response.id.with("speaking_ring");
+        let builder = egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(Layout::right_to_left(Align::Center));
+        ui.scope_builder(builder, |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let volume = menu.as_ref().and_then(|menu| menu.current_volume);
+            occupant_status(ui, occupant, volume);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                occupant_avatar(ui, occupant, ring_id);
+                ui.add(
+                    egui::Label::new(RichText::new(occupant.name).size(13.0).color(
+                        if occupant.speaking {
+                            theme::TEXT
+                        } else {
+                            theme::TEXT_SECONDARY
+                        },
+                    ))
+                    .truncate()
+                    .selectable(false),
+                );
+            });
+        });
+    }
+    if let Some(menu) = menu {
+        let label = format!("Opções de {}", occupant.name);
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
+        participant_menu(response, menu, actions);
     }
 }
 
-fn occupant_menu_target<'a>(
+/// Right-aligned status, drawn from the outer edge inwards.
+fn occupant_status(ui: &mut egui::Ui, occupant: &Occupant<'_>, volume: Option<u16>) {
+    let mut icon = |paint: &dyn Fn(&egui::Painter, egui::Rect), label: &str| {
+        let (rect, response) = ui.allocate_exact_size(Vec2::splat(ROW_ICON_SIZE), Sense::hover());
+        paint(ui.painter(), rect);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
+        response.on_hover_text(label);
+    };
+    let color = theme::TEXT_WEAK;
+    if occupant.voice.deafened {
+        icon(
+            &|painter, rect| icons::headphones(painter, rect, color, true),
+            "Fone desligado",
+        );
+    } else if occupant.voice.muted {
+        icon(
+            &|painter, rect| icons::mic(painter, rect, color, true),
+            "Microfone desligado",
+        );
+    }
+    if occupant.sharing {
+        icon(
+            &|painter, rect| icons::monitor(painter, rect, color),
+            "Transmitindo a tela",
+        );
+    }
+    if let Some(badge) = volume.and_then(|volume| participant_volume_badge(volume, false)) {
+        ui.label(RichText::new(badge).size(11.0).color(color));
+    }
+}
+
+fn occupant_avatar(ui: &mut egui::Ui, occupant: &Occupant<'_>, ring_id: egui::Id) {
+    let size = OCCUPANT_AVATAR_SIZE;
+    let center = egui::pos2(
+        ui.available_rect_before_wrap().left() + size * 0.5,
+        ui.available_rect_before_wrap().center().y,
+    );
+    if let Some(live) = occupant.live {
+        theme::avatar(
+            ui,
+            size,
+            &live.identity,
+            &live.name,
+            live.avatar_version.as_deref(),
+        );
+    } else {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        let painter = ui.painter();
+        painter.circle_filled(rect.center(), size * 0.5, theme::CONTROL_HOVER);
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            theme::initial(occupant.name),
+            theme::semibold(8.0),
+            theme::TEXT_SECONDARY,
+        );
+    }
+    let fade = if occupant.speaking {
+        SPEAKING_FADE_IN
+    } else {
+        SPEAKING_FADE_OUT
+    };
+    let ring = ui
+        .ctx()
+        .animate_bool_with_time(ring_id, occupant.speaking, fade);
+    if ring > 0.0 {
+        ui.painter().circle_stroke(
+            center,
+            size * 0.5 + 2.0,
+            Stroke::new(2.0, theme::SPEAKING.gamma_multiply(ring)),
+        );
+    }
+}
+
+fn is_sharing(view: &RoomsListView<'_>, identity: &str) -> bool {
+    view.share.is_some_and(|share| {
+        share.is_sharing_remote(identity)
+            || (identity == view.local_identity && share.local == LocalShare::Active)
+    })
+}
+
+fn occupant_menu<'a>(
     is_current: bool,
     idx: usize,
-    name: &str,
-    names: &[&str],
+    live: Option<&'a ParticipantView>,
     summary: &'a RoomSummary,
     view: &RoomsListView<'a>,
-) -> Option<OccupantMenuTarget<'a>> {
+) -> Option<ParticipantMenuCtx<'a>> {
+    let is_self = |id: &str| !view.local_identity.is_empty() && id == view.local_identity;
+    let menu = |identity, current_volume, stream| ParticipantMenuCtx {
+        identity,
+        current_volume,
+        stream,
+        is_admin: view.is_admin,
+        current_room: &summary.name,
+        rooms: view.rooms,
+    };
     if is_current {
-        return occupant_volume_target(
-            is_current,
-            name,
-            names,
-            view.participants,
-            view.local_identity,
-        )
-        .map(|participant| OccupantMenuTarget {
-            identity: &participant.identity,
-            volume: Some(participant_volume_for(
-                view.participant_volumes,
-                &participant.identity,
-            )),
-        });
+        let id = live?.identity.as_str();
+        if is_self(id) {
+            return None;
+        }
+        let stream = view
+            .share
+            .filter(|share| share.is_sharing_remote(id))
+            .map(|share| StreamMenu {
+                watching: share.is_watching(id),
+                volume: view.stream_volume,
+            });
+        let volume = participant_volume_for(view.participant_volumes, id);
+        return Some(menu(id, Some(volume), stream));
     }
     if !view.is_admin || summary.identities.len() != summary.participants.len() {
         return None;
     }
     summary
         .identity_of(idx)
-        .filter(|id| view.local_identity.is_empty() || *id != view.local_identity)
-        .map(|identity| OccupantMenuTarget {
-            identity,
-            volume: None,
-        })
+        .filter(|id| !is_self(id))
+        .map(|id| menu(id, None, None))
 }
 
-fn occupant_volume_target<'a>(
+/// The live participant behind a listed name, only when the name is unique on both sides.
+fn unique_live<'a>(
     is_current_room: bool,
     name: &str,
-    summary_participants: &[&str],
-    current_participants: &'a [ParticipantView],
-    local_identity: &str,
+    listed_names: &[&str],
+    participants: &'a [ParticipantView],
 ) -> Option<&'a ParticipantView> {
-    if !is_current_room {
-        return None;
-    }
-    if summary_participants
-        .iter()
-        .filter(|candidate| **candidate == name)
-        .count()
-        != 1
+    if !is_current_room
+        || listed_names
+            .iter()
+            .filter(|listed| **listed == name)
+            .count()
+            != 1
     {
         return None;
     }
-    let mut matches = current_participants.iter().filter(|p| p.name == name);
-    let target = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    let is_self = !local_identity.is_empty() && target.identity == local_identity;
-    if is_self { None } else { Some(target) }
+    let mut matches = participants.iter().filter(|p| p.name == name);
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
 }
 
 fn is_occupant_speaking(
@@ -634,58 +626,27 @@ mod tests {
     }
 
     #[test]
-    fn occupant_volume_target_matches_unique_remote_in_current_room() {
-        let summary = vec!["Lucas", "Ana"];
-        let participants = vec![
-            participant("id-self", "Lucas"),
-            participant("id-ana", "Ana"),
-        ];
+    fn unique_live_matches_one_name_in_the_current_room_and_skips_duplicates() {
+        let ana = participant("id-ana", "Ana");
+        let two_anas = vec![ana.clone(), participant("id-ana-2", "Ana")];
+        let live = vec![participant("id-self", "Lucas"), ana];
+        let found = |current, name, listed: &[&str], live: &[ParticipantView]| {
+            unique_live(current, name, listed, live).map(|p| p.identity.clone())
+        };
 
-        let target = occupant_volume_target(true, "Ana", &summary, &participants, "id-self");
-        assert_eq!(target.map(|p| p.identity.as_str()), Some("id-ana"));
-        assert!(
-            occupant_volume_target(true, "Lucas", &summary, &participants, "id-self").is_none()
-        );
-        assert!(occupant_volume_target(false, "Ana", &summary, &participants, "id-self").is_none());
-        assert!(
-            occupant_volume_target(true, "Bruno", &summary, &participants, "id-self").is_none()
-        );
-    }
-
-    #[test]
-    fn occupant_volume_target_skips_duplicate_names_in_participants_or_summary() {
-        let summary = vec!["Ana", "Ana", "Bruno"];
-        let two_remotes = vec![
-            participant("id-self", "Lucas"),
-            participant("id-ana-1", "Ana"),
-            participant("id-ana-2", "Ana"),
-            participant("id-bruno", "Bruno"),
-        ];
-        assert!(occupant_volume_target(true, "Ana", &summary, &two_remotes, "id-self").is_none());
+        let listed = ["Lucas", "Ana"];
         assert_eq!(
-            occupant_volume_target(true, "Bruno", &summary, &two_remotes, "id-self")
-                .map(|p| p.identity.as_str()),
-            Some("id-bruno")
+            found(true, "Ana", &listed, &live).as_deref(),
+            Some("id-ana")
         );
-
-        let summary_single_ana = vec!["Ana"];
-        let self_and_remote_same_name = vec![
-            participant("id-self", "Ana"),
-            participant("id-remote-ana", "Ana"),
-        ];
-        assert!(
-            occupant_volume_target(
-                true,
-                "Ana",
-                &summary_single_ana,
-                &self_and_remote_same_name,
-                "id-self"
-            )
-            .is_none()
+        assert_eq!(
+            found(true, "Lucas", &listed, &live).as_deref(),
+            Some("id-self")
         );
-
-        let single_remote = vec![participant("id-ana-1", "Ana")];
-        assert!(occupant_volume_target(true, "Ana", &summary, &single_remote, "id-self").is_none());
+        assert!(found(false, "Ana", &listed, &live).is_none());
+        assert!(found(true, "Bruno", &listed, &live).is_none());
+        assert!(found(true, "Ana", &["Ana", "Ana"], &live).is_none());
+        assert!(found(true, "Ana", &["Ana"], &two_anas).is_none());
     }
 
     #[test]
@@ -768,6 +729,7 @@ mod tests {
                             local_identity: &state.local_identity,
                             participants: &state.participants,
                             share: None,
+                            stream_volume: 100,
                             participant_volumes: &state.volumes,
                             rooms: &state.rooms,
                             rooms_error: None,
@@ -792,21 +754,13 @@ mod tests {
         harness.run_steps(2);
 
         // Missing identity (old server) never opens a menu even for active admin.
-        harness.get_by_label("Duda").hover();
-        harness.run_steps(2);
-        assert!(harness.query_by_label("Moderar participante").is_none());
+        assert!(harness.query_by_label("Opções de Duda").is_none());
 
         // Remote occupant with known identity ("Carla" in "Jogos") opens admin-only menu.
-        harness.get_by_label("Carla").hover();
-        harness.run_steps(2);
-        harness.get_by_label("Moderar participante").click();
+        harness.get_by_label("Carla").click();
         harness.run_steps(4);
 
-        assert!(is_volume_menu_open(
-            &harness.ctx,
-            VolumeMenuScope::Sidebar,
-            "id-carla"
-        ));
+        assert!(is_participant_menu_open(&harness.ctx, "id-carla"));
         assert!(harness.query_by_label("Volume").is_none());
         assert!(harness.query_by_label("Restaurar 100%").is_none());
         assert!(harness.query_by_label("Parar transmissão").is_none());
@@ -878,11 +832,7 @@ mod tests {
         harness.run_steps(2);
         harness.get_by_label("Carla").click_secondary();
         harness.run_steps(4);
-        assert!(!is_volume_menu_open(
-            &harness.ctx,
-            VolumeMenuScope::Sidebar,
-            "id-carla"
-        ));
+        assert!(!is_participant_menu_open(&harness.ctx, "id-carla"));
 
         // Admin in Lobby (no current room) can still open menu on Carla, and never on self.
         harness.state_mut().is_admin = true;
@@ -891,17 +841,9 @@ mod tests {
         harness.run_steps(2);
         harness.get_by_label("Lucas").click_secondary();
         harness.run_steps(4);
-        assert!(!is_volume_menu_open(
-            &harness.ctx,
-            VolumeMenuScope::Sidebar,
-            "id-self"
-        ));
+        assert!(!is_participant_menu_open(&harness.ctx, "id-self"));
         harness.get_by_label("Carla").click_secondary();
         harness.run_steps(4);
-        assert!(is_volume_menu_open(
-            &harness.ctx,
-            VolumeMenuScope::Sidebar,
-            "id-carla"
-        ));
+        assert!(is_participant_menu_open(&harness.ctx, "id-carla"));
     }
 }

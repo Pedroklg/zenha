@@ -84,7 +84,7 @@ pub(super) fn admin_section(
         ui.add_space(ROW_GAP);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
-            if ui.small_button("Fechar").clicked() {
+            if ui.button("Fechar").clicked() {
                 actions.push(UserAction::DismissAdminNotice);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

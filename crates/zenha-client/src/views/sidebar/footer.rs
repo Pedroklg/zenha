@@ -16,8 +16,6 @@ const VOICE_BUTTON_SIZE: f32 = 32.0;
 const VOICE_BUTTON_GAP: f32 = 8.0;
 const FOOTER_BUTTON_SIZE: f32 = 28.0;
 const FOOTER_BUTTON_GAP: f32 = 4.0;
-const ACCENT_HOVER_BG: Color32 = Color32::from_rgb(0x52, 0xE0, 0x9B);
-const ACCENT_ACTIVE_BG: Color32 = Color32::from_rgb(0x2F, 0xBD, 0x77);
 
 pub(super) fn update_footer(
     ui: &mut egui::Ui,
@@ -53,12 +51,8 @@ pub(super) fn update_footer(
 
                 if show_dismiss {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close = egui::Button::new(
-                            RichText::new("×").size(14.0).color(theme::TEXT_WEAK),
-                        )
-                        .frame_when_inactive(false)
-                        .min_size(Vec2::splat(24.0));
-                        if ui.add(close).on_hover_text("Dispensar").clicked() {
+                        if icons::icon_button(ui, 28.0, icons::close, false, "Dispensar").clicked()
+                        {
                             actions.push(UserAction::DismissUpdate);
                         }
                     });
@@ -82,13 +76,13 @@ pub(super) fn update_footer(
                             visuals.inactive.bg_stroke = Stroke::NONE;
                             visuals.inactive.corner_radius = radius;
 
-                            visuals.hovered.weak_bg_fill = ACCENT_HOVER_BG;
-                            visuals.hovered.bg_fill = ACCENT_HOVER_BG;
+                            visuals.hovered.weak_bg_fill = theme::ACCENT_HOVER;
+                            visuals.hovered.bg_fill = theme::ACCENT_HOVER;
                             visuals.hovered.bg_stroke = Stroke::NONE;
                             visuals.hovered.corner_radius = radius;
 
-                            visuals.active.weak_bg_fill = ACCENT_ACTIVE_BG;
-                            visuals.active.bg_fill = ACCENT_ACTIVE_BG;
+                            visuals.active.weak_bg_fill = theme::ACCENT_PRESSED;
+                            visuals.active.bg_fill = theme::ACCENT_PRESSED;
                             visuals.active.bg_stroke = Stroke::NONE;
                             visuals.active.corner_radius = radius;
 
@@ -134,7 +128,7 @@ pub(super) fn update_footer(
                         };
                         ui.label(RichText::new(status).size(11.0).color(theme::TEXT_WEAK));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.small_button("Cancelar").clicked() {
+                            if ui.button("Cancelar").clicked() {
                                 actions.push(UserAction::CancelUpdateDownload);
                             }
                         });
@@ -155,7 +149,7 @@ pub(super) fn update_footer(
                             .wrap(),
                     );
                     ui.add_space(6.0);
-                    if ui.small_button("Tentar de novo").clicked() {
+                    if ui.button("Tentar de novo").clicked() {
                         actions.push(UserAction::RetryUpdate);
                     }
                 }
@@ -261,7 +255,7 @@ fn voice_share_view(local_share: LocalShare) -> VoiceShareView {
         },
         LocalShare::Starting => VoiceShareView {
             status_label: "Iniciando…",
-            tooltip: "Iniciando transmissão...",
+            tooltip: "Iniciando transmissão…",
             enabled: false,
             active: false,
             click_action: None,
@@ -312,11 +306,10 @@ pub(super) fn voice_panel(
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = VOICE_BUTTON_GAP;
-                    if icons::icon_button(
+                    if icons::danger_icon_button(
                         ui,
                         VOICE_BUTTON_SIZE,
                         icons::phone_off,
-                        true,
                         "Sair da sala",
                     )
                     .clicked()
@@ -337,34 +330,20 @@ pub(super) fn voice_panel(
                             ui.spacing_mut().interact_size.y = 0.0;
                             ui.spacing_mut().item_spacing.y = 1.0;
 
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
-                                let (dot_rect, _) =
-                                    ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
-                                if ui.is_rect_visible(dot_rect) {
-                                    ui.painter().circle_filled(
-                                        dot_rect.center(),
-                                        3.5,
-                                        theme::ACCENT,
-                                    );
-                                }
+                            for (text, font, color) in [
+                                (room_title, theme::semibold(13.0), theme::TEXT),
+                                (
+                                    share_view.status_label,
+                                    egui::FontId::proportional(12.0),
+                                    theme::TEXT_WEAK,
+                                ),
+                            ] {
                                 ui.add(
-                                    egui::Label::new(
-                                        RichText::new(share_view.status_label)
-                                            .font(theme::semibold(12.5))
-                                            .color(theme::ACCENT),
-                                    )
-                                    .truncate()
-                                    .selectable(false),
+                                    egui::Label::new(RichText::new(text).font(font).color(color))
+                                        .truncate()
+                                        .selectable(false),
                                 );
-                            });
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(room_title).size(12.0).color(theme::TEXT_WEAK),
-                                )
-                                .truncate()
-                                .selectable(false),
-                            );
+                            }
                         },
                     );
                 },
@@ -375,6 +354,10 @@ pub(super) fn voice_panel(
 
 pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mut Vec<UserAction>) {
     let status = footer_status(user.connection, user.ptt_hint);
+    let unstable = matches!(
+        user.connection,
+        Some(ConnectionStatus::Connecting | ConnectionStatus::Reconnecting)
+    );
     let identity_tooltip = footer_identity_tooltip(user.name, &status.tooltip);
     let row_width = ui.available_width();
 
@@ -389,7 +372,6 @@ pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mu
                 user.identity,
                 user.name,
                 user.avatar_version,
-                true,
             );
 
             ui.allocate_ui_with_layout(
@@ -410,9 +392,9 @@ pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mu
                     }
 
                     let deafen_tip = if user.deafened {
-                        "Ligar áudio"
+                        "Ligar fone"
                     } else {
-                        "Desligar áudio"
+                        "Desligar fone"
                     };
                     if icons::icon_button(
                         ui,
@@ -436,7 +418,7 @@ pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mu
                     });
                     if mute_resp
                         .inner
-                        .on_disabled_hover_text("Ligue o áudio para mexer no microfone")
+                        .on_disabled_hover_text("Ligue o fone para mexer no microfone")
                         .clicked()
                     {
                         actions.push(UserAction::ToggleMute);
@@ -450,20 +432,20 @@ pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mu
                             ui.set_max_width(identity_width);
                             ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            let (dot_rect, dot_resp) =
-                                ui.allocate_exact_size(Vec2::new(10.0, 20.0), Sense::hover());
-                            if ui.is_rect_visible(dot_rect) {
+                            if unstable {
+                                let (dot_rect, dot_resp) =
+                                    ui.allocate_exact_size(Vec2::new(10.0, 20.0), Sense::hover());
                                 ui.painter()
                                     .circle_filled(dot_rect.center(), 4.0, status.color);
+                                dot_resp.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::Label,
+                                        true,
+                                        status.tooltip.clone(),
+                                    )
+                                });
+                                dot_resp.on_hover_text(identity_tooltip.clone());
                             }
-                            dot_resp.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::Label,
-                                    true,
-                                    status.tooltip.clone(),
-                                )
-                            });
-                            dot_resp.on_hover_text(identity_tooltip.clone());
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(user.name)
@@ -614,7 +596,7 @@ mod tests {
             voice_share_view(LocalShare::Starting),
             VoiceShareView {
                 status_label: "Iniciando…",
-                tooltip: "Iniciando transmissão...",
+                tooltip: "Iniciando transmissão…",
                 enabled: false,
                 active: false,
                 click_action: None,
