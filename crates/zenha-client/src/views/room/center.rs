@@ -9,13 +9,13 @@ use zenha_protocol::RoomSummary;
 
 use crate::icons;
 
-use crate::state::{ConnectionStatus, RoomState, UserAction, room_display_title};
+use crate::state::{AccountState, ConnectionStatus, RoomState, UserAction, room_display_title};
 use crate::theme;
 use crate::views::room_watch::local_share_preview;
 use crate::views::share::VideoRenderer;
 
 use super::HEADER_HEIGHT;
-use super::banners::{collapsed_chat_notice_banner, share_error_banner};
+use super::banners::{account_recovery_banner, collapsed_chat_notice_banner, share_error_banner};
 use super::participants::participants_grid;
 
 const NARROW_CENTER_BREAKPOINT: f32 = 420.0;
@@ -112,6 +112,7 @@ pub(super) fn main_center(
     participant_volumes: &BTreeMap<String, u16>,
     is_admin: bool,
     chat_visible: bool,
+    account: &mut AccountState,
     actions: &mut Vec<UserAction>,
 ) {
     let title = room_display_title(rooms, &state.room);
@@ -181,6 +182,7 @@ pub(super) fn main_center(
         )
         .show(ui, |ui| {
             connection_status_banner(ui, state.status);
+            account_recovery_banner(ui, account, actions);
             missing_device_banner(ui, state, actions);
             share_error_banner(ui, state.share.error.as_deref(), actions);
             collapsed_chat_notice_banner(ui, state, chat_visible, actions);

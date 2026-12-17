@@ -9,13 +9,13 @@ use zenha_protocol::{CreateWebhookRequest, CreatedWebhook, WebhooksResponse, val
 
 use crate::store::token_hash;
 
-use super::super::{ApiError, AppState, authenticate_admin, room_records};
+use super::super::{ApiError, AppState, authenticate_global_admin, room_records};
 
 pub(in super::super) async fn admin_list_webhooks(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<WebhooksResponse>, ApiError> {
-    authenticate_admin(&state.config, &headers)?;
+    authenticate_global_admin(&state, &headers).await?;
     let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
     let webhooks = chat.list_webhooks().await.map_err(|err| {
         tracing::error!(%err, "webhook list failed");
@@ -29,7 +29,7 @@ pub(in super::super) async fn admin_create_webhook(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<(StatusCode, Json<CreatedWebhook>), ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let admin_id = authenticate_global_admin(&state, &headers).await?;
     let request: CreateWebhookRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
     request
@@ -70,7 +70,7 @@ pub(in super::super) async fn admin_delete_webhook(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let admin_id = authenticate_global_admin(&state, &headers).await?;
     validate_webhook_id(&id).map_err(|_| ApiError::Invalid("invalid webhook id"))?;
     let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
     let deleted = chat.delete_webhook(id.clone()).await.map_err(|err| {

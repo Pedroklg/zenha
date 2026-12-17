@@ -11,7 +11,7 @@ use zenha_protocol::{
     validate_webhook_id,
 };
 
-use crate::api::{AdminAction, Event, RoomKey, SessionError};
+use crate::api::{AccountRecoveryReason, AdminAction, Event, RoomKey, SessionError};
 use crate::chat as chat_codec;
 use crate::clock::unix_ms;
 use crate::net::token::TokenClient;
@@ -33,6 +33,10 @@ impl fmt::Debug for AdminSession {
 }
 
 impl AdminSession {
+    pub(super) fn new(token: String, expires_at: u64) -> Self {
+        Self { token, expires_at }
+    }
+
     fn is_expired(&self, now_secs: u64) -> bool {
         now_secs >= self.expires_at
     }
@@ -40,7 +44,9 @@ impl AdminSession {
 
 impl Session {
     pub(super) async fn admin_login(&mut self, password: String) {
-        if let Err(err) = validate_client_id(&self.config.client_id) {
+        if self.config.device_secret.is_none()
+            && let Err(err) = validate_client_id(&self.config.client_id)
+        {
             self.emit(Event::CommandFailed(SessionError::InvalidInput(
                 err.to_string(),
             )));
@@ -55,14 +61,34 @@ impl Session {
         let request = AdminLoginRequest {
             password,
             client_id: self.config.client_id.clone(),
+            device_secret: self.config.device_secret.clone(),
         };
         match self.tokens.admin_login(request).await {
             Ok(response) => {
+                self.auto_admin_checked = true;
                 self.admin = Some(AdminSession {
                     token: response.token,
                     expires_at: response.expires_at,
                 });
-                self.emit(Event::AdminChanged { active: true });
+                // Legacy servers omit role fields on password login; password login always grants global admin.
+                let is_admin = response.is_admin || response.moderated_rooms.is_empty();
+                self.emit(Event::AdminChanged {
+                    active: true,
+                    is_admin,
+                    moderated_rooms: response.moderated_rooms,
+                });
+            }
+            Err(SessionError::DeviceSecretRejected) => {
+                self.emit(Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::DeviceSecretRejected,
+                });
+                self.emit(Event::CommandFailed(SessionError::DeviceSecretRejected));
+            }
+            Err(SessionError::AccountRequired) => {
+                self.emit(Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::AccountRequired,
+                });
+                self.emit(Event::CommandFailed(SessionError::AccountRequired));
             }
             Err(err) => self.emit(Event::CommandFailed(err)),
         }
@@ -70,13 +96,21 @@ impl Session {
 
     pub(super) fn admin_logout(&mut self) {
         if self.admin.take().is_some() {
-            self.emit(Event::AdminChanged { active: false });
+            self.emit(Event::AdminChanged {
+                active: false,
+                is_admin: false,
+                moderated_rooms: Vec::new(),
+            });
         }
     }
 
     fn clear_expired_admin(&mut self) {
         if self.admin.take().is_some() {
-            self.emit(Event::AdminChanged { active: false });
+            self.emit(Event::AdminChanged {
+                active: false,
+                is_admin: false,
+                moderated_rooms: Vec::new(),
+            });
         }
         self.emit(Event::CommandFailed(SessionError::AdminUnauthorized));
     }
@@ -294,6 +328,48 @@ async fn execute_admin_action(
             tokens.admin_delete_webhook(jwt, &id).await?;
             Ok(Some(Event::AdminWebhookDeleted { id }))
         }
+        AdminAction::ListUsers => {
+            let users = tokens.admin_list_users(jwt).await?;
+            Ok(Some(Event::AdminUsers(users)))
+        }
+        AdminAction::AddRoomModerator { room, user_id } => {
+            tokens
+                .admin_add_room_moderator(jwt, &room, &user_id)
+                .await?;
+            Ok(Some(Event::AdminRoomModeratorAdded { room, user_id }))
+        }
+        AdminAction::RemoveRoomModerator { room, user_id } => {
+            tokens
+                .admin_remove_room_moderator(jwt, &room, &user_id)
+                .await?;
+            Ok(Some(Event::AdminRoomModeratorRemoved { room, user_id }))
+        }
+        AdminAction::ListRoomModerators { room } => {
+            let user_ids = tokens.admin_list_room_moderators(jwt, &room).await?;
+            Ok(Some(Event::AdminRoomModerators { room, user_ids }))
+        }
+        AdminAction::AddRoomMember { room, user_id } => {
+            tokens.admin_add_room_member(jwt, &room, &user_id).await?;
+            Ok(Some(Event::AdminRoomMemberAdded { room, user_id }))
+        }
+        AdminAction::RemoveRoomMember { room, user_id } => {
+            tokens
+                .admin_remove_room_member(jwt, &room, &user_id)
+                .await?;
+            Ok(Some(Event::AdminRoomMemberRemoved { room, user_id }))
+        }
+        AdminAction::ListRoomMembers { room } => {
+            let user_ids = tokens.admin_list_room_members(jwt, &room).await?;
+            Ok(Some(Event::AdminRoomMembers { room, user_ids }))
+        }
+        AdminAction::CreateRecoveryTicket { user_id } => {
+            let ticket = tokens.admin_create_recovery_ticket(jwt, &user_id).await?;
+            Ok(Some(Event::AdminRecoveryTicketCreated { user_id, ticket }))
+        }
+        AdminAction::UnlinkUserDevices { user_id } => {
+            tokens.admin_unlink_user_devices(jwt, &user_id).await?;
+            Ok(Some(Event::AdminUserDevicesUnlinked { user_id }))
+        }
     }
 }
 
@@ -372,6 +448,21 @@ fn validate_admin_action(action: &AdminAction) -> Result<(), SessionError> {
         .validate()
         .map_err(|e| invalid(&e)),
         AdminAction::DeleteWebhook { id } => validate_webhook_id(id).map_err(|e| invalid(&e)),
+        AdminAction::ListUsers => Ok(()),
+        AdminAction::AddRoomModerator { room, user_id }
+        | AdminAction::RemoveRoomModerator { room, user_id }
+        | AdminAction::AddRoomMember { room, user_id }
+        | AdminAction::RemoveRoomMember { room, user_id } => {
+            validate_room_name(room).map_err(|e| invalid(&e))?;
+            validate_client_id(user_id).map_err(|e| invalid(&e))
+        }
+        AdminAction::ListRoomModerators { room } | AdminAction::ListRoomMembers { room } => {
+            validate_room_name(room).map_err(|e| invalid(&e))
+        }
+        AdminAction::CreateRecoveryTicket { user_id }
+        | AdminAction::UnlinkUserDevices { user_id } => {
+            validate_client_id(user_id).map_err(|e| invalid(&e))
+        }
     }
 }
 
@@ -438,10 +529,24 @@ mod tests {
         h.send(Command::AdminLogin {
             password: "right-password".to_owned(),
         });
-        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: true,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+            }
+        );
 
         h.send(Command::AdminLogout);
-        assert_eq!(h.next().await, Event::AdminChanged { active: false });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: false,
+                is_admin: false,
+                moderated_rooms: Vec::new(),
+            }
+        );
 
         // Action after logout fails immediately without hitting token server.
         let calls_before = h.tokens.admin_calls().len();
@@ -461,7 +566,14 @@ mod tests {
         h.send(Command::AdminLogin {
             password: "admin".to_owned(),
         });
-        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: true,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+            }
+        );
         h.send(Command::Admin(AdminAction::RotateInvite {
             new_code: "novo-convite-valido".to_owned(),
         }));
@@ -484,7 +596,14 @@ mod tests {
         h.send(Command::AdminLogin {
             password: "admin".to_owned(),
         });
-        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: true,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+            }
+        );
 
         h.send(Command::Admin(AdminAction::CreateRoom {
             title: "Sala Nova".to_owned(),
@@ -563,7 +682,14 @@ mod tests {
         h.send(Command::Admin(AdminAction::DeleteRoom {
             id: "geral".to_owned(),
         }));
-        assert_eq!(h.next().await, Event::AdminChanged { active: false });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: false,
+                is_admin: false,
+                moderated_rooms: Vec::new(),
+            }
+        );
         assert_eq!(
             h.next().await,
             Event::CommandFailed(SessionError::AdminUnauthorized)
@@ -574,16 +700,32 @@ mod tests {
             .push_admin_login_result(Ok(zenha_protocol::AdminLoginResponse {
                 token: "expired-jwt".to_owned(),
                 expires_at: 1,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
             }));
         h.send(Command::AdminLogin {
             password: "admin".to_owned(),
         });
-        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: true,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+            }
+        );
         let calls_before = h.tokens.admin_calls().len();
         h.send(Command::Admin(AdminAction::DeleteRoom {
             id: "geral".to_owned(),
         }));
-        assert_eq!(h.next().await, Event::AdminChanged { active: false });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: false,
+                is_admin: false,
+                moderated_rooms: Vec::new(),
+            }
+        );
         assert_eq!(
             h.next().await,
             Event::CommandFailed(SessionError::AdminUnauthorized)
@@ -697,7 +839,14 @@ mod tests {
         h.send(Command::AdminLogin {
             password: "admin".to_owned(),
         });
-        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: true,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+            }
+        );
 
         let listed = AdminWebhook {
             id: "abc123".to_owned(),

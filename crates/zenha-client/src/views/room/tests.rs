@@ -11,8 +11,8 @@ use zenha_protocol::RoomSummary;
 use crate::chat_images::ChatImages;
 use crate::platform::settings::Settings;
 use crate::state::{
-    AppState, ConnectionStatus, LobbyVoiceState, LocalShare, RoomState, Screen, UserAction,
-    WatchState,
+    AccountState, AppState, ConnectionStatus, LobbyVoiceState, LocalShare, ModerationScope,
+    RoomState, Screen, UserAction, WatchState,
 };
 use crate::theme;
 use crate::ui_model::{FeedHandle, FrameFeed, ParticipantView, UiEvent, UiFrame};
@@ -150,7 +150,8 @@ fn minimum_window_800x440_keeps_voice_panel_and_header_count_visible_with_chat_o
                     &state.volumes,
                     Some("Segure F9 para falar"),
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 );
             },
             HarnessState {
@@ -265,7 +266,8 @@ fn watching_mode_at_150_dpi_keeps_title_and_voice_controls_visible() {
                     &state.volumes,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             WatchHarness {
@@ -333,7 +335,8 @@ fn lobby_shows_server_error_state_and_retry_button_in_sidebar() {
                     Some("Falha ao conectar"),
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             Vec::new(),
@@ -385,7 +388,8 @@ fn participant_card_shows_sharing_and_muted_status_together() {
                     &state.volumes,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 );
             },
             GridHarness {
@@ -437,7 +441,8 @@ fn lobby_hides_voice_panel_and_leave_button() {
                     None,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             Vec::new(),
@@ -489,7 +494,8 @@ fn sidebar_voice_panel_reflects_all_local_share_states() {
                     &state.volumes,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             VoiceHarness {
@@ -588,7 +594,8 @@ fn headers_align_at_48px_and_toggle_chat_button_tracks_open_closed_and_unread_st
                     &state.volumes,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             HeaderHarness {
@@ -706,7 +713,8 @@ fn narrow_width_with_chat_open_flag_shows_open_button_and_collapsed_notice() {
                     &state.volumes,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 );
             },
             NarrowHarness {
@@ -787,7 +795,8 @@ fn watching_mode_with_closed_chat_shows_open_button_and_unread_badge() {
                     &state.volumes,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             WatchClosedHarness {
@@ -857,7 +866,8 @@ fn watching_mode_wide_header_fits_48px_with_open_button_and_badge() {
                     &state.volumes,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 );
             },
             WideWatchHarness {

@@ -47,6 +47,31 @@ pub fn format_local_hhmm(unix_ms: u64) -> String {
     format_hhmm(unix_ms, local_utc_offset_minutes_at(unix_ms))
 }
 
+pub fn format_local_last_used(unix_ms: Option<u64>) -> String {
+    let Some(ms) = unix_ms else {
+        return "Nunca".to_owned();
+    };
+    let offset = local_utc_offset_minutes_at(ms);
+    let today = local_today();
+    format_last_used(Some(ms), today, offset)
+}
+
+pub fn format_last_used(unix_ms: Option<u64>, today: NaiveDate, utc_offset_minutes: i32) -> String {
+    let Some(ms) = unix_ms else {
+        return "Nunca".to_owned();
+    };
+    let Some(day) = day_for_offset(ms, utc_offset_minutes) else {
+        return "Nunca".to_owned();
+    };
+    let time = format_hhmm(ms, utc_offset_minutes);
+    let label = format_day_divider(day, today);
+    if label == "Hoje" || label == "Ontem" {
+        format!("{} às {time}", label.to_lowercase())
+    } else {
+        format!("{label} às {time}")
+    }
+}
+
 pub fn format_hhmm(unix_ms: u64, utc_offset_minutes: i32) -> String {
     let minutes = i64::try_from(unix_ms / 60_000).unwrap_or(0) + i64::from(utc_offset_minutes);
     let in_day = minutes.rem_euclid(24 * 60);

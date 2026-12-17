@@ -6,10 +6,12 @@ use super::token::AdminTokenCall;
 
 use async_trait::async_trait;
 use zenha_protocol::{
-    AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminWebhook, AvatarUploadResponse,
-    ChatHistoryResponse, ChatMessage, CreateRoomRequest, CreateWebhookRequest, CreatedWebhook,
-    MoveParticipantRequest, RoomSummary, SaveChatRequest, TokenRequest, TokenResponse,
-    UnlockRoomRequest, UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest,
+    AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser, AdminWebhook,
+    AvatarUploadResponse, ChatHistoryResponse, ChatMessage, CreateRoomRequest,
+    CreateWebhookRequest, CreatedWebhook, MoveParticipantRequest, RecoverAccountRequest,
+    RecoveryCodeResponse, RecoveryTicketResponse, RegisterAccountRequest, RoomSummary,
+    RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest, TokenResponse, UnlockRoomRequest,
+    UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest,
 };
 
 use crate::api::SessionError;
@@ -20,11 +22,78 @@ use super::token::FakeTokenClient;
 
 #[async_trait]
 impl TokenClient for FakeTokenClient {
+    async fn register_account(
+        &self,
+        request: RegisterAccountRequest,
+    ) -> Result<AccountResponse, SessionError> {
+        let mut state = lock(&self.state);
+        state.register_calls.push(request.clone());
+        if let Some(result) = state.register_results.pop_front() {
+            return result;
+        }
+        if state.reject_invite {
+            return Err(SessionError::InviteRejected);
+        }
+        if !state.accounts_enabled {
+            return Err(SessionError::AccountUnsupported);
+        }
+        let n = state.register_calls.len();
+        Ok(AccountResponse {
+            user_id: request.client_id,
+            device_secret: format!("fake-device-secret-{n}"),
+            recovery_code: format!("FAKE{n}-11111-22222-33333"),
+        })
+    }
+
+    async fn recover_account(
+        &self,
+        request: RecoverAccountRequest,
+    ) -> Result<AccountResponse, SessionError> {
+        let mut state = lock(&self.state);
+        state.recover_calls.push(request);
+        if let Some(result) = state.recover_results.pop_front() {
+            return result;
+        }
+        if state.reject_invite {
+            return Err(SessionError::InviteRejected);
+        }
+        let n = state.recover_calls.len();
+        Ok(AccountResponse {
+            user_id: "recovered-user".to_owned(),
+            device_secret: format!("recovered-secret-{n}"),
+            recovery_code: format!("RECV{n}-11111-22222-33333"),
+        })
+    }
+
+    async fn rotate_recovery_code(
+        &self,
+        request: RotateRecoveryCodeRequest,
+    ) -> Result<RecoveryCodeResponse, SessionError> {
+        let mut state = lock(&self.state);
+        state.rotate_recovery_calls.push(request);
+        if let Some(result) = state.rotate_recovery_results.pop_front() {
+            return result;
+        }
+        if state.reject_device_secret {
+            return Err(SessionError::DeviceSecretRejected);
+        }
+        let n = state.rotate_recovery_calls.len();
+        Ok(RecoveryCodeResponse {
+            recovery_code: format!("ROT0{n}-AAAAA-BBBBB-CCCCC"),
+        })
+    }
+
     async fn fetch_token(&self, request: TokenRequest) -> Result<TokenResponse, SessionError> {
         let mut state = lock(&self.state);
         state.requests.push(request.clone());
         if state.reject_invite {
             return Err(SessionError::InviteRejected);
+        }
+        if state.reject_device_secret && request.device_secret.is_some() {
+            return Err(SessionError::DeviceSecretRejected);
+        }
+        if state.require_account && request.device_secret.is_none() {
+            return Err(SessionError::AccountRequired);
         }
         if state.remaining_failures > 0 {
             state.remaining_failures -= 1;
@@ -46,13 +115,20 @@ impl TokenClient for FakeTokenClient {
         _invite_code: &str,
         room_keys: &BTreeMap<String, String>,
         admin_jwt: Option<&str>,
+        device_secret: Option<&str>,
     ) -> Result<Vec<RoomSummary>, SessionError> {
         let mut state = lock(&self.state);
         state.rooms_calls += 1;
         state.rooms_keys.push(room_keys.clone());
         state.rooms_admin_tokens.push(admin_jwt.map(str::to_owned));
+        state
+            .rooms_device_secrets
+            .push(device_secret.map(str::to_owned));
         if state.reject_invite {
             return Err(SessionError::InviteRejected);
+        }
+        if state.reject_device_secret && device_secret.is_some() {
+            return Err(SessionError::DeviceSecretRejected);
         }
         Ok(state.rooms.clone())
     }
@@ -62,7 +138,11 @@ impl TokenClient for FakeTokenClient {
         room: &str,
         request: UnlockRoomRequest,
     ) -> Result<UnlockRoomResponse, SessionError> {
-        let state = lock(&self.state);
+        let mut state = lock(&self.state);
+        state.unlock_calls.push((room.to_owned(), request.clone()));
+        if state.reject_device_secret && request.device_secret.is_some() {
+            return Err(SessionError::DeviceSecretRejected);
+        }
         match state.room_locks.get(room) {
             Some(room_lock) if room_lock.password == request.password => Ok(UnlockRoomResponse {
                 room: room_lock.owner.clone(),
@@ -142,13 +222,23 @@ impl TokenClient for FakeTokenClient {
         request: AdminLoginRequest,
     ) -> Result<AdminLoginResponse, SessionError> {
         let mut state = lock(&self.state);
+        let password_empty = request.password.is_empty();
+        let has_secret = request.device_secret.is_some();
         state.admin_calls.push(AdminTokenCall::Login(request));
         if let Some(result) = state.admin_login_results.pop_front() {
             return result;
         }
+        if state.reject_device_secret && has_secret {
+            return Err(SessionError::DeviceSecretRejected);
+        }
+        if password_empty {
+            return Err(SessionError::AdminForbidden);
+        }
         Ok(AdminLoginResponse {
             token: "admin-jwt-1".to_owned(),
             expires_at: 9_999_999_999,
+            is_admin: true,
+            moderated_rooms: Vec::new(),
         })
     }
 
@@ -333,6 +423,143 @@ impl TokenClient for FakeTokenClient {
         state.admin_calls.push(AdminTokenCall::DeleteWebhook {
             jwt: jwt.to_owned(),
             id: id.to_owned(),
+        });
+        state.admin_unit_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    async fn admin_list_users(&self, jwt: &str) -> Result<Vec<AdminUser>, SessionError> {
+        let mut state = lock(&self.state);
+        state.admin_calls.push(AdminTokenCall::ListUsers {
+            jwt: jwt.to_owned(),
+        });
+        state
+            .admin_users_results
+            .pop_front()
+            .unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn admin_list_room_moderators(
+        &self,
+        jwt: &str,
+        room: &str,
+    ) -> Result<Vec<String>, SessionError> {
+        let mut state = lock(&self.state);
+        state.admin_calls.push(AdminTokenCall::ListRoomModerators {
+            jwt: jwt.to_owned(),
+            room: room.to_owned(),
+        });
+        state
+            .admin_room_users_results
+            .pop_front()
+            .unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn admin_add_room_moderator(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let mut state = lock(&self.state);
+        state.admin_calls.push(AdminTokenCall::AddRoomModerator {
+            jwt: jwt.to_owned(),
+            room: room.to_owned(),
+            user_id: user_id.to_owned(),
+        });
+        state.admin_unit_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    async fn admin_remove_room_moderator(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let mut state = lock(&self.state);
+        state.admin_calls.push(AdminTokenCall::RemoveRoomModerator {
+            jwt: jwt.to_owned(),
+            room: room.to_owned(),
+            user_id: user_id.to_owned(),
+        });
+        state.admin_unit_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    async fn admin_list_room_members(
+        &self,
+        jwt: &str,
+        room: &str,
+    ) -> Result<Vec<String>, SessionError> {
+        let mut state = lock(&self.state);
+        state.admin_calls.push(AdminTokenCall::ListRoomMembers {
+            jwt: jwt.to_owned(),
+            room: room.to_owned(),
+        });
+        state
+            .admin_room_users_results
+            .pop_front()
+            .unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn admin_add_room_member(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let mut state = lock(&self.state);
+        state.admin_calls.push(AdminTokenCall::AddRoomMember {
+            jwt: jwt.to_owned(),
+            room: room.to_owned(),
+            user_id: user_id.to_owned(),
+        });
+        state.admin_unit_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    async fn admin_remove_room_member(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let mut state = lock(&self.state);
+        state.admin_calls.push(AdminTokenCall::RemoveRoomMember {
+            jwt: jwt.to_owned(),
+            room: room.to_owned(),
+            user_id: user_id.to_owned(),
+        });
+        state.admin_unit_results.pop_front().unwrap_or(Ok(()))
+    }
+
+    async fn admin_create_recovery_ticket(
+        &self,
+        jwt: &str,
+        user_id: &str,
+    ) -> Result<RecoveryTicketResponse, SessionError> {
+        let mut state = lock(&self.state);
+        state
+            .admin_calls
+            .push(AdminTokenCall::CreateRecoveryTicket {
+                jwt: jwt.to_owned(),
+                user_id: user_id.to_owned(),
+            });
+        if let Some(result) = state.admin_recovery_ticket_results.pop_front() {
+            return result;
+        }
+        Ok(RecoveryTicketResponse {
+            code: "TICK1-22222-33333-44444".to_owned(),
+            expires_at_unix_ms: 9_999_999_999_000,
+        })
+    }
+
+    async fn admin_unlink_user_devices(
+        &self,
+        jwt: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let mut state = lock(&self.state);
+        state.admin_calls.push(AdminTokenCall::UnlinkUserDevices {
+            jwt: jwt.to_owned(),
+            user_id: user_id.to_owned(),
         });
         state.admin_unit_results.pop_front().unwrap_or(Ok(()))
     }

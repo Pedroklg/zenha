@@ -136,6 +136,9 @@ impl App {
                 CredentialOp::Forget { server } => {
                     credentials::forget_in_background(server);
                 }
+                CredentialOp::StoreDeviceSecret { server, secret } => {
+                    credentials::store_device_secret_in_background(server, secret);
+                }
             }
         }
         if let (Some(settings), Some(path)) =
@@ -360,9 +363,7 @@ impl App {
     }
 
     pub(super) fn dispatch(&mut self, ctx: &egui::Context, actions: Vec<UserAction>) {
-        if actions.contains(&UserAction::SubmitOnboarding) && self.state.can_submit_onboarding() {
-            self.session.configure(self.state.credentials());
-        }
+        let was_onboarding = matches!(self.state.screen, Screen::Onboarding);
         if actions.contains(&UserAction::CopyInviteLink) {
             ctx.copy_text(self.state.invite_link());
         }
@@ -375,6 +376,9 @@ impl App {
             .into_iter()
             .flat_map(|action| self.state.handle_action(action))
             .collect();
+        if was_onboarding && matches!(self.state.screen, Screen::Lobby) {
+            self.configure_session();
+        }
         self.send_commands(commands);
         self.flush_state_effects(ctx);
     }

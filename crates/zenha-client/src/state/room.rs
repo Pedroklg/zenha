@@ -557,6 +557,10 @@ pub(super) fn apply_room_event(
         | UiEvent::MicLevel { .. }
         | UiEvent::AudioDevicesUpdated { .. }
         | UiEvent::AdminChanged { .. }
+        | UiEvent::AccountReady { .. }
+        | UiEvent::RecoveryCodeRotated { .. }
+        | UiEvent::AccountRecoveryRequired { .. }
+        | UiEvent::AccountFailed { .. }
         | UiEvent::AdminRoomCreated(_)
         | UiEvent::AdminRoomUpdated(_)
         | UiEvent::AdminRoomDeleted { .. }
@@ -564,6 +568,13 @@ pub(super) fn apply_room_event(
         | UiEvent::AdminWebhooks(_)
         | UiEvent::AdminWebhookCreated(_)
         | UiEvent::AdminWebhookDeleted { .. }
+        | UiEvent::AdminUsers(_)
+        | UiEvent::AdminRoomModeratorAdded { .. }
+        | UiEvent::AdminRoomModeratorRemoved { .. }
+        | UiEvent::AdminRoomMemberAdded { .. }
+        | UiEvent::AdminRoomMemberRemoved { .. }
+        | UiEvent::AdminRecoveryTicketCreated { .. }
+        | UiEvent::AdminUserDevicesUnlinked { .. }
         | UiEvent::AdminStoppedScreenShare
         | UiEvent::MovedByAdmin { .. }
         | UiEvent::LocalAvatarChanged { .. }

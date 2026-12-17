@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use zenha_protocol::{
-    AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminWebhook, AvatarUploadResponse,
-    ChatHistoryResponse, ChatMessage, CreateRoomRequest, CreateWebhookRequest, CreatedWebhook,
-    MoveParticipantRequest, RoomSummary, SaveChatRequest, TokenRequest, TokenResponse,
-    UnlockRoomRequest, UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest,
+    AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser, AdminWebhook,
+    AvatarUploadResponse, ChatHistoryResponse, ChatMessage, CreateRoomRequest,
+    CreateWebhookRequest, CreatedWebhook, MoveParticipantRequest, RecoverAccountRequest,
+    RecoveryCodeResponse, RecoveryTicketResponse, RegisterAccountRequest, RoomSummary,
+    RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest, TokenResponse, UnlockRoomRequest,
+    UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest,
 };
 
 use super::TokenClient;
@@ -18,6 +20,27 @@ pub(crate) struct UnavailableTokenClient;
 
 #[async_trait]
 impl TokenClient for UnavailableTokenClient {
+    async fn register_account(
+        &self,
+        _request: RegisterAccountRequest,
+    ) -> Result<AccountResponse, SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn recover_account(
+        &self,
+        _request: RecoverAccountRequest,
+    ) -> Result<AccountResponse, SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn rotate_recovery_code(
+        &self,
+        _request: RotateRecoveryCodeRequest,
+    ) -> Result<RecoveryCodeResponse, SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
     async fn fetch_token(&self, _request: TokenRequest) -> Result<TokenResponse, SessionError> {
         Err(SessionError::TokenServer("not signed in".to_owned()))
     }
@@ -27,6 +50,7 @@ impl TokenClient for UnavailableTokenClient {
         _invite_code: &str,
         _room_keys: &BTreeMap<String, String>,
         _admin_jwt: Option<&str>,
+        _device_secret: Option<&str>,
     ) -> Result<Vec<RoomSummary>, SessionError> {
         Err(SessionError::TokenServer("not signed in".to_owned()))
     }
@@ -156,6 +180,78 @@ impl TokenClient for UnavailableTokenClient {
     }
 
     async fn admin_delete_webhook(&self, _jwt: &str, _id: &str) -> Result<(), SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_list_users(&self, _jwt: &str) -> Result<Vec<AdminUser>, SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_list_room_moderators(
+        &self,
+        _jwt: &str,
+        _room: &str,
+    ) -> Result<Vec<String>, SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_add_room_moderator(
+        &self,
+        _jwt: &str,
+        _room: &str,
+        _user_id: &str,
+    ) -> Result<(), SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_remove_room_moderator(
+        &self,
+        _jwt: &str,
+        _room: &str,
+        _user_id: &str,
+    ) -> Result<(), SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_list_room_members(
+        &self,
+        _jwt: &str,
+        _room: &str,
+    ) -> Result<Vec<String>, SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_add_room_member(
+        &self,
+        _jwt: &str,
+        _room: &str,
+        _user_id: &str,
+    ) -> Result<(), SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_remove_room_member(
+        &self,
+        _jwt: &str,
+        _room: &str,
+        _user_id: &str,
+    ) -> Result<(), SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_create_recovery_ticket(
+        &self,
+        _jwt: &str,
+        _user_id: &str,
+    ) -> Result<RecoveryTicketResponse, SessionError> {
+        Err(SessionError::TokenServer("not signed in".to_owned()))
+    }
+
+    async fn admin_unlink_user_devices(
+        &self,
+        _jwt: &str,
+        _user_id: &str,
+    ) -> Result<(), SessionError> {
         Err(SessionError::TokenServer("not signed in".to_owned()))
     }
 

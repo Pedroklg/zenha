@@ -207,7 +207,8 @@ impl DemoSession {
                 }
                 let locked = !self.lock_owners(&room.id).is_empty();
                 let needs_password = self.needs_password(&room.id);
-                let hide_occupants = needs_password && !self.admin_active;
+                let can_mod = self.can_moderate_room(&room.id);
+                let hide_occupants = needs_password && !can_mod;
                 RoomSummary {
                     name: room.id.clone(),
                     title: room.title.clone(),
@@ -218,7 +219,7 @@ impl DemoSession {
                         participants
                     },
                     voice: if hide_occupants { Vec::new() } else { voice },
-                    identities: if self.admin_active && !hide_occupants {
+                    identities: if can_mod && !hide_occupants {
                         identities
                     } else {
                         Vec::new()

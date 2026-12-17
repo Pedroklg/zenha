@@ -8,6 +8,8 @@ const CHAT_RATE_LIMIT: usize = 10;
 const CHAT_RATE_WINDOW: Duration = Duration::from_secs(10);
 pub(super) const AVATAR_RATE_LIMIT: usize = 10;
 const AVATAR_RATE_WINDOW: Duration = Duration::from_secs(60);
+pub(super) const ACCOUNT_REGISTER_RATE_LIMIT: usize = 10;
+const ACCOUNT_REGISTER_WINDOW: Duration = Duration::from_secs(60);
 const ADMIN_LOGIN_RATE_LIMIT: usize = 5;
 const ADMIN_LOGIN_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT_PRUNE_THRESHOLD: usize = 1024;
@@ -124,9 +126,31 @@ impl AvatarRateLimiter {
     }
 }
 
+pub struct AccountRegisterLimiter(SlidingWindowLimiter);
+
+impl Default for AccountRegisterLimiter {
+    fn default() -> Self {
+        Self(SlidingWindowLimiter::new(
+            ACCOUNT_REGISTER_RATE_LIMIT,
+            ACCOUNT_REGISTER_WINDOW,
+        ))
+    }
+}
+
+impl AccountRegisterLimiter {
+    pub fn check(&self, key: &str) -> bool {
+        self.check_at(key, Instant::now())
+    }
+
+    fn check_at(&self, key: &str, now: Instant) -> bool {
+        self.0.check_and_record_at(key, now)
+    }
+}
+
 pub struct AdminLoginLimiter(SlidingWindowLimiter);
 
 pub type RoomUnlockLimiter = AdminLoginLimiter;
+pub type AccountRecoverLimiter = AdminLoginLimiter;
 
 impl Default for AdminLoginLimiter {
     fn default() -> Self {
@@ -173,7 +197,10 @@ fn prune_expired(times: &mut VecDeque<Instant>, now: Instant, window: Duration) 
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{AVATAR_RATE_LIMIT, AvatarRateLimiter, ChatRateLimiter};
+    use super::{
+        ACCOUNT_REGISTER_RATE_LIMIT, AVATAR_RATE_LIMIT, AccountRegisterLimiter, AvatarRateLimiter,
+        ChatRateLimiter, RATE_LIMIT_PRUNE_THRESHOLD,
+    };
 
     #[test]
     fn rate_limiter_allows_10_per_10s_and_resets_after_window() {
@@ -196,5 +223,28 @@ mod tests {
         }
         assert!(!limiter.check_at("client-a", t0 + Duration::from_secs(59)));
         assert!(limiter.check_at("client-a", t0 + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn account_register_limiter_caps_and_prunes_expired_entries() {
+        let limiter = AccountRegisterLimiter::default();
+        let t0 = Instant::now();
+        for _ in 0..ACCOUNT_REGISTER_RATE_LIMIT {
+            assert!(limiter.check_at("ip:198.51.100.1", t0));
+        }
+        assert!(!limiter.check_at("ip:198.51.100.1", t0 + Duration::from_secs(59)));
+        assert!(limiter.check_at("ip:198.51.100.2", t0 + Duration::from_secs(59)));
+        assert!(limiter.check_at("ip:198.51.100.1", t0 + Duration::from_secs(60)));
+
+        let prune_limiter = AccountRegisterLimiter::default();
+        for i in 0..RATE_LIMIT_PRUNE_THRESHOLD {
+            assert!(prune_limiter.check_at(&format!("ip:k-{i}"), t0));
+        }
+        assert_eq!(
+            prune_limiter.0.lock_entries().len(),
+            RATE_LIMIT_PRUNE_THRESHOLD
+        );
+        assert!(prune_limiter.check_at("ip:fresh", t0 + Duration::from_secs(61)));
+        assert_eq!(prune_limiter.0.lock_entries().len(), 1);
     }
 }

@@ -1,7 +1,10 @@
 //! Translation of HTTP responses and transport failures from the token server into `SessionError`.
 
 use reqwest::StatusCode;
-use zenha_protocol::{ErrorResponse, ROOM_LOCKED_ERROR};
+use zenha_protocol::{
+    ACCOUNT_ALREADY_CLAIMED_ERROR, ACCOUNT_REQUIRED_ERROR, ErrorResponse,
+    INVALID_DEVICE_SECRET_ERROR, INVALID_RECOVERY_CODE_ERROR, ROOM_LOCKED_ERROR,
+};
 
 use crate::api::SessionError;
 
@@ -33,17 +36,71 @@ pub(super) fn token_status_error(
 ) -> SessionError {
     if status == StatusCode::FORBIDDEN && body_error == Some(ROOM_LOCKED_ERROR) {
         SessionError::RoomLocked(room.to_owned())
+    } else if status == StatusCode::UNAUTHORIZED {
+        match body_error {
+            Some(INVALID_DEVICE_SECRET_ERROR) => SessionError::DeviceSecretRejected,
+            Some(ACCOUNT_REQUIRED_ERROR) => SessionError::AccountRequired,
+            _ => SessionError::InviteRejected,
+        }
     } else {
         status_error(status)
     }
 }
 
-pub(super) fn unlock_status_error(status: StatusCode) -> SessionError {
+pub(super) fn unlock_status_error(status: StatusCode, body_error: Option<&str>) -> SessionError {
     match status {
+        StatusCode::UNAUTHORIZED if body_error == Some(INVALID_DEVICE_SECRET_ERROR) => {
+            SessionError::DeviceSecretRejected
+        }
         StatusCode::FORBIDDEN => SessionError::RoomPasswordRejected,
         StatusCode::TOO_MANY_REQUESTS => SessionError::RoomUnlockRateLimited,
         StatusCode::NOT_FOUND => SessionError::TokenServer("room not found".to_owned()),
         StatusCode::BAD_REQUEST => SessionError::TokenServer("room has no password".to_owned()),
+        other => status_error(other),
+    }
+}
+
+pub(super) fn register_account_error(status: StatusCode, body_error: Option<&str>) -> SessionError {
+    match status {
+        StatusCode::CONFLICT if body_error == Some(ACCOUNT_ALREADY_CLAIMED_ERROR) => {
+            SessionError::AccountAlreadyClaimed
+        }
+        StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE => SessionError::AccountUnsupported,
+        StatusCode::UNAUTHORIZED => SessionError::InviteRejected,
+        StatusCode::TOO_MANY_REQUESTS => SessionError::AccountRateLimited,
+        StatusCode::BAD_REQUEST => {
+            SessionError::InvalidInput(non_empty_error(body_error, "invalid account request"))
+        }
+        other => status_error(other),
+    }
+}
+
+pub(super) fn recover_account_error(status: StatusCode, body_error: Option<&str>) -> SessionError {
+    match status {
+        StatusCode::UNAUTHORIZED => match body_error {
+            Some(INVALID_RECOVERY_CODE_ERROR) => SessionError::InvalidRecoveryCode,
+            _ => SessionError::InviteRejected,
+        },
+        StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE => SessionError::AccountUnsupported,
+        StatusCode::TOO_MANY_REQUESTS => SessionError::AccountRateLimited,
+        StatusCode::BAD_REQUEST => {
+            SessionError::InvalidInput(non_empty_error(body_error, "invalid recovery request"))
+        }
+        other => status_error(other),
+    }
+}
+
+pub(super) fn rotate_recovery_code_error(
+    status: StatusCode,
+    body_error: Option<&str>,
+) -> SessionError {
+    match status {
+        StatusCode::UNAUTHORIZED => SessionError::DeviceSecretRejected,
+        StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE => SessionError::AccountUnsupported,
+        StatusCode::TOO_MANY_REQUESTS => SessionError::AccountRateLimited,
+        StatusCode::BAD_REQUEST => {
+            SessionError::InvalidInput(non_empty_error(body_error, "invalid recovery request"))
+        }
         other => status_error(other),
     }
 }
@@ -116,7 +173,12 @@ pub(super) fn non_empty_error(body_error: Option<&str>, fallback: &str) -> Strin
 
 pub(super) fn admin_login_error(status: StatusCode, body_error: Option<&str>) -> SessionError {
     match status {
-        StatusCode::UNAUTHORIZED => SessionError::AdminInvalidPassword,
+        StatusCode::UNAUTHORIZED => match body_error {
+            Some(INVALID_DEVICE_SECRET_ERROR) => SessionError::DeviceSecretRejected,
+            Some(ACCOUNT_REQUIRED_ERROR) => SessionError::AccountRequired,
+            _ => SessionError::AdminInvalidPassword,
+        },
+        StatusCode::FORBIDDEN => SessionError::AdminForbidden,
         StatusCode::NOT_FOUND => SessionError::AdminDisabled,
         StatusCode::TOO_MANY_REQUESTS => SessionError::AdminRateLimited,
         StatusCode::BAD_REQUEST => {

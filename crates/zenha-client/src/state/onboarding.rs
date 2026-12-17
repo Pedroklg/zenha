@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use zenha_protocol::{MAX_DISPLAY_NAME_LEN, ValidationError, validate_display_name};
+use zenha_protocol::{
+    MAX_DISPLAY_NAME_LEN, ValidationError, normalize_recovery_code, validate_display_name,
+};
 
 use super::audio::{LobbyVoiceState, saved_volume_commands};
 use super::{AppState, Screen};
@@ -108,6 +110,10 @@ pub struct OnboardingState {
     pub focus_link: bool,
     pub link_input: String,
     pub link_error: Option<String>,
+    pub recovery_open: bool,
+    pub focus_recovery: bool,
+    pub recovery_input: String,
+    pub recovery_error: Option<String>,
     pub password_rejected: bool,
     pub password_visible: bool,
     pub(super) link_pasted_server: Option<String>,
@@ -120,6 +126,10 @@ impl fmt::Debug for OnboardingState {
             .field("focus_link", &self.focus_link)
             .field("link_input", &"<redacted>")
             .field("link_error", &self.link_error)
+            .field("recovery_open", &self.recovery_open)
+            .field("focus_recovery", &self.focus_recovery)
+            .field("recovery_input", &"<redacted>")
+            .field("recovery_error", &self.recovery_error)
             .field("password_rejected", &self.password_rejected)
             .field("password_visible", &self.password_visible)
             .field("link_pasted_server", &self.link_pasted_server)
@@ -131,6 +141,7 @@ impl fmt::Debug for OnboardingState {
 pub enum CredentialOp {
     Store { server: String, password: String },
     Forget { server: String },
+    StoreDeviceSecret { server: String, secret: String },
 }
 
 impl fmt::Debug for CredentialOp {
@@ -142,6 +153,11 @@ impl fmt::Debug for CredentialOp {
                 .field("password", &"<redacted>")
                 .finish(),
             Self::Forget { server } => f.debug_struct("Forget").field("server", server).finish(),
+            Self::StoreDeviceSecret { server, .. } => f
+                .debug_struct("StoreDeviceSecret")
+                .field("server", server)
+                .field("secret", &"<redacted>")
+                .finish(),
         }
     }
 }
@@ -221,6 +237,7 @@ impl AppState {
             client_id: self.client_id.clone(),
             display_name: self.form.display_name.trim().to_owned(),
             invite_code: self.current_password(),
+            device_secret: self.current_device_secret(),
             avatar_version: self.avatar_version.clone(),
             avatar_cache_dir: self.avatar_cache_dir.clone(),
             room_keys: self.room_keys.for_server(self.form.server_url.trim()),
@@ -290,6 +307,20 @@ impl AppState {
         if !self.can_submit_onboarding() {
             return Vec::new();
         }
+        let recovery_code =
+            if self.onboarding.recovery_open && !self.onboarding.recovery_input.trim().is_empty() {
+                match normalize_recovery_code(&self.onboarding.recovery_input) {
+                    Some(canonical) => Some(canonical),
+                    None => {
+                        self.onboarding.recovery_error = Some(
+                            "Código de recuperação inválido. Confira os 20 caracteres.".to_owned(),
+                        );
+                        return Vec::new();
+                    }
+                }
+            } else {
+                None
+            };
         let server = self.form.server_url.trim().to_owned();
         let password = self.resolved_password();
         self.active_password = password.clone();
@@ -304,6 +335,7 @@ impl AppState {
         self.rooms.clear();
         self.audio.open = false;
         self.admin.reset();
+        self.account.reset_session();
         self.personal_hook.reset();
         self.invite_copied = false;
         self.audio_configured = false;
@@ -312,9 +344,17 @@ impl AppState {
         self.onboarding.password_rejected = false;
         self.onboarding.link_open = false;
         self.onboarding.link_error = None;
+        self.onboarding.recovery_open = false;
+        self.onboarding.focus_recovery = false;
+        self.onboarding.recovery_input.clear();
+        self.onboarding.recovery_error = None;
         self.last_refresh = None;
         self.screen = Screen::Lobby;
         let mut commands = vec![UiCommand::RefreshRooms];
+        if let Some(code) = recovery_code {
+            self.account.busy = true;
+            commands.push(UiCommand::RecoverAccount { code });
+        }
         commands.extend(saved_volume_commands(&self.audio.participant_volumes));
         commands
     }
@@ -348,12 +388,17 @@ impl AppState {
         self.pending_move_notice = None;
         self.rooms.clear();
         self.admin.reset();
+        self.account.reset_session();
         self.personal_hook.reset();
         self.onboarding.password_rejected = false;
         self.onboarding.link_open = false;
         self.onboarding.focus_link = false;
         self.onboarding.link_input.clear();
         self.onboarding.link_error = None;
+        self.onboarding.recovery_open = false;
+        self.onboarding.focus_recovery = false;
+        self.onboarding.recovery_input.clear();
+        self.onboarding.recovery_error = None;
         self.onboarding.password_visible = false;
         self.invite_copied = false;
         self.discard_pending_paste();
@@ -382,6 +427,7 @@ impl AppState {
         self.lobby_notice = None;
         self.pending_move_notice = None;
         self.admin.reset();
+        self.account.reset_session();
         self.personal_hook.reset();
         self.pending_password_save = None;
         self.saved_credential = None;

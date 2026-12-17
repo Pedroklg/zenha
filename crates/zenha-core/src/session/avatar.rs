@@ -89,7 +89,12 @@ impl AvatarAuth {
             }
             Self::Lobby { config } => {
                 let rooms = match tokens
-                    .fetch_rooms(&config.invite_code, &config.room_keys, None)
+                    .fetch_rooms(
+                        &config.invite_code,
+                        &config.room_keys,
+                        None,
+                        config.device_secret.as_deref(),
+                    )
                     .await
                 {
                     Ok(rooms) => rooms,
@@ -138,6 +143,7 @@ fn token_request(config: &SessionConfig, room: &str, room_key: Option<String>) -
         room: room.to_owned(),
         invite_code: config.invite_code.clone(),
         room_key,
+        device_secret: config.device_secret.clone(),
     }
 }
 
@@ -502,6 +508,7 @@ mod tests {
                 client_id: "client-pedro".to_owned(),
                 display_name: "pedro".to_owned(),
                 invite_code: "secret".to_owned(),
+                device_secret: None,
                 avatar_version: initial_version.map(str::to_owned),
                 avatar_cache_dir: Some(cache_dir),
                 room_keys: std::collections::BTreeMap::new(),

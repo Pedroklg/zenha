@@ -821,8 +821,16 @@ fn admin_events_translate_cleanly() {
         parent: None,
     };
     assert_eq!(
-        translator.translate(Event::AdminChanged { active: true }),
-        vec![UiEvent::AdminChanged { active: true }]
+        translator.translate(Event::AdminChanged {
+            active: true,
+            is_admin: true,
+            moderated_rooms: Vec::new(),
+        }),
+        vec![UiEvent::AdminChanged {
+            active: true,
+            is_admin: true,
+            moderated_rooms: Vec::new(),
+        }]
     );
     assert_eq!(
         translator.translate(Event::AdminRoomCreated(room.clone())),

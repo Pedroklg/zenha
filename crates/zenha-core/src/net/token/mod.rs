@@ -6,17 +6,21 @@ use std::time::Duration;
 use async_trait::async_trait;
 use reqwest::{StatusCode, header};
 use zenha_protocol::{
-    AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminWebhook, AvatarUploadResponse,
-    ChatHistoryResponse, ChatMessage, CreateRoomRequest, CreateWebhookRequest, CreatedWebhook,
-    MoveParticipantRequest, RoomSummary, RoomsResponse, SaveChatRequest, TokenRequest,
-    TokenResponse, UnlockRoomRequest, UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest,
-    WebhooksResponse, validate_room_name,
+    AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser,
+    AdminUsersResponse, AdminWebhook, AvatarUploadResponse, ChatHistoryResponse, ChatMessage,
+    CreateRoomRequest, CreateWebhookRequest, CreatedWebhook, INVALID_DEVICE_SECRET_ERROR,
+    MoveParticipantRequest, RecoverAccountRequest, RecoveryCodeResponse, RecoveryTicketResponse,
+    RegisterAccountRequest, RoomSummary, RoomUsersResponse, RoomsResponse,
+    RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest, TokenResponse, UnlockRoomRequest,
+    UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest, WebhooksResponse,
+    validate_room_name,
 };
 
 use crate::api::SessionError;
 use errors::{
-    avatar_status_error, read_error_message, send_admin_request, send_avatar_request,
-    send_chat_request, status_error, token_status_error, transport_error, unlock_status_error,
+    avatar_status_error, read_error_message, recover_account_error, register_account_error,
+    rotate_recovery_code_error, send_admin_request, send_avatar_request, send_chat_request,
+    status_error, token_status_error, transport_error, unlock_status_error,
 };
 
 mod errors;
@@ -33,12 +37,25 @@ const MAX_AVATAR_DOWNLOAD_BYTES: usize = 512 * 1024;
 
 #[async_trait]
 pub trait TokenClient: Send + Sync + 'static {
+    async fn register_account(
+        &self,
+        request: RegisterAccountRequest,
+    ) -> Result<AccountResponse, SessionError>;
+    async fn recover_account(
+        &self,
+        request: RecoverAccountRequest,
+    ) -> Result<AccountResponse, SessionError>;
+    async fn rotate_recovery_code(
+        &self,
+        request: RotateRecoveryCodeRequest,
+    ) -> Result<RecoveryCodeResponse, SessionError>;
     async fn fetch_token(&self, request: TokenRequest) -> Result<TokenResponse, SessionError>;
     async fn fetch_rooms(
         &self,
         invite_code: &str,
         room_keys: &BTreeMap<String, String>,
         admin_jwt: Option<&str>,
+        device_secret: Option<&str>,
     ) -> Result<Vec<RoomSummary>, SessionError>;
     async fn unlock_room(
         &self,
@@ -112,6 +129,48 @@ pub trait TokenClient: Send + Sync + 'static {
         request: &CreateWebhookRequest,
     ) -> Result<CreatedWebhook, SessionError>;
     async fn admin_delete_webhook(&self, jwt: &str, id: &str) -> Result<(), SessionError>;
+    async fn admin_list_users(&self, jwt: &str) -> Result<Vec<AdminUser>, SessionError>;
+    async fn admin_list_room_moderators(
+        &self,
+        jwt: &str,
+        room: &str,
+    ) -> Result<Vec<String>, SessionError>;
+    async fn admin_add_room_moderator(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError>;
+    async fn admin_remove_room_moderator(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError>;
+    async fn admin_list_room_members(
+        &self,
+        jwt: &str,
+        room: &str,
+    ) -> Result<Vec<String>, SessionError>;
+    async fn admin_add_room_member(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError>;
+    async fn admin_remove_room_member(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError>;
+    async fn admin_create_recovery_ticket(
+        &self,
+        jwt: &str,
+        user_id: &str,
+    ) -> Result<RecoveryTicketResponse, SessionError>;
+    async fn admin_unlink_user_devices(&self, jwt: &str, user_id: &str)
+    -> Result<(), SessionError>;
     async fn upload_avatar(
         &self,
         jwt: &str,
@@ -148,6 +207,72 @@ impl HttpTokenClient {
 
 #[async_trait]
 impl TokenClient for HttpTokenClient {
+    async fn register_account(
+        &self,
+        request: RegisterAccountRequest,
+    ) -> Result<AccountResponse, SessionError> {
+        let response = self
+            .http
+            .post(self.url("/account/register"))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|err| transport_error(&err))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body_error = read_error_message(response).await;
+            return Err(register_account_error(status, body_error.as_deref()));
+        }
+        response
+            .json::<AccountResponse>()
+            .await
+            .map_err(|err| transport_error(&err))
+    }
+
+    async fn recover_account(
+        &self,
+        request: RecoverAccountRequest,
+    ) -> Result<AccountResponse, SessionError> {
+        let response = self
+            .http
+            .post(self.url("/account/recover"))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|err| transport_error(&err))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body_error = read_error_message(response).await;
+            return Err(recover_account_error(status, body_error.as_deref()));
+        }
+        response
+            .json::<AccountResponse>()
+            .await
+            .map_err(|err| transport_error(&err))
+    }
+
+    async fn rotate_recovery_code(
+        &self,
+        request: RotateRecoveryCodeRequest,
+    ) -> Result<RecoveryCodeResponse, SessionError> {
+        let response = self
+            .http
+            .post(self.url("/account/recovery-code"))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|err| transport_error(&err))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body_error = read_error_message(response).await;
+            return Err(rotate_recovery_code_error(status, body_error.as_deref()));
+        }
+        response
+            .json::<RecoveryCodeResponse>()
+            .await
+            .map_err(|err| transport_error(&err))
+    }
+
     async fn fetch_token(&self, request: TokenRequest) -> Result<TokenResponse, SessionError> {
         let response = self
             .token_http_request(&request)
@@ -174,14 +299,26 @@ impl TokenClient for HttpTokenClient {
         invite_code: &str,
         room_keys: &BTreeMap<String, String>,
         admin_jwt: Option<&str>,
+        device_secret: Option<&str>,
     ) -> Result<Vec<RoomSummary>, SessionError> {
         let response = self
-            .rooms_http_request(invite_code, room_keys, admin_jwt)
+            .rooms_http_request(invite_code, room_keys, admin_jwt, device_secret)
             .send()
             .await
             .map_err(|err| transport_error(&err))?;
-        if !response.status().is_success() {
-            return Err(status_error(response.status()));
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED {
+            let body_error = read_error_message(response).await;
+            return Err(
+                if body_error.as_deref() == Some(INVALID_DEVICE_SECRET_ERROR) {
+                    SessionError::DeviceSecretRejected
+                } else {
+                    SessionError::InviteRejected
+                },
+            );
+        }
+        if !status.is_success() {
+            return Err(status_error(status));
         }
         let body = response
             .json::<RoomsResponse>()
@@ -203,8 +340,10 @@ impl TokenClient for HttpTokenClient {
             .send()
             .await
             .map_err(|err| transport_error(&err))?;
-        if !response.status().is_success() {
-            return Err(unlock_status_error(response.status()));
+        let status = response.status();
+        if !status.is_success() {
+            let body_error = read_error_message(response).await;
+            return Err(unlock_status_error(status, body_error.as_deref()));
         }
         response
             .json::<UnlockRoomResponse>()
@@ -425,6 +564,116 @@ impl TokenClient for HttpTokenClient {
 
     async fn admin_delete_webhook(&self, jwt: &str, id: &str) -> Result<(), SessionError> {
         let url = self.admin_webhook_url(id)?;
+        let _ = send_admin_request(self.http.delete(url).bearer_auth(jwt), false, true).await?;
+        Ok(())
+    }
+
+    async fn admin_list_users(&self, jwt: &str) -> Result<Vec<AdminUser>, SessionError> {
+        let response = send_admin_request(
+            self.http.get(self.url("/admin/users")).bearer_auth(jwt),
+            false,
+            false,
+        )
+        .await?;
+        let body = response
+            .json::<AdminUsersResponse>()
+            .await
+            .map_err(|err| transport_error(&err))?;
+        Ok(body.users)
+    }
+
+    async fn admin_list_room_moderators(
+        &self,
+        jwt: &str,
+        room: &str,
+    ) -> Result<Vec<String>, SessionError> {
+        let url = self.admin_room_users_url(room, "moderators")?;
+        let response = send_admin_request(self.http.get(url).bearer_auth(jwt), false, true).await?;
+        let body = response
+            .json::<RoomUsersResponse>()
+            .await
+            .map_err(|err| transport_error(&err))?;
+        Ok(body.user_ids)
+    }
+
+    async fn admin_add_room_moderator(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let url = self.admin_room_user_url(room, "moderators", user_id)?;
+        let _ = send_admin_request(self.http.put(url).bearer_auth(jwt), false, true).await?;
+        Ok(())
+    }
+
+    async fn admin_remove_room_moderator(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let url = self.admin_room_user_url(room, "moderators", user_id)?;
+        let _ = send_admin_request(self.http.delete(url).bearer_auth(jwt), false, true).await?;
+        Ok(())
+    }
+
+    async fn admin_list_room_members(
+        &self,
+        jwt: &str,
+        room: &str,
+    ) -> Result<Vec<String>, SessionError> {
+        let url = self.admin_room_users_url(room, "members")?;
+        let response = send_admin_request(self.http.get(url).bearer_auth(jwt), false, true).await?;
+        let body = response
+            .json::<RoomUsersResponse>()
+            .await
+            .map_err(|err| transport_error(&err))?;
+        Ok(body.user_ids)
+    }
+
+    async fn admin_add_room_member(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let url = self.admin_room_user_url(room, "members", user_id)?;
+        let _ = send_admin_request(self.http.put(url).bearer_auth(jwt), false, true).await?;
+        Ok(())
+    }
+
+    async fn admin_remove_room_member(
+        &self,
+        jwt: &str,
+        room: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let url = self.admin_room_user_url(room, "members", user_id)?;
+        let _ = send_admin_request(self.http.delete(url).bearer_auth(jwt), false, true).await?;
+        Ok(())
+    }
+
+    async fn admin_create_recovery_ticket(
+        &self,
+        jwt: &str,
+        user_id: &str,
+    ) -> Result<RecoveryTicketResponse, SessionError> {
+        let url = self.admin_user_url(user_id, "recovery-ticket")?;
+        let response =
+            send_admin_request(self.http.post(url).bearer_auth(jwt), false, true).await?;
+        response
+            .json::<RecoveryTicketResponse>()
+            .await
+            .map_err(|err| transport_error(&err))
+    }
+
+    async fn admin_unlink_user_devices(
+        &self,
+        jwt: &str,
+        user_id: &str,
+    ) -> Result<(), SessionError> {
+        let url = self.admin_user_url(user_id, "devices")?;
         let _ = send_admin_request(self.http.delete(url).bearer_auth(jwt), false, true).await?;
         Ok(())
     }

@@ -1024,3 +1024,300 @@ fn webhook_post_dedup_key_prefers_embed_url_then_gc_match_link() {
         Some("https://gamersclub.com.br/j/1/a")
     );
 }
+
+#[tokio::test]
+async fn migration_seeds_known_client_ids_from_existing_tables_idempotently() {
+    let temp = TempDb::new();
+    {
+        let conn = Connection::open(&temp.path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, position INTEGER NOT NULL);
+             INSERT INTO rooms (id, title, position) VALUES ('geral', 'Geral', 0);
+             CREATE TABLE avatars (identity TEXT PRIMARY KEY, png BLOB NOT NULL, version TEXT NOT NULL);
+             INSERT INTO avatars (identity, png, version) VALUES ('id-avatar', X'01', 'v1');
+             INSERT INTO avatars (identity, png, version) VALUES ('id-shared', X'02', 'v1');
+             CREATE TABLE chat_messages (
+                 room TEXT NOT NULL, id TEXT NOT NULL, sender_id TEXT NOT NULL,
+                 sender_name TEXT NOT NULL, text TEXT NOT NULL,
+                 sent_at_unix_ms INTEGER NOT NULL, saved_at_unix_ms INTEGER NOT NULL,
+                 PRIMARY KEY (room, id)
+             );
+             INSERT INTO chat_messages VALUES ('geral', 'm1', 'id-chat', 'Chat', 'hi', 1, 1);
+             INSERT INTO chat_messages VALUES ('geral', 'm2', 'id-shared', 'Shared', 'hi', 2, 2);
+             CREATE TABLE client_reports (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL,
+                 display_name TEXT NOT NULL, version TEXT NOT NULL, os TEXT NOT NULL,
+                 received_at_unix_ms INTEGER NOT NULL, events_json TEXT NOT NULL
+             );
+             INSERT INTO client_reports (client_id, display_name, version, os, received_at_unix_ms, events_json)
+             VALUES ('id-report', 'Rep', '0.2', 'Win', 3, '[]');
+             INSERT INTO client_reports (client_id, display_name, version, os, received_at_unix_ms, events_json)
+             VALUES ('id-shared', 'Shared', '0.2', 'Win', 4, '[]');",
+        )
+        .unwrap();
+    }
+
+    let store = ChatStore::open(&temp.path).unwrap();
+    let mut users: Vec<String> = store
+        .list_users()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|u| {
+            assert_eq!(u.device_count, 0);
+            assert_eq!(u.last_used_unix_ms, None);
+            assert!(u.last_name.is_empty());
+            u.user_id
+        })
+        .collect();
+    users.sort();
+    assert_eq!(
+        users,
+        vec!["id-avatar", "id-chat", "id-report", "id-shared"]
+    );
+
+    // Claiming a migrated user succeeds once and refuses a second claim.
+    assert_eq!(
+        store
+            .register_account(
+                "id-shared".to_owned(),
+                "dev-1".to_owned(),
+                "sec-hash-1".to_owned(),
+                "rec-hash-1".to_owned(),
+                "Shared".to_owned(),
+                5_000,
+            )
+            .await
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+    assert_eq!(
+        store
+            .register_account(
+                "id-shared".to_owned(),
+                "dev-2".to_owned(),
+                "sec-hash-2".to_owned(),
+                "rec-hash-2".to_owned(),
+                "Attacker".to_owned(),
+                6_000,
+            )
+            .await
+            .unwrap(),
+        RegisterOutcome::AlreadyClaimed
+    );
+    drop(store);
+
+    // Reopening the database is idempotent and keeps claimed accounts intact.
+    let reopened = ChatStore::open(&temp.path).unwrap();
+    let all = reopened.list_users().await.unwrap();
+    assert_eq!(all.len(), 4);
+    let shared = all.iter().find(|u| u.user_id == "id-shared").unwrap();
+    assert_eq!(shared.device_count, 1);
+    assert_eq!(shared.last_name, "Shared");
+    assert_eq!(shared.last_used_unix_ms, Some(5_000));
+    assert_eq!(
+        reopened
+            .lookup_device_user("sec-hash-1".to_owned())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("id-shared")
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_room_cascades_moderators_and_members() {
+    let store = ChatStore::open_in_memory().unwrap();
+    store
+        .seed_rooms_if_empty_sync(&["geral".to_owned(), "jogos".to_owned()])
+        .unwrap();
+    store
+        .register_account(
+            "ana".to_owned(),
+            "d1".to_owned(),
+            "s1".to_owned(),
+            "r1".to_owned(),
+            "Ana".to_owned(),
+            100,
+        )
+        .await
+        .unwrap();
+    for room in ["geral", "jogos"] {
+        assert_eq!(
+            store
+                .add_room_moderator(room.to_owned(), "ana".to_owned())
+                .await
+                .unwrap(),
+            RoomAccessOutcome::Updated
+        );
+        assert_eq!(
+            store
+                .add_room_member(room.to_owned(), "ana".to_owned())
+                .await
+                .unwrap(),
+            RoomAccessOutcome::Updated
+        );
+    }
+
+    assert_eq!(
+        store.commit_delete_room("geral".to_owned()).await.unwrap(),
+        DeleteRoomOutcome::Deleted
+    );
+    assert_eq!(
+        store
+            .list_room_moderators("geral".to_owned())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store.list_room_members("geral".to_owned()).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .list_room_moderators("jogos".to_owned())
+            .await
+            .unwrap(),
+        Some(vec!["ana".to_owned()])
+    );
+    assert_eq!(
+        store.list_room_members("jogos".to_owned()).await.unwrap(),
+        Some(vec!["ana".to_owned()])
+    );
+    let roles = store.get_user_roles("ana".to_owned()).await.unwrap();
+    assert!(!roles.moderated_rooms.contains("geral"));
+    assert!(roles.moderated_rooms.contains("jogos"));
+    let member_rooms = store.user_member_rooms("ana".to_owned()).await.unwrap();
+    assert!(!member_rooms.contains("geral"));
+    assert!(member_rooms.contains("jogos"));
+}
+
+#[tokio::test]
+async fn account_recovery_tickets_expiry_and_device_unlink_behavior() {
+    let store = ChatStore::open_in_memory().unwrap();
+    store
+        .register_account(
+            "ana".to_owned(),
+            "d1".to_owned(),
+            "sec1".to_owned(),
+            "rec1".to_owned(),
+            "Ana".to_owned(),
+            1_000,
+        )
+        .await
+        .unwrap();
+
+    // Expired ticket is rejected and pruned.
+    assert!(
+        store
+            .create_recovery_ticket("ana".to_owned(), "ticket-old".to_owned(), 2_000, 1_000)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .recover_account(
+                "ticket-old".to_owned(),
+                "d2".to_owned(),
+                "sec2".to_owned(),
+                "rec2".to_owned(),
+                "Ana 2".to_owned(),
+                2_000,
+            )
+            .await
+            .unwrap(),
+        None
+    );
+
+    // Valid ticket works once and rotates the recovery hash while keeping d1 active.
+    assert!(
+        store
+            .create_recovery_ticket("ana".to_owned(), "ticket-ok".to_owned(), 10_000, 3_000)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .recover_account(
+                "ticket-ok".to_owned(),
+                "d2".to_owned(),
+                "sec2".to_owned(),
+                "rec2".to_owned(),
+                "Ana Laptop".to_owned(),
+                4_000,
+            )
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("ana")
+    );
+    // Reusing the same ticket or the old recovery code fails.
+    for stale in ["ticket-ok", "rec1"] {
+        assert_eq!(
+            store
+                .recover_account(
+                    stale.to_owned(),
+                    "d3".to_owned(),
+                    "sec3".to_owned(),
+                    "rec3".to_owned(),
+                    "Ana".to_owned(),
+                    5_000,
+                )
+                .await
+                .unwrap(),
+            None,
+            "{stale}"
+        );
+    }
+    // Both d1 and d2 work; list_users reports count=2 and last_name from the newest device.
+    assert_eq!(
+        store
+            .lookup_device_user("sec1".to_owned())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("ana")
+    );
+    assert_eq!(
+        store
+            .lookup_device_user("sec2".to_owned())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("ana")
+    );
+    let users = store.list_users().await.unwrap();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].device_count, 2);
+    assert_eq!(users[0].last_name, "Ana Laptop");
+    assert_eq!(users[0].last_used_unix_ms, Some(4_000));
+
+    // Unlinking all devices revokes both secrets but does NOT allow re-registering without recovery.
+    assert_eq!(
+        store.unlink_user_devices("ana".to_owned()).await.unwrap(),
+        Some(2)
+    );
+    assert_eq!(
+        store.lookup_device_user("sec1".to_owned()).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        store.lookup_device_user("sec2".to_owned()).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .register_account(
+                "ana".to_owned(),
+                "d-hijack".to_owned(),
+                "sec-hijack".to_owned(),
+                "rec-hijack".to_owned(),
+                "Hijack".to_owned(),
+                6_000,
+            )
+            .await
+            .unwrap(),
+        RegisterOutcome::AlreadyClaimed
+    );
+}

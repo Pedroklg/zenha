@@ -3,13 +3,11 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
-use zenha_protocol::{
-    TokenRequest, TokenResponse, validate_client_id, validate_display_name, validate_room_name,
-};
+use zenha_protocol::{TokenRequest, TokenResponse, validate_display_name, validate_room_name};
 
 use crate::room_access::{key_matches, lock_owners};
 
-use super::{ApiError, AppState, room_records, verify_invite};
+use super::{ApiError, AppState, resolve_request_identity, room_records, verify_invite};
 
 pub(super) async fn issue_token(
     State(state): State<AppState>,
@@ -21,30 +19,64 @@ pub(super) async fn issue_token(
     if !verify_invite(&state, &request.invite_code).await? {
         return Err(ApiError::Unauthorized);
     }
-    validate_client_id(&request.client_id).map_err(|_| ApiError::Invalid("invalid client id"))?;
     validate_display_name(&request.display_name)
         .map_err(|_| ApiError::Invalid("invalid display name"))?;
     validate_room_name(&request.room).map_err(|_| ApiError::Invalid("invalid room name"))?;
+    let (identity, via_device) = resolve_request_identity(
+        &state,
+        request.device_secret.as_deref(),
+        &request.client_id,
+        Some(&request.display_name),
+    )
+    .await?;
+
     let rooms = room_records(&state).await?;
     let record = rooms
         .iter()
         .find(|r| r.id == request.room)
         .ok_or(ApiError::RoomNotFound)?;
     let owners = lock_owners(&rooms, record);
-    let secret = &state.config.livekit_api_secret;
-    let has_access = owners.is_empty()
-        || request.room_key.as_deref().is_some_and(|key| {
+    if !owners.is_empty() {
+        let secret = &state.config.livekit_api_secret;
+        let matched_owner = request.room_key.as_deref().and_then(|key| {
             owners
                 .iter()
-                .any(|(owner, hash)| key_matches(secret, owner, hash, key))
+                .find(|(owner, hash)| key_matches(secret, owner, hash, key))
+                .map(|(owner, _)| *owner)
         });
-    if !has_access {
-        return Err(ApiError::RoomLocked);
+        if let Some(owner) = matched_owner {
+            if via_device && let Some(chat) = &state.chat {
+                chat.record_room_member(owner.to_owned(), identity.clone())
+                    .await
+                    .map_err(|err| {
+                        tracing::error!(%err, "recording room membership failed");
+                        ApiError::ChatStoreFailure
+                    })?;
+            }
+        } else {
+            let is_member = if via_device && let Some(chat) = &state.chat {
+                let owner_ids: Vec<String> = owners
+                    .iter()
+                    .map(|(owner, _)| (*owner).to_owned())
+                    .collect();
+                chat.is_member_of_any(identity.clone(), owner_ids)
+                    .await
+                    .map_err(|err| {
+                        tracing::error!(%err, "room membership lookup failed");
+                        ApiError::ChatStoreFailure
+                    })?
+            } else {
+                false
+            };
+            if !is_member {
+                return Err(ApiError::RoomLocked);
+            }
+        }
     }
 
     let name = request.display_name.trim();
-    let token = crate::token::mint(&state.config, &request.client_id, name, &request.room)
-        .map_err(|err| {
+    let token =
+        crate::token::mint(&state.config, &identity, name, &request.room).map_err(|err| {
             tracing::error!(%err, "minting token failed");
             ApiError::TokenFailure
         })?;
@@ -217,6 +249,7 @@ mod tests {
                 room: room.to_owned(),
                 invite_code: INVITE.to_owned(),
                 room_key: key.map(str::to_owned),
+                device_secret: None,
             })
             .unwrap()
         };

@@ -16,7 +16,7 @@ use crate::directory::ModerationError;
 use crate::room_access::hmac_sha256;
 use crate::store::{now_unix_ms, token_hash};
 
-use super::{ApiError, AppState, room_records, verify_invite};
+use super::{ApiError, AppState, resolve_request_identity, room_records, verify_invite};
 
 const PREFLIGHT_MAX_AGE_SECS: &str = "86400";
 const PERSONAL_HOOK_SENDER_NAME: &str = "Gamers Club";
@@ -50,10 +50,16 @@ pub(super) async fn issue_personal_hook(
     if !verify_invite(&state, &request.invite_code).await? {
         return Err(ApiError::Unauthorized);
     }
-    validate_client_id(&request.client_id).map_err(|_| ApiError::Invalid("invalid client id"))?;
-    let sig = personal_hook_sig(&state.config.livekit_api_secret, &request.client_id);
+    let (identity, _) = resolve_request_identity(
+        &state,
+        request.device_secret.as_deref(),
+        &request.client_id,
+        None,
+    )
+    .await?;
+    let sig = personal_hook_sig(&state.config.livekit_api_secret, &identity);
     Ok(Json(PersonalHookResponse {
-        path: format!("/hooks/u/{}/{sig}", request.client_id),
+        path: format!("/hooks/u/{identity}/{sig}"),
     }))
 }
 

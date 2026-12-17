@@ -1,14 +1,17 @@
 //! UI commands and admin actions handled by the simulated session.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use zenha_core::{AdminAction, RemovalReason};
-use zenha_protocol::{AdminRoom, VoiceState};
+use zenha_core::{AdminAction, DeviceSecret, RecoveryCode, RemovalReason};
+use zenha_protocol::{AdminRoom, RecoveryTicketResponse, VoiceState, normalize_recovery_code};
 
 use crate::ui_model::{UiCommand, UiEvent};
 
 use super::fixtures::demo_targets;
-use super::{DEMO_AVATAR_IDENTITY, DEMO_AVATAR_VERSION, DemoOccupant, DemoRoom, DemoSession};
+use super::{
+    DEMO_AVATAR_IDENTITY, DEMO_AVATAR_VERSION, DEMO_MOD_PASSWORD, DemoOccupant, DemoRoom,
+    DemoSession, SELF_IDENTITY,
+};
 
 impl DemoSession {
     pub(super) fn handle(&mut self, command: UiCommand) {
@@ -111,17 +114,141 @@ impl DemoSession {
                             message: "Senha de administrador incorreta.".to_owned(),
                         },
                     );
+                } else if password == DEMO_MOD_PASSWORD {
+                    self.admin_active = true;
+                    self.admin_is_global = false;
+                    self.admin_moderated_rooms = vec!["geral".to_owned()];
+                    self.schedule(
+                        Duration::ZERO,
+                        UiEvent::AdminChanged {
+                            active: true,
+                            is_admin: false,
+                            moderated_rooms: self.admin_moderated_rooms.clone(),
+                        },
+                    );
+                    let rooms = self.rooms();
+                    self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
                 } else {
                     self.admin_active = true;
-                    self.schedule(Duration::ZERO, UiEvent::AdminChanged { active: true });
+                    self.admin_is_global = true;
+                    self.admin_moderated_rooms.clear();
+                    self.schedule(
+                        Duration::ZERO,
+                        UiEvent::AdminChanged {
+                            active: true,
+                            is_admin: true,
+                            moderated_rooms: Vec::new(),
+                        },
+                    );
+                    let rooms = self.rooms();
+                    self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
                 }
             }
             UiCommand::AdminLogout => {
                 self.admin_active = false;
-                self.schedule(Duration::ZERO, UiEvent::AdminChanged { active: false });
+                self.admin_is_global = false;
+                self.admin_moderated_rooms.clear();
+                self.schedule(
+                    Duration::ZERO,
+                    UiEvent::AdminChanged {
+                        active: false,
+                        is_admin: false,
+                        moderated_rooms: Vec::new(),
+                    },
+                );
+                let rooms = self.rooms();
+                self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
             }
             UiCommand::Admin(action) => self.handle_admin(action),
+            UiCommand::RecoverAccount { code } => self.handle_recover_account(&code),
+            UiCommand::RotateRecoveryCode => self.handle_rotate_recovery_code(),
         }
+    }
+
+    fn handle_recover_account(&mut self, code: &str) {
+        let Some(normalized) = normalize_recovery_code(code) else {
+            self.schedule(
+                Duration::ZERO,
+                UiEvent::AccountFailed {
+                    message: "Código de recuperação inválido ou expirado.".to_owned(),
+                },
+            );
+            return;
+        };
+        self.recovery_counter += 1;
+        let next_code = format!("REC{:02}-ZENHA-23456-789AB", self.recovery_counter % 100);
+        self.schedule(
+            Duration::ZERO,
+            UiEvent::AccountReady {
+                user_id: SELF_IDENTITY.to_owned(),
+                device_secret: DeviceSecret(format!(
+                    "demo-device-secret-{}",
+                    self.recovery_counter
+                )),
+                recovery_code: RecoveryCode(next_code),
+            },
+        );
+        if normalized.starts_with("MOD") {
+            self.admin_active = true;
+            self.admin_is_global = false;
+            self.admin_moderated_rooms = vec!["geral".to_owned()];
+            self.schedule(
+                Duration::ZERO,
+                UiEvent::AdminChanged {
+                    active: true,
+                    is_admin: false,
+                    moderated_rooms: self.admin_moderated_rooms.clone(),
+                },
+            );
+        } else if normalized.starts_with("ADM") {
+            self.admin_active = true;
+            self.admin_is_global = true;
+            self.admin_moderated_rooms.clear();
+            self.schedule(
+                Duration::ZERO,
+                UiEvent::AdminChanged {
+                    active: true,
+                    is_admin: true,
+                    moderated_rooms: Vec::new(),
+                },
+            );
+        }
+    }
+
+    fn handle_rotate_recovery_code(&mut self) {
+        self.recovery_counter += 1;
+        let next_code = format!("NEW{:02}-ZENHA-23456-789AB", self.recovery_counter % 100);
+        self.schedule(
+            Duration::ZERO,
+            UiEvent::RecoveryCodeRotated {
+                recovery_code: RecoveryCode(next_code),
+            },
+        );
+    }
+
+    fn emit_admin_forbidden(&mut self) {
+        self.schedule(
+            Duration::ZERO,
+            UiEvent::AdminFailed {
+                message: "Você não tem permissão para fazer isso.".to_owned(),
+            },
+        );
+    }
+
+    fn require_global_admin(&mut self) -> bool {
+        if !self.admin_is_global {
+            self.emit_admin_forbidden();
+            return false;
+        }
+        true
+    }
+
+    fn require_room_moderator(&mut self, room: &str) -> bool {
+        if !self.can_moderate_room(room) {
+            self.emit_admin_forbidden();
+            return false;
+        }
+        true
     }
 
     pub(super) fn handle_admin(&mut self, action: AdminAction) {
@@ -140,6 +267,9 @@ impl DemoSession {
                 password,
                 parent,
             } => {
+                if !self.require_global_admin() {
+                    return;
+                }
                 self.room_counter += 1;
                 let id = format!("demo-sala-{}", self.room_counter);
                 let position = self.rooms_list.len();
@@ -170,6 +300,9 @@ impl DemoSession {
                 password,
                 parent,
             } => {
+                if !self.require_global_admin() {
+                    return;
+                }
                 let Some(idx) = self.rooms_list.iter().position(|r| r.id == id) else {
                     self.schedule(
                         Duration::ZERO,
@@ -205,6 +338,9 @@ impl DemoSession {
                 self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
             }
             AdminAction::DeleteRoom { id } => {
+                if !self.require_global_admin() {
+                    return;
+                }
                 if self.rooms_list.len() <= 1 {
                     self.schedule(
                         Duration::ZERO,
@@ -251,36 +387,166 @@ impl DemoSession {
                 self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
             }
             AdminAction::MuteParticipant { room, identity } => {
-                self.demo_mute_participant(&room, &identity);
+                if self.require_room_moderator(&room) {
+                    self.demo_mute_participant(&room, &identity);
+                }
             }
-            AdminAction::StopShareParticipant { identity, .. } => {
-                self.stop_remote_demo_share(&identity);
+            AdminAction::StopShareParticipant { room, identity } => {
+                if self.require_room_moderator(&room) {
+                    self.stop_remote_demo_share(&identity);
+                }
             }
             AdminAction::KickParticipant { room, identity } => {
-                self.demo_kick_participant(&room, identity);
+                if self.require_room_moderator(&room) {
+                    self.demo_kick_participant(&room, identity);
+                }
             }
             AdminAction::MoveParticipant {
                 room,
                 identity,
                 to_room,
             } => {
-                self.demo_move_participant(&room, identity, &to_room);
+                if self.require_room_moderator(&room) {
+                    self.demo_move_participant(&room, identity, &to_room);
+                }
             }
-            AdminAction::DeleteChat { id, .. } => {
-                self.schedule(
-                    Duration::ZERO,
-                    UiEvent::ChatDeleted {
-                        id,
-                        sender: String::new(),
-                    },
-                );
+            AdminAction::DeleteChat { room, id } => {
+                if self.require_room_moderator(&room) {
+                    self.schedule(
+                        Duration::ZERO,
+                        UiEvent::ChatDeleted {
+                            id,
+                            sender: String::new(),
+                        },
+                    );
+                }
             }
             AdminAction::RotateInvite { .. } => {
-                self.schedule(Duration::ZERO, UiEvent::AdminInviteRotated);
+                if self.require_global_admin() {
+                    self.schedule(Duration::ZERO, UiEvent::AdminInviteRotated);
+                }
             }
-            AdminAction::ListWebhooks => self.list_webhooks(),
-            AdminAction::CreateWebhook { room, name } => self.create_webhook(room, name),
-            AdminAction::DeleteWebhook { id } => self.delete_webhook(id),
+            AdminAction::ListWebhooks => {
+                if self.require_global_admin() {
+                    self.list_webhooks();
+                }
+            }
+            AdminAction::CreateWebhook { room, name } => {
+                if self.require_global_admin() {
+                    self.create_webhook(room, name);
+                }
+            }
+            AdminAction::DeleteWebhook { id } => {
+                if self.require_global_admin() {
+                    self.delete_webhook(id);
+                }
+            }
+            AdminAction::ListUsers => {
+                if self.require_global_admin() {
+                    let users = self.demo_users.clone();
+                    self.schedule(Duration::ZERO, UiEvent::AdminUsers(users));
+                }
+            }
+            AdminAction::AddRoomModerator { room, user_id } => {
+                if !self.require_global_admin() {
+                    return;
+                }
+                let Some(user) = self.demo_users.iter_mut().find(|u| u.user_id == user_id) else {
+                    self.emit_admin_not_found();
+                    return;
+                };
+                if !user.moderated_rooms.contains(&room) {
+                    user.moderated_rooms.push(room.clone());
+                    user.moderated_rooms.sort();
+                }
+                self.schedule(
+                    Duration::ZERO,
+                    UiEvent::AdminRoomModeratorAdded { room, user_id },
+                );
+            }
+            AdminAction::RemoveRoomModerator { room, user_id } => {
+                if !self.require_global_admin() {
+                    return;
+                }
+                let Some(user) = self.demo_users.iter_mut().find(|u| u.user_id == user_id) else {
+                    self.emit_admin_not_found();
+                    return;
+                };
+                user.moderated_rooms.retain(|r| r != &room);
+                self.schedule(
+                    Duration::ZERO,
+                    UiEvent::AdminRoomModeratorRemoved { room, user_id },
+                );
+            }
+            AdminAction::ListRoomModerators { .. } | AdminAction::ListRoomMembers { .. } => {
+                let _ = self.require_global_admin();
+            }
+            AdminAction::AddRoomMember { room, user_id } => {
+                if !self.require_global_admin() {
+                    return;
+                }
+                let Some(user) = self.demo_users.iter_mut().find(|u| u.user_id == user_id) else {
+                    self.emit_admin_not_found();
+                    return;
+                };
+                if !user.member_rooms.contains(&room) {
+                    user.member_rooms.push(room.clone());
+                    user.member_rooms.sort();
+                }
+                self.schedule(
+                    Duration::ZERO,
+                    UiEvent::AdminRoomMemberAdded { room, user_id },
+                );
+            }
+            AdminAction::RemoveRoomMember { room, user_id } => {
+                if !self.require_global_admin() {
+                    return;
+                }
+                let Some(user) = self.demo_users.iter_mut().find(|u| u.user_id == user_id) else {
+                    self.emit_admin_not_found();
+                    return;
+                };
+                user.member_rooms.retain(|r| r != &room);
+                self.schedule(
+                    Duration::ZERO,
+                    UiEvent::AdminRoomMemberRemoved { room, user_id },
+                );
+            }
+            AdminAction::CreateRecoveryTicket { user_id } => {
+                if !self.require_global_admin() {
+                    return;
+                }
+                if !self.demo_users.iter().any(|u| u.user_id == user_id) {
+                    self.emit_admin_not_found();
+                    return;
+                }
+                self.ticket_counter += 1;
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                let ticket = RecoveryTicketResponse {
+                    code: format!("TKT{:02}-ZENHA-23456-789AB", self.ticket_counter % 100),
+                    expires_at_unix_ms: now_ms.saturating_add(86_400_000),
+                };
+                self.schedule(
+                    Duration::ZERO,
+                    UiEvent::AdminRecoveryTicketCreated { user_id, ticket },
+                );
+            }
+            AdminAction::UnlinkUserDevices { user_id } => {
+                if !self.require_global_admin() {
+                    return;
+                }
+                let Some(user) = self.demo_users.iter_mut().find(|u| u.user_id == user_id) else {
+                    self.emit_admin_not_found();
+                    return;
+                };
+                user.device_count = 0;
+                self.schedule(
+                    Duration::ZERO,
+                    UiEvent::AdminUserDevicesUnlinked { user_id },
+                );
+            }
         }
     }
 

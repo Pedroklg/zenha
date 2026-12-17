@@ -1,5 +1,6 @@
 //! SQLite storage for saved chat messages, rooms and settings.
 
+mod accounts;
 mod avatars;
 mod messages;
 mod reports;
@@ -15,6 +16,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub use self::accounts::{RegisterOutcome, RoomAccessOutcome};
 pub use self::messages::{DeleteOutcome, InsertOutcome, now_unix_ms};
 pub use self::rooms::{
     CreateRoomOutcome, DeleteRoomCheck, DeleteRoomOutcome, RoomRecord, RoomUpdate,

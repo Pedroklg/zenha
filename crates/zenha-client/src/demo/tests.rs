@@ -348,10 +348,12 @@ fn demo_admin_commands_emit_simulated_events() {
     session.send(UiCommand::AdminLogin {
         password: "admin".to_owned(),
     });
-    assert_eq!(
-        drain(&mut session),
-        vec![UiEvent::AdminChanged { active: true }]
-    );
+    let login_events = drain(&mut session);
+    assert!(login_events.contains(&UiEvent::AdminChanged {
+        active: true,
+        is_admin: true,
+        moderated_rooms: Vec::new(),
+    }));
 
     session.send(UiCommand::Admin(AdminAction::CreateRoom {
         title: "Estudos".to_owned(),
@@ -387,9 +389,120 @@ fn demo_admin_commands_emit_simulated_events() {
     );
 
     session.send(UiCommand::AdminLogout);
-    assert_eq!(
-        drain(&mut session),
-        vec![UiEvent::AdminChanged { active: false }]
+    let logout_events = drain(&mut session);
+    assert!(logout_events.contains(&UiEvent::AdminChanged {
+        active: false,
+        is_admin: false,
+        moderated_rooms: Vec::new(),
+    }));
+}
+
+#[test]
+fn demo_initial_account_moderator_scope_and_people_management_work() {
+    let mut session = DemoSession::with_delays(DemoDelays::instant()).with_initial_account();
+    let creds = crate::ui_model::Credentials {
+        token_server_url: DEMO_SERVER_URL.to_owned(),
+        client_id: SELF_IDENTITY.to_owned(),
+        display_name: SELF_NAME.to_owned(),
+        invite_code: DEMO_PASSWORD.to_owned(),
+        device_secret: None,
+        avatar_version: None,
+        avatar_cache_dir: None,
+        room_keys: std::collections::BTreeMap::new(),
+    };
+    session.configure(creds.clone());
+    let initial = drain(&mut session);
+    assert!(initial.iter().any(|e| matches!(
+        e,
+        UiEvent::AccountReady { recovery_code, .. } if recovery_code.0 == DEMO_RECOVERY_CODE
+    )));
+    // Configuring a second time does not re-emit the initial modal.
+    session.configure(creds);
+    assert!(drain(&mut session).is_empty());
+
+    // Moderator login with "mod" restricts scope to "geral".
+    session.send(UiCommand::AdminLogin {
+        password: DEMO_MOD_PASSWORD.to_owned(),
+    });
+    let mod_events = drain(&mut session);
+    assert!(mod_events.contains(&UiEvent::AdminChanged {
+        active: true,
+        is_admin: false,
+        moderated_rooms: vec!["geral".to_owned()],
+    }));
+    session.send(UiCommand::Admin(AdminAction::ListUsers));
+    assert!(
+        drain(&mut session)
+            .iter()
+            .any(|e| matches!(e, UiEvent::AdminFailed { .. }))
+    );
+    session.send(UiCommand::Admin(AdminAction::MuteParticipant {
+        room: "jogos".to_owned(),
+        identity: "demo-carla".to_owned(),
+    }));
+    assert!(
+        drain(&mut session)
+            .iter()
+            .any(|e| matches!(e, UiEvent::AdminFailed { .. }))
+    );
+    session.send(UiCommand::Admin(AdminAction::MuteParticipant {
+        room: "geral".to_owned(),
+        identity: "demo-bruno".to_owned(),
+    }));
+    assert!(
+        drain(&mut session)
+            .iter()
+            .any(|e| matches!(e, UiEvent::RoomsUpdated(_)))
+    );
+
+    // Global admin can list users, manage roles, generate tickets and unlink devices.
+    session.send(UiCommand::AdminLogin {
+        password: "admin".to_owned(),
+    });
+    let _ = drain(&mut session);
+    session.send(UiCommand::Admin(AdminAction::ListUsers));
+    let users_events = drain(&mut session);
+    assert!(
+        users_events
+            .iter()
+            .any(|e| matches!(e, UiEvent::AdminUsers(users) if users.len() == 4))
+    );
+
+    session.send(UiCommand::Admin(AdminAction::AddRoomModerator {
+        room: "jogos".to_owned(),
+        user_id: "demo-bruno".to_owned(),
+    }));
+    assert!(
+        drain(&mut session).contains(&UiEvent::AdminRoomModeratorAdded {
+            room: "jogos".to_owned(),
+            user_id: "demo-bruno".to_owned(),
+        })
+    );
+
+    session.send(UiCommand::Admin(AdminAction::CreateRecoveryTicket {
+        user_id: "demo-bruno".to_owned(),
+    }));
+    assert!(drain(&mut session).iter().any(|e| matches!(
+        e,
+        UiEvent::AdminRecoveryTicketCreated { user_id, ticket }
+            if user_id == "demo-bruno" && !ticket.code.is_empty()
+    )));
+
+    session.send(UiCommand::Admin(AdminAction::UnlinkUserDevices {
+        user_id: "demo-ana".to_owned(),
+    }));
+    assert!(
+        drain(&mut session).contains(&UiEvent::AdminUserDevicesUnlinked {
+            user_id: "demo-ana".to_owned(),
+        })
+    );
+
+    // Account recovery and rotation work in demo mode.
+    session.send(UiCommand::RotateRecoveryCode);
+    assert!(
+        drain(&mut session)
+            .iter()
+            .any(|e| matches!(e, UiEvent::RecoveryCodeRotated { .. }))
     );
 }
 

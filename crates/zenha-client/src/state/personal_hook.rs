@@ -29,6 +29,7 @@ pub struct PersonalHookFetch {
     pub server_url: String,
     pub client_id: String,
     pub invite_code: String,
+    pub device_secret: Option<String>,
 }
 
 impl fmt::Debug for PersonalHookFetch {
@@ -38,6 +39,10 @@ impl fmt::Debug for PersonalHookFetch {
             .field("server_url", &self.server_url)
             .field("client_id", &self.client_id)
             .field("invite_code", &"<redacted>")
+            .field(
+                "device_secret",
+                &self.device_secret.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -96,6 +101,7 @@ impl AppState {
             server_url,
             client_id: self.client_id.clone(),
             invite_code: self.current_password(),
+            device_secret: self.current_device_secret(),
         });
     }
 

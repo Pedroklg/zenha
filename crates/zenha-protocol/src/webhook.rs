@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ValidationError, check_len, validate_room_name};
+use crate::{ValidationError, check_len, deserialize_null_default, validate_room_name};
 
 /// Server message on topic `webhook` carrying a [`WebhookPost`].
 ///
@@ -229,7 +229,10 @@ pub struct WebhooksResponse {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonalHookRequest {
     pub invite_code: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub client_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_secret: Option<String>,
 }
 
 impl fmt::Debug for PersonalHookRequest {
@@ -237,6 +240,10 @@ impl fmt::Debug for PersonalHookRequest {
         f.debug_struct("PersonalHookRequest")
             .field("client_id", &self.client_id)
             .field("invite_code", &"<redacted>")
+            .field(
+                "device_secret",
+                &self.device_secret.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -397,6 +404,7 @@ mod tests {
         let req = PersonalHookRequest {
             invite_code: "super-secret-invite".to_owned(),
             client_id: "client-pedro".to_owned(),
+            device_secret: Some("super-secret-device".to_owned()),
         };
         let json = serde_json::to_string(&req).unwrap();
         assert_eq!(
@@ -405,6 +413,7 @@ mod tests {
         );
         let req_dbg = format!("{req:?}");
         assert!(!req_dbg.contains("super-secret-invite"));
+        assert!(!req_dbg.contains("super-secret-device"));
         assert!(req_dbg.contains("client-pedro"));
 
         let res = PersonalHookResponse {

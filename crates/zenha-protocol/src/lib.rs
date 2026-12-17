@@ -6,13 +6,23 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+mod account;
 mod p2p;
 mod report;
 mod webhook;
 
+pub use account::*;
 pub use p2p::*;
 pub use report::*;
 pub use webhook::*;
+
+pub(crate) fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
 
 pub const MAX_DISPLAY_NAME_LEN: usize = 32;
 pub const MAX_ROOM_NAME_LEN: usize = 32;
@@ -45,6 +55,7 @@ pub const MAX_AVATAR_VERSION_LEN: usize = 32;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenRequest {
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub client_id: String,
     pub display_name: String,
     pub room: String,
@@ -52,6 +63,9 @@ pub struct TokenRequest {
     /// Access key of the room or its parent room, required when the room has a password.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_key: Option<String>,
+    /// Secret proving ownership of a registered device; overrides `client_id` when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_secret: Option<String>,
 }
 
 impl fmt::Debug for TokenRequest {
@@ -62,6 +76,10 @@ impl fmt::Debug for TokenRequest {
             .field("room", &self.room)
             .field("invite_code", &"<redacted>")
             .field("room_key", &self.room_key.as_ref().map(|_| "<redacted>"))
+            .field(
+                "device_secret",
+                &self.device_secret.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -200,10 +218,14 @@ pub struct ChatDeleted {
     pub id: String,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminLoginRequest {
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub password: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub client_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_secret: Option<String>,
 }
 
 impl fmt::Debug for AdminLoginRequest {
@@ -211,6 +233,10 @@ impl fmt::Debug for AdminLoginRequest {
         f.debug_struct("AdminLoginRequest")
             .field("client_id", &self.client_id)
             .field("password", &"<redacted>")
+            .field(
+                "device_secret",
+                &self.device_secret.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -220,12 +246,20 @@ pub struct AdminLoginResponse {
     pub token: String,
     /// Token expiry in seconds since the Unix epoch (same as the JWT `exp` claim).
     pub expires_at: u64,
+    /// True for global administrators; false for room-only moderators.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_admin: bool,
+    /// Rooms this user moderates (empty for global admins or legacy servers).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moderated_rooms: Vec<String>,
 }
 
 impl fmt::Debug for AdminLoginResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AdminLoginResponse")
             .field("expires_at", &self.expires_at)
+            .field("is_admin", &self.is_admin)
+            .field("moderated_rooms", &self.moderated_rooms)
             .field("token", &"<redacted>")
             .finish()
     }
@@ -289,6 +323,8 @@ impl fmt::Debug for UpdateRoomRequest {
 pub struct UnlockRoomRequest {
     pub invite_code: String,
     pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_secret: Option<String>,
 }
 
 impl fmt::Debug for UnlockRoomRequest {
@@ -296,6 +332,10 @@ impl fmt::Debug for UnlockRoomRequest {
         f.debug_struct("UnlockRoomRequest")
             .field("invite_code", &"<redacted>")
             .field("password", &"<redacted>")
+            .field(
+                "device_secret",
+                &self.device_secret.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -533,10 +573,16 @@ mod tests {
             room: "geral".to_owned(),
             invite_code: "codigo".to_owned(),
             room_key: Some("abc".to_owned()),
+            device_secret: Some("dev-secret-1".to_owned()),
         };
         let json = serde_json::to_string(&request).unwrap();
         let parsed: TokenRequest = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, request);
+
+        let without_client = r#"{"display_name":"pedro","room":"geral","invite_code":"codigo","device_secret":"dev"}"#;
+        let parsed: TokenRequest = serde_json::from_str(without_client).unwrap();
+        assert_eq!(parsed.client_id, "");
+        assert_eq!(parsed.device_secret.as_deref(), Some("dev"));
     }
 
     #[test]
@@ -772,24 +818,43 @@ mod tests {
         let login = AdminLoginRequest {
             password: "secret-password".to_owned(),
             client_id: "client-admin".to_owned(),
+            device_secret: Some("secret-device-token".to_owned()),
         };
         let login_json = serde_json::to_string(&login).unwrap();
         assert_eq!(
             serde_json::from_str::<AdminLoginRequest>(&login_json).unwrap(),
             login
         );
-        assert!(!format!("{login:?}").contains("secret-password"));
+        let login_dbg = format!("{login:?}");
+        assert!(!login_dbg.contains("secret-password"));
+        assert!(!login_dbg.contains("secret-device-token"));
+
+        let mod_login: AdminLoginRequest =
+            serde_json::from_str(r#"{"device_secret":"mod-dev"}"#).unwrap();
+        assert!(mod_login.password.is_empty());
+        assert!(mod_login.client_id.is_empty());
+        assert_eq!(mod_login.device_secret.as_deref(), Some("mod-dev"));
 
         let login_res = AdminLoginResponse {
             token: "jwt-token-secret".to_owned(),
             expires_at: 1_800_000_000,
+            is_admin: true,
+            moderated_rooms: vec!["geral".to_owned()],
         };
         let login_res_json = serde_json::to_string(&login_res).unwrap();
         assert_eq!(
             serde_json::from_str::<AdminLoginResponse>(&login_res_json).unwrap(),
             login_res
         );
-        assert!(!format!("{login_res:?}").contains("jwt-token-secret"));
+        let login_res_dbg = format!("{login_res:?}");
+        assert!(!login_res_dbg.contains("jwt-token-secret"));
+        assert!(login_res_dbg.contains("is_admin: true"));
+        assert!(login_res_dbg.contains("geral"));
+
+        let legacy_login_res: AdminLoginResponse =
+            serde_json::from_str(r#"{"token":"old-jwt","expires_at":123}"#).unwrap();
+        assert!(!legacy_login_res.is_admin);
+        assert!(legacy_login_res.moderated_rooms.is_empty());
 
         let admin_room = AdminRoom {
             id: "geral".to_owned(),
@@ -934,10 +999,12 @@ mod tests {
             room: "geral".to_owned(),
             invite_code: "secret-invite-123".to_owned(),
             room_key: Some("secret-room-key".to_owned()),
+            device_secret: Some("secret-device-xyz".to_owned()),
         };
         let req_dbg = format!("{req:?}");
         assert!(!req_dbg.contains("secret-invite-123"));
         assert!(!req_dbg.contains("secret-room-key"));
+        assert!(!req_dbg.contains("secret-device-xyz"));
         assert!(req_dbg.contains("Ana"));
         assert!(req_dbg.contains("<redacted>"));
 
@@ -1008,6 +1075,7 @@ mod tests {
         let unlock = UnlockRoomRequest {
             invite_code: "convite-secreto".to_owned(),
             password: "senha-secreta".to_owned(),
+            device_secret: Some("segredo-disp".to_owned()),
         };
         let json = serde_json::to_string(&unlock).unwrap();
         assert_eq!(
@@ -1015,7 +1083,11 @@ mod tests {
             unlock
         );
         let dbg = format!("{unlock:?}");
-        assert!(!dbg.contains("convite-secreto") && !dbg.contains("senha-secreta"));
+        assert!(
+            !dbg.contains("convite-secreto")
+                && !dbg.contains("senha-secreta")
+                && !dbg.contains("segredo-disp")
+        );
 
         let unlocked = UnlockRoomResponse {
             room: "geral".to_owned(),

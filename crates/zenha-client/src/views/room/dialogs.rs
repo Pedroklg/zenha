@@ -3,7 +3,9 @@
 use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 use zenha_protocol::{MAX_ROOM_PASSWORD_LEN, MAX_ROOM_TITLE_LEN, RoomSummary};
 
-use crate::state::{AdminDialog, RoomPasswordDialog, UserAction, parent_options};
+use crate::state::{
+    AdminDialog, RecoveryCodeDialog, RoomPasswordDialog, UserAction, parent_options,
+};
 use crate::theme;
 
 pub fn room_password_dialog(
@@ -175,6 +177,17 @@ pub fn admin_dialog(
                         &mut actions,
                     );
                 }
+                AdminDialog::UnlinkUserDevices { name, .. } => {
+                    confirm_danger_dialog_ui(
+                        ui,
+                        "Desvincular PCs",
+                        &format!(
+                            "Desvincular todos os PCs de \"{name}\"? A pessoa precisará do código de recuperação para entrar novamente."
+                        ),
+                        "Desvincular",
+                        &mut actions,
+                    );
+                }
             }
         });
 
@@ -225,6 +238,88 @@ pub fn update_confirm_dialog(ctx: &egui::Context, confirming: bool) -> Vec<UserA
     if modal.should_close() {
         actions.push(UserAction::CancelUpdateConfirm);
     }
+    actions
+}
+
+pub fn recovery_code_dialog(
+    ctx: &egui::Context,
+    dialog: &mut Option<RecoveryCodeDialog>,
+) -> Vec<UserAction> {
+    let Some(current) = dialog.as_mut() else {
+        return Vec::new();
+    };
+    let mut actions = Vec::new();
+    let frame = egui::Frame::window(&ctx.global_style())
+        .fill(theme::PANEL)
+        .stroke(Stroke::new(1.0, theme::BORDER))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(20));
+
+    // Deliberately ignores Esc and backdrop clicks: the user must confirm saving the code.
+    let _modal = egui::Modal::new(egui::Id::unique("recovery_code_dialog"))
+        .backdrop_color(egui::Color32::from_black_alpha(195))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_min_width(360.0);
+            ui.set_max_width(440.0);
+            let title = if current.rotated {
+                "Guarde seu novo código de recuperação"
+            } else {
+                "Guarde seu código de recuperação"
+            };
+            ui.label(
+                RichText::new(title)
+                    .font(theme::display(19.0))
+                    .color(theme::TEXT),
+            );
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "Este código serve para entrar na sua conta em outro PC ou depois de formatar. Ele só aparece esta vez.",
+                    )
+                    .color(theme::TEXT_SECONDARY),
+                )
+                .wrap(),
+            );
+            ui.add_space(12.0);
+            egui::Frame::new()
+                .fill(theme::PANEL_DARK)
+                .stroke(Stroke::new(1.0, theme::ACCENT))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(14, 12))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(&current.code.0)
+                                .monospace()
+                                .size(20.0)
+                                .color(theme::TEXT),
+                        );
+                    });
+                });
+            ui.add_space(10.0);
+            let copy_label = if current.copied {
+                "Copiado!"
+            } else {
+                "Copiar"
+            };
+            if ui.button(copy_label).clicked() {
+                ui.ctx().copy_text(current.code.0.clone());
+                actions.push(UserAction::CopyRecoveryCode);
+            }
+            ui.add_space(12.0);
+            ui.checkbox(
+                &mut current.confirmed,
+                "Anotei ou salvei este código em um lugar seguro",
+            );
+            ui.add_space(12.0);
+            let confirm = theme::add_accent(ui, current.confirmed, theme::accent_button("Já guardei"));
+            if confirm.clicked() && current.confirmed {
+                actions.push(UserAction::ConfirmRecoveryCodeSaved);
+            }
+        });
     actions
 }
 
@@ -403,5 +498,67 @@ mod password_dialog_tests {
         harness.get_by_label("Apagar").click();
         harness.run_steps(2);
         assert!(harness.state().1.contains(&UserAction::ConfirmAdminDialog));
+    }
+
+    #[test]
+    fn recovery_code_modal_requires_checkbox_before_confirming_and_ignores_escape() {
+        let dialog = RecoveryCodeDialog {
+            code: SecretText("ABCD2-EFGH3-JKMN4-PQRST".to_owned()),
+            copied: false,
+            confirmed: false,
+            rotated: false,
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(640.0, 480.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut (Option<RecoveryCodeDialog>, Vec<UserAction>)| {
+                    let actions = recovery_code_dialog(ui.ctx(), &mut state.0);
+                    state.1.extend(actions);
+                },
+                (Some(dialog), Vec::new()),
+            );
+        harness.run_steps(2);
+
+        assert!(harness.query_by_label("ABCD2-EFGH3-JKMN4-PQRST").is_some());
+
+        // Copy button emits CopyRecoveryCode and reflects copied feedback.
+        harness.get_by_label("Copiar").click();
+        harness.run_steps(2);
+        assert!(harness.state().1.contains(&UserAction::CopyRecoveryCode));
+        if let Some(dialog) = &mut harness.state_mut().0 {
+            dialog.copied = true;
+        }
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Copiado!").is_some());
+
+        // Escape and clicking "Já guardei" while unchecked do not emit confirmation.
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        harness.get_by_label("Já guardei").click();
+        harness.run_steps(2);
+        assert!(
+            !harness
+                .state()
+                .1
+                .contains(&UserAction::ConfirmRecoveryCodeSaved)
+        );
+
+        // Checking confirmation enables "Já guardei" and emits ConfirmRecoveryCodeSaved.
+        harness
+            .get_by_label("Anotei ou salvei este código em um lugar seguro")
+            .click();
+        harness.run_steps(2);
+        assert!(harness.state().0.as_ref().is_some_and(|d| d.confirmed));
+
+        harness.get_by_label("Já guardei").click();
+        harness.run_steps(2);
+        assert!(
+            harness
+                .state()
+                .1
+                .contains(&UserAction::ConfirmRecoveryCodeSaved)
+        );
     }
 }

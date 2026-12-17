@@ -6,7 +6,9 @@ use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, 
 use zenha_protocol::{RoomSummary, VoiceState};
 
 use crate::icons;
-use crate::state::{ShareState, UserAction, participant_volume_for, sidebar_order};
+use crate::state::{
+    ModerationScope, ShareState, UserAction, participant_volume_for, sidebar_order,
+};
 use crate::theme;
 use crate::ui_model::ParticipantView;
 use crate::views::participant_menu::{
@@ -46,7 +48,7 @@ pub(super) struct RoomsListView<'a> {
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
     pub(super) rooms_error: Option<&'a str>,
-    pub(super) is_admin: bool,
+    pub(super) moderation: &'a ModerationScope,
 }
 
 pub(super) fn rooms_list(
@@ -60,7 +62,7 @@ pub(super) fn rooms_list(
                 .font(theme::semibold(11.0))
                 .color(theme::TEXT_WEAK),
         );
-        if view.is_admin {
+        if view.moderation.can_manage_server() {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let add = egui::Button::new(RichText::new("+").font(theme::semibold(14.0)))
                     .small()
@@ -113,7 +115,7 @@ pub(super) fn rooms_list(
                     };
                     actions.push(action);
                 }
-                if view.is_admin {
+                if view.moderation.can_manage_server() {
                     row_resp.context_menu(|ui| {
                         if ui.button("Editar").clicked() {
                             actions.push(UserAction::OpenEditRoom(summary.name.clone()));
@@ -149,12 +151,20 @@ pub(super) fn rooms_list(
                 let occupants = visible_occupants(summary, is_current, view.participants);
                 if !occupants.is_empty() {
                     ui.add_space(2.0);
+                    let can_moderate = view.moderation.can_moderate_room(&summary.name);
                     let names: Vec<&str> =
                         occupants.iter().map(|(name, _)| name.as_str()).collect();
                     for (idx, (name, voice)) in occupants.iter().enumerate() {
                         let speaking = is_occupant_speaking(is_current, name, view.participants);
-                        let target =
-                            occupant_menu_target(is_current, idx, name, &names, summary, &view);
+                        let target = occupant_menu_target(
+                            is_current,
+                            can_moderate,
+                            idx,
+                            name,
+                            &names,
+                            summary,
+                            &view,
+                        );
                         let row_id = target.map_or_else(
                             || egui::IdSalt::new(("occupant_row_anon", &summary.name, idx, name)),
                             |target| {
@@ -170,7 +180,7 @@ pub(super) fn rooms_list(
                                 depth,
                                 target,
                                 OccupantAdminCtx {
-                                    is_admin: view.is_admin,
+                                    is_admin: can_moderate,
                                     share: view.share,
                                     current_room: &summary.name,
                                     rooms: view.rooms,
@@ -425,6 +435,7 @@ fn occupant_row(
 
 fn occupant_menu_target<'a>(
     is_current: bool,
+    can_moderate: bool,
     idx: usize,
     name: &str,
     names: &[&str],
@@ -447,7 +458,7 @@ fn occupant_menu_target<'a>(
             )),
         });
     }
-    if !view.is_admin || summary.identities.len() != summary.participants.len() {
+    if !can_moderate || summary.identities.len() != summary.participants.len() {
         return None;
     }
     summary
@@ -720,7 +731,7 @@ mod tests {
             participants: Vec<ParticipantView>,
             volumes: BTreeMap<String, u16>,
             rooms: Vec<RoomSummary>,
-            is_admin: bool,
+            moderation: ModerationScope,
             actions: Vec<UserAction>,
         }
 
@@ -771,7 +782,7 @@ mod tests {
                             participant_volumes: &state.volumes,
                             rooms: &state.rooms,
                             rooms_error: None,
-                            is_admin: state.is_admin,
+                            moderation: &state.moderation,
                         },
                         &mut state.actions,
                     );
@@ -785,7 +796,10 @@ mod tests {
                     ],
                     volumes: BTreeMap::new(),
                     rooms,
-                    is_admin: true,
+                    moderation: ModerationScope {
+                        is_global_admin: true,
+                        moderated_rooms: Vec::new(),
+                    },
                     actions: Vec::new(),
                 },
             );
@@ -874,7 +888,7 @@ mod tests {
         assert!(harness.query_by_label("Desligar microfone dele").is_some());
 
         // Non-admin does not open menu in another room.
-        harness.state_mut().is_admin = false;
+        harness.state_mut().moderation = ModerationScope::default();
         harness.run_steps(2);
         harness.get_by_label("Carla").click_secondary();
         harness.run_steps(4);
@@ -885,7 +899,10 @@ mod tests {
         ));
 
         // Admin in Lobby (no current room) can still open menu on Carla, and never on self.
-        harness.state_mut().is_admin = true;
+        harness.state_mut().moderation = ModerationScope {
+            is_global_admin: true,
+            moderated_rooms: Vec::new(),
+        };
         harness.state_mut().current_room = None;
         harness.state_mut().participants.clear();
         harness.run_steps(2);
@@ -903,5 +920,97 @@ mod tests {
             VolumeMenuScope::Sidebar,
             "id-carla"
         ));
+    }
+
+    #[test]
+    fn room_moderator_sees_moderation_menu_only_in_assigned_rooms_and_no_create_room_button() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        struct ModHarness {
+            rooms: Vec<RoomSummary>,
+            volumes: BTreeMap<String, u16>,
+            moderation: ModerationScope,
+            actions: Vec<UserAction>,
+        }
+
+        let rooms = vec![
+            RoomSummary {
+                name: "geral".to_owned(),
+                title: "Geral".to_owned(),
+                participants: vec!["Ana".to_owned()],
+                identities: vec!["id-ana".to_owned()],
+                participant_count: 1,
+                ..RoomSummary::default()
+            },
+            RoomSummary {
+                name: "jogos".to_owned(),
+                title: "Jogos".to_owned(),
+                participants: vec!["Carla".to_owned()],
+                identities: vec!["id-carla".to_owned()],
+                participant_count: 1,
+                ..RoomSummary::default()
+            },
+        ];
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 420.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut ModHarness| {
+                    rooms_list(
+                        ui,
+                        RoomsListView {
+                            current_room: None,
+                            local_identity: "id-self",
+                            participants: &[],
+                            share: None,
+                            participant_volumes: &state.volumes,
+                            rooms: &state.rooms,
+                            rooms_error: None,
+                            moderation: &state.moderation,
+                        },
+                        &mut state.actions,
+                    );
+                },
+                ModHarness {
+                    rooms,
+                    volumes: BTreeMap::new(),
+                    moderation: ModerationScope {
+                        is_global_admin: false,
+                        moderated_rooms: vec!["geral".to_owned()],
+                    },
+                    actions: Vec::new(),
+                },
+            );
+        harness.run_steps(2);
+
+        // Room moderator does not see the "+" create room button or room CRUD context menu.
+        assert!(harness.query_by_label("+").is_none());
+        harness.get_by_label("Geral").click_secondary();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Editar").is_none());
+        assert!(harness.query_by_label("Apagar").is_none());
+
+        // Cannot moderate occupant in unassigned room "Jogos".
+        harness.get_by_label("Carla").click_secondary();
+        harness.run_steps(3);
+        assert!(!is_volume_menu_open(
+            &harness.ctx,
+            VolumeMenuScope::Sidebar,
+            "id-carla"
+        ));
+
+        // Can moderate occupant in assigned room "Geral".
+        harness.get_by_label("Ana").click_secondary();
+        harness.run_steps(4);
+        assert!(is_volume_menu_open(
+            &harness.ctx,
+            VolumeMenuScope::Sidebar,
+            "id-ana"
+        ));
+        assert!(harness.query_by_label("Desligar microfone dele").is_some());
+        assert!(harness.query_by_label("Remover da sala").is_some());
     }
 }

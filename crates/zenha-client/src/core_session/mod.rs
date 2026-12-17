@@ -79,6 +79,7 @@ impl SessionPort for CoreSession {
             client_id: credentials.client_id,
             display_name: credentials.display_name,
             invite_code: credentials.invite_code,
+            device_secret: credentials.device_secret,
             avatar_version: credentials.avatar_version,
             avatar_cache_dir: credentials.avatar_cache_dir,
             room_keys: credentials.room_keys,

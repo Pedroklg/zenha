@@ -6,13 +6,14 @@ use crate::platform::hotkeys::HotkeyAction;
 use crate::platform::settings::{NoiseMode, VoiceMode};
 use crate::ui_model::SharePresetView;
 
-use super::{PendingPastedImage, SettingsTab};
+use super::{AdminTab, PendingPastedImage, SettingsTab};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UserAction {
     SubmitOnboarding,
     ToggleInviteLink,
     PasteInviteLink(String),
+    ToggleOnboardingRecovery,
     JoinRoom(String),
     SubmitRoomPassword,
     CancelRoomPassword,
@@ -132,4 +133,26 @@ pub enum UserAction {
     DismissCreatedWebhook,
     CopyPersonalHook,
     RetryPersonalHook,
+    CopyRecoveryCode,
+    ConfirmRecoveryCodeSaved,
+    SubmitRecoveryCode,
+    DismissRecoveryPrompt,
+    DismissAccountNotice,
+    RequestRotateRecoveryCode,
+    SelectAdminTab(AdminTab),
+    RefreshAdminUsers,
+    ToggleExpandAdminUser(String),
+    ToggleRoomModerator {
+        room: String,
+        user_id: String,
+        enable: bool,
+    },
+    ToggleRoomMember {
+        room: String,
+        user_id: String,
+        enable: bool,
+    },
+    CreateRecoveryTicket(String),
+    DismissRecoveryTicket,
+    OpenUnlinkUserDevices(String),
 }

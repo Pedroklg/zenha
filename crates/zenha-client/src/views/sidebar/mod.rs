@@ -10,7 +10,8 @@ use zenha_protocol::RoomSummary;
 
 use super::room::{FOOTER_HEIGHT, HEADER_HEIGHT};
 use crate::state::{
-    ConnectionStatus, LocalShare, ShareState, UpdateBanner, UserAction, room_display_title,
+    ConnectionStatus, LocalShare, ModerationScope, ShareState, UpdateBanner, UserAction,
+    room_display_title,
 };
 use crate::theme;
 use crate::ui_model::ParticipantView;
@@ -50,7 +51,7 @@ pub(super) struct SidebarArgs<'a> {
     pub(super) rooms_error: Option<&'a str>,
     pub(super) server_host: &'a str,
     pub(super) update_banner: Option<&'a UpdateBanner>,
-    pub(super) is_admin: bool,
+    pub(super) moderation: &'a ModerationScope,
 }
 pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Vec<UserAction>) {
     let sidebar_width = sidebar_width_for_window(ui.max_rect().width());
@@ -177,7 +178,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                             participant_volumes: args.participant_volumes,
                             rooms: args.rooms,
                             rooms_error: args.rooms_error,
-                            is_admin: args.is_admin,
+                            moderation: args.moderation,
                         },
                         actions,
                     );

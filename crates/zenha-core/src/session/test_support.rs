@@ -24,6 +24,7 @@ pub(super) fn config() -> SessionConfig {
         client_id: "client-pedro".to_owned(),
         display_name: "pedro".to_owned(),
         invite_code: "secret".to_owned(),
+        device_secret: None,
         avatar_version: None,
         avatar_cache_dir: None,
         room_keys: BTreeMap::new(),

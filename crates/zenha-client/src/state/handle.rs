@@ -7,8 +7,8 @@ use crate::ui_model::UiCommand;
 
 use super::audio::update_participant_volume;
 use super::{
-    AdminDialog, AppState, LocalShare, RoomState, Screen, SecretText, SettingsConfirm, UserAction,
-    room_display_title,
+    AdminDialog, AdminTab, AppState, LocalShare, RoomState, Screen, SecretText, SettingsConfirm,
+    UserAction, room_display_title,
 };
 
 impl AppState {
@@ -23,6 +23,12 @@ impl AppState {
             }
             UserAction::PasteInviteLink(text) => {
                 self.paste_invite_link(text);
+                Vec::new()
+            }
+            UserAction::ToggleOnboardingRecovery => {
+                self.onboarding.recovery_open = !self.onboarding.recovery_open;
+                self.onboarding.focus_recovery = self.onboarding.recovery_open;
+                self.onboarding.recovery_error = None;
                 Vec::new()
             }
             UserAction::JoinRoom(room) => self.join_room(room),
@@ -60,8 +66,11 @@ impl AppState {
             UserAction::SendChat => self.with_room(RoomState::send_chat),
             UserAction::LoadOlderChat => self.with_room(RoomState::load_older_chat),
             UserAction::DeleteChat(id) => {
-                let is_admin = self.admin.active;
-                self.with_room(|room| room.delete_chat(id, is_admin))
+                let can_moderate = matches!(
+                    &self.screen,
+                    Screen::InRoom(room) if self.admin.can_moderate_room(&room.room)
+                );
+                self.with_room(|room| room.delete_chat(id, can_moderate))
             }
             UserAction::AttachFile(path) => self.with_room(|_| vec![UiCommand::SendFile { path }]),
             UserAction::StagePastedImage(image) => {
@@ -118,6 +127,9 @@ impl AppState {
                 self.admin.notice = None;
                 let mut commands = vec![UiCommand::RefreshAudioDevices];
                 commands.extend(self.request_webhooks());
+                if self.admin.tab == AdminTab::People {
+                    commands.extend(self.request_admin_users(false));
+                }
                 commands
             }
             UserAction::CloseSettings => {
@@ -131,6 +143,9 @@ impl AppState {
                 self.admin.error = None;
                 self.admin.notice = None;
                 self.admin.webhooks.close_session();
+                self.admin.people.close_session();
+                self.account.error = None;
+                self.account.notice = None;
                 Vec::new()
             }
             UserAction::SelectSettingsTab(tab) => {
@@ -142,6 +157,7 @@ impl AppState {
             UserAction::ConfirmSettingsAction => match self.settings_confirm.take() {
                 Some(SettingsConfirm::ChangeServer) => self.change_server(),
                 Some(SettingsConfirm::RotateInvite) => self.rotate_invite(),
+                Some(SettingsConfirm::RotateRecoveryCode) => self.rotate_recovery_code(),
                 None => Vec::new(),
             },
             UserAction::CancelSettingsConfirm => {
@@ -360,7 +376,7 @@ impl AppState {
                 Vec::new()
             }
             UserAction::OpenCreateRoom => {
-                if self.admin.active {
+                if self.admin.is_global_admin() {
                     self.admin.dialog = Some(AdminDialog::CreateRoom {
                         title: String::new(),
                         password: SecretText::default(),
@@ -371,13 +387,13 @@ impl AppState {
                 Vec::new()
             }
             UserAction::OpenEditRoom(id) => {
-                if self.admin.active {
+                if self.admin.is_global_admin() {
                     self.open_edit_room(id);
                 }
                 Vec::new()
             }
             UserAction::OpenDeleteRoom(id) => {
-                if self.admin.active && self.rooms.iter().any(|r| r.name == id) {
+                if self.admin.is_global_admin() && self.rooms.iter().any(|r| r.name == id) {
                     let title = room_display_title(&self.rooms, &id).to_owned();
                     self.admin.dialog = Some(AdminDialog::DeleteRoom { id, title });
                 }
@@ -439,6 +455,93 @@ impl AppState {
                     identity,
                     name,
                 });
+                Vec::new()
+            }
+            UserAction::CopyRecoveryCode => {
+                if let Some(dialog) = &mut self.account.code_dialog {
+                    dialog.copied = true;
+                }
+                Vec::new()
+            }
+            UserAction::ConfirmRecoveryCodeSaved => {
+                self.confirm_recovery_code_saved();
+                Vec::new()
+            }
+            UserAction::SubmitRecoveryCode => self.submit_recovery_code(),
+            UserAction::DismissRecoveryPrompt => {
+                self.account.recovery_prompt = None;
+                self.account.error = None;
+                Vec::new()
+            }
+            UserAction::DismissAccountNotice => {
+                self.account.error = None;
+                self.account.notice = None;
+                Vec::new()
+            }
+            UserAction::RequestRotateRecoveryCode => self.request_rotate_recovery_code(),
+            UserAction::SelectAdminTab(tab) => {
+                self.admin.tab = tab;
+                if tab == AdminTab::People {
+                    self.request_admin_users(false).into_iter().collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            UserAction::RefreshAdminUsers => self.request_admin_users(true).into_iter().collect(),
+            UserAction::ToggleExpandAdminUser(user_id) => {
+                if self.admin.people.expanded_user.as_deref() == Some(user_id.as_str()) {
+                    self.admin.people.expanded_user = None;
+                } else {
+                    self.admin.people.expanded_user = Some(user_id);
+                }
+                Vec::new()
+            }
+            UserAction::ToggleRoomModerator {
+                room,
+                user_id,
+                enable,
+            } => {
+                if !self.admin.is_global_admin() {
+                    return Vec::new();
+                }
+                let action = if enable {
+                    AdminAction::AddRoomModerator { room, user_id }
+                } else {
+                    AdminAction::RemoveRoomModerator { room, user_id }
+                };
+                vec![UiCommand::Admin(action)]
+            }
+            UserAction::ToggleRoomMember {
+                room,
+                user_id,
+                enable,
+            } => {
+                if !self.admin.is_global_admin() {
+                    return Vec::new();
+                }
+                let action = if enable {
+                    AdminAction::AddRoomMember { room, user_id }
+                } else {
+                    AdminAction::RemoveRoomMember { room, user_id }
+                };
+                vec![UiCommand::Admin(action)]
+            }
+            UserAction::CreateRecoveryTicket(user_id) => {
+                if !self.admin.is_global_admin() {
+                    return Vec::new();
+                }
+                self.admin.error = None;
+                self.admin.notice = None;
+                vec![UiCommand::Admin(AdminAction::CreateRecoveryTicket {
+                    user_id,
+                })]
+            }
+            UserAction::DismissRecoveryTicket => {
+                self.admin.people.created_ticket = None;
+                Vec::new()
+            }
+            UserAction::OpenUnlinkUserDevices(user_id) => {
+                self.open_unlink_user_devices(user_id);
                 Vec::new()
             }
         }

@@ -3,8 +3,13 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use zenha_core::{AdminAction, RemovalReason, RoomKey};
-use zenha_protocol::{AdminRoom, AdminWebhook, CreatedWebhook, RoomSummary, WebhookPost};
+use zenha_core::{
+    AccountRecoveryReason, AdminAction, DeviceSecret, RecoveryCode, RemovalReason, RoomKey,
+};
+use zenha_protocol::{
+    AdminRoom, AdminUser, AdminWebhook, CreatedWebhook, RecoveryTicketResponse, RoomSummary,
+    WebhookPost,
+};
 
 use crate::platform::settings::NoiseMode;
 
@@ -71,6 +76,10 @@ pub enum UiCommand {
     },
     AdminLogout,
     Admin(AdminAction),
+    RecoverAccount {
+        code: String,
+    },
+    RotateRecoveryCode,
 }
 
 impl fmt::Debug for UiCommand {
@@ -145,6 +154,11 @@ impl fmt::Debug for UiCommand {
                 .finish(),
             Self::AdminLogout => f.write_str("AdminLogout"),
             Self::Admin(action) => f.debug_tuple("Admin").field(action).finish(),
+            Self::RecoverAccount { .. } => f
+                .debug_struct("RecoverAccount")
+                .field("code", &"<redacted>")
+                .finish(),
+            Self::RotateRecoveryCode => f.write_str("RotateRecoveryCode"),
         }
     }
 }
@@ -375,8 +389,24 @@ pub enum UiEvent {
         feed: FeedHandle,
     },
     WatchingStopped,
+    AccountReady {
+        user_id: String,
+        device_secret: DeviceSecret,
+        recovery_code: RecoveryCode,
+    },
+    RecoveryCodeRotated {
+        recovery_code: RecoveryCode,
+    },
+    AccountRecoveryRequired {
+        reason: AccountRecoveryReason,
+    },
+    AccountFailed {
+        message: String,
+    },
     AdminChanged {
         active: bool,
+        is_admin: bool,
+        moderated_rooms: Vec<String>,
     },
     AdminRoomCreated(AdminRoom),
     AdminRoomUpdated(AdminRoom),
@@ -402,6 +432,30 @@ pub enum UiEvent {
     AdminWebhookDeleted {
         id: String,
     },
+    AdminUsers(Vec<AdminUser>),
+    AdminRoomModeratorAdded {
+        room: String,
+        user_id: String,
+    },
+    AdminRoomModeratorRemoved {
+        room: String,
+        user_id: String,
+    },
+    AdminRoomMemberAdded {
+        room: String,
+        user_id: String,
+    },
+    AdminRoomMemberRemoved {
+        room: String,
+        user_id: String,
+    },
+    AdminRecoveryTicketCreated {
+        user_id: String,
+        ticket: RecoveryTicketResponse,
+    },
+    AdminUserDevicesUnlinked {
+        user_id: String,
+    },
     /// Integration post for the current room; never stored.
     WebhookPosted(WebhookPost),
 }
@@ -412,6 +466,7 @@ pub struct Credentials {
     pub client_id: String,
     pub display_name: String,
     pub invite_code: String,
+    pub device_secret: Option<String>,
     pub avatar_version: Option<String>,
     pub avatar_cache_dir: Option<PathBuf>,
     pub room_keys: BTreeMap<String, String>,
@@ -424,6 +479,10 @@ impl fmt::Debug for Credentials {
             .field("client_id", &self.client_id)
             .field("display_name", &self.display_name)
             .field("invite_code", &"<redacted>")
+            .field(
+                "device_secret",
+                &self.device_secret.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -462,14 +521,21 @@ mod tests {
             client_id: "c1".to_owned(),
             display_name: "Ana".to_owned(),
             invite_code: "invite-secret-456".to_owned(),
+            device_secret: Some("device-secret-999".to_owned()),
             avatar_version: None,
             avatar_cache_dir: None,
             room_keys: BTreeMap::from([("vip".to_owned(), "room-key-789".to_owned())]),
         };
         let creds_dbg = format!("{creds:?}");
         assert!(!creds_dbg.contains("invite-secret-456"));
+        assert!(!creds_dbg.contains("device-secret-999"));
         assert!(!creds_dbg.contains("room-key-789"));
         assert!(creds_dbg.contains("https://voz.exemplo"));
         assert!(creds_dbg.contains("<redacted>"));
+
+        let recover = UiCommand::RecoverAccount {
+            code: "ABCDE-FGHJK-MNPQR-STVWX".to_owned(),
+        };
+        assert!(!format!("{recover:?}").contains("ABCDE"));
     }
 }

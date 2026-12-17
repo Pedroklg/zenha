@@ -1,6 +1,6 @@
 //! Room listing and occupants via `GET /rooms` and unlocking a password-protected room.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use axum::Json;
@@ -8,8 +8,8 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use zenha_protocol::{
-    ROOM_KEYS_HEADER, RoomSummary, RoomsResponse, UnlockRoomRequest, UnlockRoomResponse,
-    VoiceState, parse_room_keys, validate_room_name,
+    DEVICE_SECRET_HEADER, ROOM_KEYS_HEADER, RoomSummary, RoomsResponse, UnlockRoomRequest,
+    UnlockRoomResponse, VoiceState, parse_room_keys, validate_device_secret, validate_room_name,
 };
 
 use crate::directory::Occupant;
@@ -18,7 +18,8 @@ use crate::store::RoomRecord;
 
 use super::admin::{OptionalPeerIp, resolved_client_ip};
 use super::{
-    ApiError, AppState, authenticate_admin, room_records, verify_invite, verify_password_hash,
+    ApiError, AppState, authenticate_device_secret, authenticate_moderation, room_records,
+    verify_invite, verify_password_hash,
 };
 
 pub(super) const INVITE_HEADER: &str = "x-invite-code";
@@ -84,7 +85,35 @@ pub(super) async fn list_rooms(
     if !verify_invite(&state, provided).await? {
         return Err(ApiError::Unauthorized);
     }
-    let is_admin = authenticate_admin(&state.config, &headers).is_ok();
+    let moderator = match authenticate_moderation(&state, &headers).await {
+        Ok(actor) => Some(actor),
+        Err(ApiError::ChatStoreFailure) => return Err(ApiError::ChatStoreFailure),
+        Err(_) => None,
+    };
+
+    let member_rooms = match (
+        state.chat.as_ref(),
+        headers
+            .get(DEVICE_SECRET_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .filter(|secret| validate_device_secret(secret).is_ok()),
+    ) {
+        (Some(chat), Some(secret)) => {
+            let hash = crate::secrets::hash_device_secret(secret);
+            match chat.lookup_device_user(hash).await {
+                Ok(Some(user_id)) => chat.user_member_rooms(user_id).await.map_err(|err| {
+                    tracing::error!(%err, "loading room memberships failed");
+                    ApiError::ChatStoreFailure
+                })?,
+                Ok(None) => HashSet::new(),
+                Err(err) => {
+                    tracing::error!(%err, "device lookup failed");
+                    return Err(ApiError::ChatStoreFailure);
+                }
+            }
+        }
+        _ => HashSet::new(),
+    };
 
     let keys: HashMap<String, String> = headers
         .get(ROOM_KEYS_HEADER)
@@ -103,14 +132,19 @@ pub(super) async fn list_rooms(
         let locked = !owners.is_empty();
         let unlocked = locked
             && owners.iter().any(|(owner, hash)| {
-                keys.get(*owner)
-                    .is_some_and(|key| key_matches(secret, owner, hash, key))
+                member_rooms.contains(*owner)
+                    || keys
+                        .get(*owner)
+                        .is_some_and(|key| key_matches(secret, owner, hash, key))
             });
+        let can_see_identities = moderator
+            .as_ref()
+            .is_some_and(|actor| actor.can_moderate(&record.id));
         let participant_count = occupants.len();
-        let (participants, voice, identities) = if locked && !unlocked && !is_admin {
+        let (participants, voice, identities) = if locked && !unlocked && !can_see_identities {
             (Vec::new(), Vec::new(), Vec::new())
         } else {
-            occupant_lists(occupants, is_admin)
+            occupant_lists(occupants, can_see_identities)
         };
         rooms.push(RoomSummary {
             name: record.id.clone(),
@@ -166,6 +200,16 @@ pub(super) async fn unlock_room(
         return Err(ApiError::Unauthorized);
     }
     validate_room_name(&room).map_err(|_| ApiError::Invalid("invalid room name"))?;
+    let device_secret = request.device_secret.as_deref().or_else(|| {
+        headers
+            .get(DEVICE_SECRET_HEADER)
+            .and_then(|value| value.to_str().ok())
+    });
+    let user_id = match device_secret {
+        Some(secret) => Some(authenticate_device_secret(&state, secret, None).await?),
+        None => None,
+    };
+
     let records = room_records(&state).await?;
     let record = records
         .iter()
@@ -190,6 +234,14 @@ pub(super) async fn unlock_room(
 
     for (owner, hash) in owners {
         if verify_password_hash(hash.clone(), request.password.clone()).await {
+            if let (Some(user_id), Some(chat)) = (&user_id, &state.chat) {
+                chat.record_room_member(owner.clone(), user_id.clone())
+                    .await
+                    .map_err(|err| {
+                        tracing::error!(%err, "recording room membership failed");
+                        ApiError::ChatStoreFailure
+                    })?;
+            }
             let room_key = room_key(&state.config.livekit_api_secret, &owner, &hash);
             return Ok(Json(UnlockRoomResponse {
                 room: owner,

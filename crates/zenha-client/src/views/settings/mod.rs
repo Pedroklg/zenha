@@ -6,11 +6,11 @@ use crate::platform::hotkeys::{
     HotkeyAction, binding_from_key, binding_from_mouse_button, binding_label, binding_warning,
 };
 use crate::platform::settings::{NoiseMode, VoiceMode};
-use zenha_protocol::RoomSummary;
+use zenha_protocol::{MAX_RECOVERY_CODE_INPUT_LEN, RoomSummary};
 
 use crate::state::{
-    AdminState, AudioState, DEFAULT_DEVICE_LABEL, HotkeyState, MicLevelView, PersonalHookState,
-    SettingsConfirm, SettingsTab, UserAction,
+    AccountState, AdminState, AudioState, DEFAULT_DEVICE_LABEL, HotkeyState, MicLevelView,
+    PersonalHookState, SettingsConfirm, SettingsTab, UserAction,
 };
 use crate::theme;
 use crate::ui_model::AudioDeviceView;
@@ -19,6 +19,7 @@ mod admin;
 mod gamers_club;
 mod hotkeys;
 mod mic;
+mod people;
 mod webhooks;
 
 use admin::admin_section;
@@ -72,7 +73,9 @@ pub struct SettingsView<'a> {
     pub muted_on_join: bool,
     pub invite_copied: bool,
     pub can_admin: bool,
+    pub has_device_secret: bool,
     pub personal_hook: &'a PersonalHookState,
+    pub account: &'a mut AccountState,
     pub admin: &'a mut AdminState,
     pub rooms: &'a [RoomSummary],
     pub avatar_identity: &'a str,
@@ -232,6 +235,12 @@ fn confirm_modal(ctx: &egui::Context, confirm: SettingsConfirm, actions: &mut Ve
             "O código atual deixará de funcionar para novos convites. Quem já estiver conectado continua no servidor.",
             "Trocar convite",
             false,
+        ),
+        SettingsConfirm::RotateRecoveryCode => (
+            "Gerar novo código de recuperação?",
+            "O código antigo deixará de valer na hora. Guarde o novo código assim que ele aparecer.",
+            "Gerar novo código",
+            true,
         ),
     };
     let frame = egui::Frame::new()
@@ -498,6 +507,92 @@ fn profile_tab(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec
     }
     ui.add_space(ROW_GAP);
     avatar_row(ui, view, actions);
+    account_section(
+        ui,
+        view.can_admin,
+        view.has_device_secret,
+        view.account,
+        actions,
+    );
+}
+
+fn account_section(
+    ui: &mut egui::Ui,
+    can_use: bool,
+    has_device_secret: bool,
+    account: &mut AccountState,
+    actions: &mut Vec<UserAction>,
+) {
+    section_heading(ui, "Conta", true);
+    if !can_use {
+        ui.weak("Entre em um servidor para gerenciar sua conta.");
+        return;
+    }
+    let status = if has_device_secret {
+        "Este PC está vinculado à sua conta."
+    } else {
+        "Este PC ainda não está vinculado a uma conta."
+    };
+    ui.label(RichText::new(status).color(theme::TEXT_SECONDARY));
+    ui.add_space(ROW_GAP);
+
+    ui.label("Usar código de recuperação");
+    ui.add_space(CONTROL_GAP);
+    let rec_resp = ui.add_enabled(
+        !account.busy,
+        egui::TextEdit::singleline(&mut account.recovery_input)
+            .char_limit(MAX_RECOVERY_CODE_INPUT_LEN)
+            .desired_width(COMBO_WIDTH)
+            .hint_text("XXXXX-XXXXX-XXXXX-XXXXX"),
+    );
+    let enter = rec_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    ui.add_space(CONTROL_GAP);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = ROW_GAP;
+        let can_submit = !account.busy && !account.recovery_input.trim().is_empty();
+        if ui
+            .add_enabled(can_submit, egui::Button::new("Usar código de recuperação"))
+            .clicked()
+            || (can_submit && enter)
+        {
+            actions.push(UserAction::SubmitRecoveryCode);
+        }
+        if account.busy {
+            ui.spinner();
+        }
+    });
+
+    ui.add_space(GROUP_GAP);
+    let rotate_btn = ui.add_enabled(
+        has_device_secret && !account.busy,
+        egui::Button::new("Gerar novo código"),
+    );
+    if rotate_btn.clicked() {
+        actions.push(UserAction::RequestRotateRecoveryCode);
+    }
+    ui.add_space(CONTROL_GAP);
+    ui.small(
+        RichText::new("Ao gerar um novo código, o anterior deixa de valer imediatamente.")
+            .color(theme::TEXT_WEAK),
+    );
+
+    let message = match (&account.error, &account.notice) {
+        (Some(error), _) => Some((theme::ERROR, error)),
+        (None, Some(notice)) => Some((theme::ACCENT_TEXT, notice)),
+        (None, None) => None,
+    };
+    if let Some((color, text)) = message {
+        ui.add_space(ROW_GAP);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = ROW_GAP;
+            if ui.small_button("Fechar").clicked() {
+                actions.push(UserAction::DismissAccountNotice);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+            });
+        });
+    }
 }
 
 fn general_tab(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<UserAction>) {
@@ -695,6 +790,7 @@ mod tests {
             audio: AudioState,
             hotkeys: HotkeyState,
             personal_hook: PersonalHookState,
+            account: AccountState,
             admin: AdminState,
             name_draft: String,
             actions: Vec<UserAction>,
@@ -723,7 +819,9 @@ mod tests {
                             muted_on_join: false,
                             invite_copied: false,
                             can_admin: true,
+                            has_device_secret: false,
                             personal_hook: &state.personal_hook,
+                            account: &mut state.account,
                             admin: &mut state.admin,
                             rooms: &[],
                             avatar_identity: "pedro",
@@ -748,6 +846,7 @@ mod tests {
                     },
                     hotkeys: HotkeyState::default(),
                     personal_hook: PersonalHookState::default(),
+                    account: AccountState::default(),
                     admin: AdminState::default(),
                     name_draft: "Pedro".to_owned(),
                     actions: Vec::new(),
@@ -772,5 +871,124 @@ mod tests {
         state.audio.devices_refresh_seq = 1;
         harness.run_steps(2);
         harness.get_by_label("Lista atualizada.");
+    }
+
+    #[test]
+    fn profile_account_section_supports_recovery_and_rotate_confirmation() {
+        struct ProfileHarness {
+            audio: AudioState,
+            hotkeys: HotkeyState,
+            personal_hook: PersonalHookState,
+            account: AccountState,
+            admin: AdminState,
+            name_draft: String,
+            settings_confirm: Option<SettingsConfirm>,
+            actions: Vec<UserAction>,
+        }
+
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(820.0, 620.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut ProfileHarness| {
+                    let actions = show(
+                        ui.ctx(),
+                        SettingsView {
+                            tab: SettingsTab::Profile,
+                            settings_confirm: state.settings_confirm,
+                            server_url: "https://voz.exemplo",
+                            name_draft: &mut state.name_draft,
+                            name_error: None,
+                            can_save_name: false,
+                            in_room: false,
+                            mic_muted: false,
+                            audio: &state.audio,
+                            hotkeys: &state.hotkeys,
+                            close_to_tray: true,
+                            room_sounds: true,
+                            muted_on_join: false,
+                            invite_copied: false,
+                            can_admin: true,
+                            has_device_secret: true,
+                            personal_hook: &state.personal_hook,
+                            account: &mut state.account,
+                            admin: &mut state.admin,
+                            rooms: &[],
+                            avatar_identity: "pedro",
+                            avatar_version: None,
+                            avatar_notice: None,
+                        },
+                    );
+                    for action in &actions {
+                        if matches!(action, UserAction::RequestRotateRecoveryCode) {
+                            state.settings_confirm = Some(SettingsConfirm::RotateRecoveryCode);
+                        }
+                    }
+                    state.actions.extend(actions);
+                },
+                ProfileHarness {
+                    audio: AudioState {
+                        open: true,
+                        ..AudioState::default()
+                    },
+                    hotkeys: HotkeyState::default(),
+                    personal_hook: PersonalHookState::default(),
+                    account: AccountState {
+                        recovery_input: "ABCD2-EFGH3-JKMN4-PQRST".to_owned(),
+                        ..AccountState::default()
+                    },
+                    admin: AdminState::default(),
+                    name_draft: "Pedro".to_owned(),
+                    settings_confirm: None,
+                    actions: Vec::new(),
+                },
+            );
+        harness.run_steps(2);
+
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Usar código de recuperação")
+            .click();
+        harness.run_steps(2);
+        assert!(
+            harness
+                .state()
+                .actions
+                .contains(&UserAction::SubmitRecoveryCode)
+        );
+
+        harness.get_by_label("Gerar novo código").click();
+        harness.run_steps(3);
+        assert!(
+            harness
+                .state()
+                .actions
+                .contains(&UserAction::RequestRotateRecoveryCode)
+        );
+        assert!(
+            harness
+                .query_by_label("Gerar novo código de recuperação?")
+                .is_some()
+        );
+        assert!(
+            harness
+                .query_by_label(
+                    "O código antigo deixará de valer na hora. Guarde o novo código assim que ele aparecer."
+                )
+                .is_some()
+        );
+
+        harness
+            .query_all_by_label("Gerar novo código")
+            .last()
+            .expect("confirm button")
+            .click();
+        harness.run_steps(2);
+        assert!(
+            harness
+                .state()
+                .actions
+                .contains(&UserAction::ConfirmSettingsAction)
+        );
     }
 }

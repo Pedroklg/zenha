@@ -50,6 +50,7 @@ async fn login_admin(app: &Router) -> String {
     let body = serde_json::to_string(&AdminLoginRequest {
         password: ADMIN_PASSWORD.to_owned(),
         client_id: "admin-client".to_owned(),
+        device_secret: None,
     })
     .unwrap();
     let res = app
@@ -63,7 +64,7 @@ async fn login_admin(app: &Router) -> String {
 }
 
 #[tokio::test]
-async fn admin_routes_return_404_when_admin_code_unset() {
+async fn without_admin_code_password_login_is_404_and_room_jwt_is_forbidden() {
     let app = app();
     let room_jwt = format!(
         "Bearer {}",
@@ -123,8 +124,13 @@ async fn admin_routes_return_404_when_admin_code_unset() {
     ];
     for req in cases {
         let uri = req.uri().to_string();
+        let expected = if uri == "/admin/login" {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::FORBIDDEN
+        };
         let res = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(res.status(), expected, "{uri}");
     }
 }
 
@@ -139,6 +145,7 @@ async fn admin_login_succeeds_and_issues_admin_only_jwt() {
     let body = serde_json::to_string(&AdminLoginRequest {
         password: ADMIN_PASSWORD.to_owned(),
         client_id: "admin-1".to_owned(),
+        device_secret: None,
     })
     .unwrap();
     let res = app
@@ -175,6 +182,7 @@ async fn admin_login_wrong_password_applies_delay_and_hides_secrets() {
     let body = serde_json::to_string(&AdminLoginRequest {
         password: "wrong-password-123".to_owned(),
         client_id: "admin-1".to_owned(),
+        device_secret: None,
     })
     .unwrap();
 
@@ -206,6 +214,7 @@ async fn admin_login_rate_limits_by_client_id_and_ip() {
         serde_json::to_string(&AdminLoginRequest {
             password: "wrong".to_owned(),
             client_id: cid.to_owned(),
+            device_secret: None,
         })
         .unwrap()
     };
@@ -1184,6 +1193,7 @@ async fn admin_sets_room_password_and_parent_without_exposing_the_hash() {
         room: "filha".to_owned(),
         invite_code: INVITE.to_owned(),
         room_key: Some(unlock.room_key),
+        device_secret: None,
     })
     .unwrap();
     let res = app

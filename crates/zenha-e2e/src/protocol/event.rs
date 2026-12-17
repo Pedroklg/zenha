@@ -77,6 +77,12 @@ pub fn error_kind(error: &SessionError) -> &'static str {
     match error {
         SessionError::TokenServer(_) => "token_server",
         SessionError::InviteRejected => "invite_rejected",
+        SessionError::AccountAlreadyClaimed => "account_already_claimed",
+        SessionError::AccountRequired => "account_required",
+        SessionError::DeviceSecretRejected => "device_secret_rejected",
+        SessionError::InvalidRecoveryCode => "invalid_recovery_code",
+        SessionError::AccountRateLimited => "account_rate_limited",
+        SessionError::AccountUnsupported => "account_unsupported",
         SessionError::Unauthorized => "unauthorized",
         SessionError::RateLimited => "rate_limited",
         SessionError::RoomLocked(_) => "room_locked",
@@ -356,7 +362,7 @@ impl BotEvent {
                 identity: identity.clone(),
             },
             Event::WatchingStopped => Self::WatchingStopped,
-            Event::AdminChanged { active } => Self::AdminChanged { active: *active },
+            Event::AdminChanged { active, .. } => Self::AdminChanged { active: *active },
             Event::AdminRoomCreated(room) => Self::AdminRoomCreated {
                 id: room.id.clone(),
                 title: room.title.clone(),
@@ -386,9 +392,21 @@ impl BotEvent {
             | Event::LocalAvatarChanged { .. }
             | Event::AvatarCached { .. }
             | Event::RoomUnlocked { .. }
+            | Event::AccountReady { .. }
+            | Event::RecoveryCodeRotated { .. }
+            | Event::AccountRecoveryRequired { .. }
             | Event::AdminWebhooks(_)
             | Event::AdminWebhookCreated(_)
             | Event::AdminWebhookDeleted { .. }
+            | Event::AdminUsers(_)
+            | Event::AdminRoomModerators { .. }
+            | Event::AdminRoomModeratorAdded { .. }
+            | Event::AdminRoomModeratorRemoved { .. }
+            | Event::AdminRoomMembers { .. }
+            | Event::AdminRoomMemberAdded { .. }
+            | Event::AdminRoomMemberRemoved { .. }
+            | Event::AdminRecoveryTicketCreated { .. }
+            | Event::AdminUserDevicesUnlinked { .. }
             | Event::WebhookPosted(_) => return None,
             Event::CommandFailed(error) => Self::CommandFailed {
                 error: error.into(),

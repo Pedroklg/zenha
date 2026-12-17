@@ -130,10 +130,13 @@ impl eframe::App for App {
         let had_settings_open = self.state.audio.open;
         let had_settings_confirm = self.state.settings_confirm.is_some();
         let had_admin_dialog = self.state.admin.dialog.is_some();
+        let had_recovery_dialog = self.state.account.code_dialog.is_some();
         let had_update_dialog = self.state.is_update_confirming();
         let had_picker_open = self.state.picker.open;
         let had_room_password = self.state.room_password.is_some();
         let can_save_name = self.state.can_save_name();
+        let has_device_secret = self.state.has_device_secret();
+        let moderation = self.state.admin.scope();
         let name_error = display_name_error(&self.state.name_draft);
         let client_id = self.state.client_id().to_owned();
         let AppState {
@@ -155,6 +158,7 @@ impl eframe::App for App {
             invite_copied,
             picker,
             personal_hook,
+            account,
             admin,
             avatar_version,
             avatar_notice,
@@ -166,7 +170,6 @@ impl eframe::App for App {
             Screen::InRoom(room) => (true, room.muted),
             _ => (false, lobby_voice.muted),
         };
-        let is_admin = admin.active;
         let renderer = &mut self.renderer;
         let preview_renderer = &mut self.preview_renderer;
         let images = &mut self.images;
@@ -182,7 +185,8 @@ impl eframe::App for App {
                 lobby_error.as_deref(),
                 lobby_notice.as_deref(),
                 update_banner.as_ref(),
-                is_admin,
+                &moderation,
+                account,
             ),
             Screen::Connecting { room } => {
                 views::screens::connecting(ui, room_display_title(rooms, room))
@@ -199,7 +203,8 @@ impl eframe::App for App {
                 &audio.participant_volumes,
                 ptt_hint.as_deref(),
                 update_banner.as_ref(),
-                is_admin,
+                &moderation,
+                account,
             ),
         };
         actions.extend(views::settings::show(
@@ -220,7 +225,9 @@ impl eframe::App for App {
                 muted_on_join: *muted_on_join,
                 invite_copied: *invite_copied,
                 can_admin,
+                has_device_secret,
                 personal_hook,
+                account,
                 admin,
                 rooms,
                 avatar_identity: &client_id,
@@ -232,6 +239,10 @@ impl eframe::App for App {
             ui.ctx(),
             &mut admin.dialog,
             rooms,
+        ));
+        actions.extend(views::room::recovery_code_dialog(
+            ui.ctx(),
+            &mut account.code_dialog,
         ));
         actions.extend(views::room::room_password_dialog(ui.ctx(), room_password));
         actions.extend(views::room::update_confirm_dialog(
@@ -261,12 +272,14 @@ impl eframe::App for App {
             || had_picker_open
             || had_room_password
             || had_admin_dialog
+            || had_recovery_dialog
             || had_update_dialog
             || self.state.audio.open
             || self.state.settings_confirm.is_some()
             || self.state.picker.open
             || self.state.room_password.is_some()
             || self.state.admin.dialog.is_some()
+            || self.state.account.code_dialog.is_some()
             || self.state.is_update_confirming()
             || ui.ctx().any_popup_open()
             || egui::Popup::is_any_open(ui.ctx())

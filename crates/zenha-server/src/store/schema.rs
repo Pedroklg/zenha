@@ -1,7 +1,8 @@
 //! SQLite schema and migrations.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
+use super::messages::now_unix_ms;
 use super::{BUSY_TIMEOUT, ChatStoreError};
 
 pub(super) fn init_schema(conn: &Connection) -> Result<(), ChatStoreError> {
@@ -64,9 +65,51 @@ pub(super) fn init_schema(conn: &Connection) -> Result<(), ChatStoreError> {
                 events_json TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_client_reports_client
-                ON client_reports (client_id, id DESC);",
+                ON client_reports (client_id, id DESC);
+            CREATE TABLE IF NOT EXISTS users (
+                user_id TEXT PRIMARY KEY,
+                recovery_hash TEXT,
+                created_at_unix_ms INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_recovery_hash
+                ON users (recovery_hash) WHERE recovery_hash IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS devices (
+                device_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                secret_hash TEXT NOT NULL UNIQUE,
+                created_at_unix_ms INTEGER NOT NULL,
+                last_used_unix_ms INTEGER NOT NULL,
+                last_name TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_devices_user_id
+                ON devices (user_id);
+            CREATE TABLE IF NOT EXISTS recovery_tickets (
+                code_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                expires_at_unix_ms INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_recovery_tickets_user_id
+                ON recovery_tickets (user_id);
+            CREATE TABLE IF NOT EXISTS admins (
+                user_id TEXT PRIMARY KEY
+            );
+            CREATE TABLE IF NOT EXISTS room_moderators (
+                room_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                PRIMARY KEY (room_id, user_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_room_moderators_user
+                ON room_moderators (user_id);
+            CREATE TABLE IF NOT EXISTS room_members (
+                room_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                PRIMARY KEY (room_id, user_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_room_members_user
+                ON room_members (user_id);",
     )?;
     migrate_rooms(conn)?;
+    migrate_known_users(conn)?;
     Ok(())
 }
 
@@ -86,5 +129,22 @@ fn migrate_rooms(conn: &Connection) -> Result<(), ChatStoreError> {
             conn.execute(ddl, [])?;
         }
     }
+    Ok(())
+}
+
+fn migrate_known_users(conn: &Connection) -> Result<(), ChatStoreError> {
+    let now = i64::try_from(now_unix_ms()).unwrap_or(i64::MAX);
+    conn.execute(
+        "INSERT OR IGNORE INTO users (user_id, recovery_hash, created_at_unix_ms)
+         SELECT DISTINCT id, NULL, ?1 FROM (
+             SELECT identity AS id FROM avatars
+             UNION
+             SELECT sender_id AS id FROM chat_messages
+             UNION
+             SELECT client_id AS id FROM client_reports
+         )
+         WHERE id != ''",
+        params![now],
+    )?;
     Ok(())
 }
