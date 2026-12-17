@@ -62,6 +62,7 @@ struct Session {
     move_key: Option<(String, String)>,
     accounts_unsupported: bool,
     account_already_claimed: bool,
+    lobby_registration_tried: bool,
     auto_admin_checked: bool,
 }
 
@@ -103,6 +104,7 @@ pub(crate) async fn run(
         move_key: None,
         accounts_unsupported: false,
         account_already_claimed: false,
+        lobby_registration_tried: false,
         auto_admin_checked: false,
     };
     loop {
