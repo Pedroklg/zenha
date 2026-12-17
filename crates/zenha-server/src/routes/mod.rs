@@ -20,7 +20,7 @@ use std::time::Duration;
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
 use axum::Json;
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
@@ -39,10 +39,10 @@ const MAX_LIVEKIT_WEBHOOK_BODY_BYTES: usize = 256 * 1024;
 
 pub use self::admin::DEFAULT_ADMIN_FAILURE_DELAY;
 #[cfg(test)]
-use self::rate_limit::{ACCOUNT_REGISTER_RATE_LIMIT, AVATAR_RATE_LIMIT};
+use self::rate_limit::{ACCOUNT_REGISTER_RATE_LIMIT, AVATAR_RATE_LIMIT, INVITE_FAILURE_RATE_LIMIT};
 pub use self::rate_limit::{
     AccountRecoverLimiter, AccountRegisterLimiter, AdminLoginLimiter, AvatarRateLimiter,
-    ChatRateLimiter, RoomUnlockLimiter,
+    ChatRateLimiter, InviteLimiter, RoomUnlockLimiter,
 };
 
 pub struct InviteCache {
@@ -118,6 +118,7 @@ pub struct AppState {
     pub avatar_limiter: Arc<AvatarRateLimiter>,
     pub admin_login_limiter: Arc<AdminLoginLimiter>,
     pub unlock_limiter: Arc<RoomUnlockLimiter>,
+    pub invite_limiter: Arc<InviteLimiter>,
     pub account_register_limiter: Arc<AccountRegisterLimiter>,
     pub account_recover_limiter: Arc<AccountRecoverLimiter>,
     pub admin_failure_delay: Duration,
@@ -132,6 +133,7 @@ pub fn router(state: AppState) -> Router {
             "/account/recovery-code",
             post(account::rotate_recovery_code),
         )
+        .route("/account/devices", post(account::devices))
         .route("/token", post(token::issue_token))
         .route("/personal-hook", post(hooks::issue_personal_hook))
         .route("/rooms", get(rooms::list_rooms))
@@ -233,6 +235,15 @@ pub fn router(state: AppState) -> Router {
             post(livekit_webhook::handle_livekit_webhook)
                 .layer(DefaultBodyLimit::max(MAX_LIVEKIT_WEBHOOK_BODY_BYTES)),
         )
+        .layer(axum::middleware::map_response(
+            |mut response: axum::response::Response| async move {
+                response
+                    .headers_mut()
+                    .entry(header::CACHE_CONTROL)
+                    .or_insert(axum::http::HeaderValue::from_static("no-store"));
+                response
+            },
+        ))
         .with_state(state)
 }
 
@@ -352,8 +363,13 @@ impl IntoResponse for ApiError {
     }
 }
 
-async fn health() -> &'static str {
-    "ok"
+async fn health(State(state): State<AppState>) -> Result<&'static str, ApiError> {
+    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+    chat.room_records().await.map_err(|err| {
+        tracing::error!(%err, "health check database read failed");
+        ApiError::ChatUnavailable
+    })?;
+    Ok("ok")
 }
 
 struct RoomClaims {
@@ -484,6 +500,16 @@ async fn authenticate_moderation(
             role: ModerationRole::GlobalAdmin,
         });
     };
+    let device_user = match claims.attributes.get(crate::token::ADMIN_DEVICE_ATTR) {
+        Some(hash) => chat.lookup_device_user(hash.clone()).await.map_err(|err| {
+            tracing::error!(%err, "moderator device lookup failed");
+            ApiError::ChatStoreFailure
+        })?,
+        None => None,
+    };
+    if device_user.as_ref() != Some(&claims.sub) {
+        return Err(ApiError::InvalidToken);
+    }
     let roles = chat
         .get_user_roles(claims.sub.clone())
         .await
@@ -540,7 +566,9 @@ async fn room_records(state: &AppState) -> Result<Vec<RoomRecord>, ApiError> {
     }
 }
 
-async fn verify_invite(state: &AppState, provided: &str) -> Result<bool, ApiError> {
+/// Only failures count, and a known-good code skips the limit, so one wrong
+/// client does not lock out others behind the same IP.
+async fn verify_invite(state: &AppState, limit_key: &str, provided: &str) -> Result<(), ApiError> {
     let runtime_hash = if let Some(chat) = &state.chat {
         chat.get_invite_code_hash().await.map_err(|err| {
             tracing::error!(%err, "reading runtime invite hash failed");
@@ -551,19 +579,34 @@ async fn verify_invite(state: &AppState, provided: &str) -> Result<bool, ApiErro
     };
 
     let Some(current_hash) = runtime_hash.or_else(|| state.config.invite_code_hash.clone()) else {
-        return Ok(invite_matches(&state.config.invite_code, provided));
+        if invite_matches(&state.config.invite_code, provided) {
+            return Ok(());
+        }
+        return Err(invite_failure(state, limit_key));
     };
 
     let mac = state.invite_cache.compute_mac(provided);
     if state.invite_cache.matches(&current_hash, &mac) {
-        return Ok(true);
+        return Ok(());
+    }
+    if !state.invite_limiter.is_allowed(&[limit_key.to_owned()]) {
+        return Err(ApiError::RateLimited);
     }
 
-    let valid = verify_password_hash(current_hash.clone(), provided.to_owned()).await;
-    if valid {
-        state.invite_cache.store(current_hash, mac);
+    if !verify_password_hash(current_hash.clone(), provided.to_owned()).await {
+        return Err(invite_failure(state, limit_key));
     }
-    Ok(valid)
+    state.invite_cache.store(current_hash, mac);
+    Ok(())
+}
+
+fn invite_failure(state: &AppState, limit_key: &str) -> ApiError {
+    let keys = [limit_key.to_owned()];
+    if !state.invite_limiter.is_allowed(&keys) {
+        return ApiError::RateLimited;
+    }
+    state.invite_limiter.record(&keys);
+    ApiError::Unauthorized
 }
 
 async fn verify_password_hash(hash: String, candidate: String) -> bool {
@@ -638,6 +681,48 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
     }
 
+    #[tokio::test]
+    async fn health_fails_without_database() {
+        let state = super::test_support::state_with(
+            super::test_support::test_config(),
+            super::test_support::default_fake_dir(),
+            None,
+            std::time::Duration::ZERO,
+        );
+        let request = Request::builder()
+            .uri("/health")
+            .body(Body::empty())
+            .unwrap();
+        let response = super::router(state).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn repeated_wrong_invites_are_limited_per_ip_but_known_code_still_works() {
+        let mut config = super::test_support::test_config();
+        config.invite_code_hash = Some(crate::config::hash_secret("convite-2026").unwrap());
+        let state = super::test_support::state_with(
+            config,
+            super::test_support::default_fake_dir(),
+            None,
+            std::time::Duration::ZERO,
+        );
+        let check = |ip: &'static str, code: &'static str| super::verify_invite(&state, ip, code);
+        assert!(check("ip:a", "convite-2026").await.is_ok());
+        state
+            .invite_limiter
+            .record(&vec!["ip:a".to_owned(); super::INVITE_FAILURE_RATE_LIMIT]);
+        assert!(matches!(
+            check("ip:a", "errado").await,
+            Err(ApiError::RateLimited)
+        ));
+        assert!(matches!(
+            check("ip:b", "errado").await,
+            Err(ApiError::Unauthorized)
+        ));
+        assert!(check("ip:a", "convite-2026").await.is_ok());
+    }
+
     #[test]
     fn invite_comparison() {
         assert!(invite_matches("abc", "abc"));
@@ -663,47 +748,47 @@ mod tests {
             std::time::Duration::ZERO,
         );
 
-        assert!(!super::verify_invite(&state, "wrong").await.unwrap());
+        assert!(super::verify_invite(&state, "ip:t", "wrong").await.is_err());
         assert_eq!(state.invite_cache.hits(), 0);
 
         // First valid check verifies Argon2 and populates the cache.
         assert!(
-            super::verify_invite(&state, "invite-one-2026")
+            super::verify_invite(&state, "ip:t", "invite-one-2026")
                 .await
-                .unwrap()
+                .is_ok()
         );
         assert_eq!(state.invite_cache.hits(), 0);
 
         // Second valid check hits the cache without running Argon2.
         assert!(
-            super::verify_invite(&state, "invite-one-2026")
+            super::verify_invite(&state, "ip:t", "invite-one-2026")
                 .await
-                .unwrap()
+                .is_ok()
         );
         assert_eq!(state.invite_cache.hits(), 1);
 
         // Wrong invite still fails when cache is populated.
-        assert!(!super::verify_invite(&state, "wrong").await.unwrap());
+        assert!(super::verify_invite(&state, "ip:t", "wrong").await.is_err());
         assert_eq!(state.invite_cache.hits(), 1);
 
         // Rotating runtime hash invalidates the old invite even before clear, and clear drops it.
         store.set_invite_code_hash(hash2).await.unwrap();
         state.invite_cache.clear();
         assert!(
-            !super::verify_invite(&state, "invite-one-2026")
+            super::verify_invite(&state, "ip:t", "invite-one-2026")
                 .await
-                .unwrap()
+                .is_err()
         );
         assert!(
-            super::verify_invite(&state, "invite-two-2026")
+            super::verify_invite(&state, "ip:t", "invite-two-2026")
                 .await
-                .unwrap()
+                .is_ok()
         );
         assert_eq!(state.invite_cache.hits(), 1);
         assert!(
-            super::verify_invite(&state, "invite-two-2026")
+            super::verify_invite(&state, "ip:t", "invite-two-2026")
                 .await
-                .unwrap()
+                .is_ok()
         );
         assert_eq!(state.invite_cache.hits(), 2);
     }

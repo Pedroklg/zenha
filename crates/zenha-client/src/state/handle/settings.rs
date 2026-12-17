@@ -24,6 +24,10 @@ impl AppState {
     }
 
     pub(super) fn close_settings(&mut self) -> Vec<UiCommand> {
+        self.account.revealed = false;
+        self.account.reveal_pending = false;
+        self.account.confirm_unlink = None;
+        self.account.devices = None;
         self.audio.open = false;
         self.audio.devices_refreshing = false;
         self.settings_confirm = None;

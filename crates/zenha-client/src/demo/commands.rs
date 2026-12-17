@@ -161,6 +161,9 @@ impl DemoSession {
             }
             UiCommand::Admin(action) => self.handle_admin(action),
             UiCommand::RecoverAccount { code } => self.handle_recover_account(&code),
+            UiCommand::ManageDevices { cached, unlink } => {
+                self.handle_manage_devices(cached.is_some(), unlink.is_some());
+            }
             UiCommand::RotateRecoveryCode => self.handle_rotate_recovery_code(),
         }
     }
@@ -213,6 +216,27 @@ impl DemoSession {
                 },
             );
         }
+    }
+
+    fn handle_manage_devices(&mut self, has_code: bool, unlink: bool) {
+        let device = |id: &str, current| zenha_protocol::LinkedDevice {
+            id: id.to_owned(),
+            current,
+            last_name: "Você".to_owned(),
+            last_used_unix_ms: 1_766_000_000_000,
+        };
+        let mut devices = vec![device("a1b2c3", true)];
+        if !unlink {
+            devices.push(device("d4e5f6", false));
+        }
+        self.schedule(
+            Duration::ZERO,
+            UiEvent::DevicesUpdated {
+                devices,
+                code_valid: has_code && !unlink,
+                new_code: unlink.then(|| RecoveryCode("NEW00-ZENHA-23456-789AB".to_owned())),
+            },
+        );
     }
 
     fn handle_rotate_recovery_code(&mut self) {

@@ -9,7 +9,7 @@ use super::room_lock::SecretText;
 use super::{AppState, CredentialOp, Screen, SettingsConfirm};
 use crate::ui_model::UiCommand;
 
-/// One-time modal showing a newly generated recovery code; never persisted anywhere.
+/// Modal for a newly issued recovery code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryCodeDialog {
     pub code: SecretText,
@@ -26,18 +26,18 @@ pub struct AccountState {
     pub busy: bool,
     pub error: Option<String>,
     pub notice: Option<String>,
+    pub devices: Option<Vec<zenha_protocol::LinkedDevice>>,
+    pub cached_code: Option<SecretText>,
+    pub revealed: bool,
+    pub reveal_pending: bool,
+    pub confirm_unlink: Option<String>,
+    pub pending_save_code: bool,
     pub code_dialog: Option<RecoveryCodeDialog>,
 }
 
 impl AccountState {
     pub(super) fn reset_session(&mut self) {
-        self.user_id = None;
-        self.recovery_prompt = None;
-        self.recovery_input.clear();
-        self.busy = false;
-        self.error = None;
-        self.notice = None;
-        self.code_dialog = None;
+        *self = Self::default();
     }
 }
 
@@ -112,12 +112,17 @@ impl AppState {
                     secret: device_secret,
                 });
         }
+        self.personal_hook.reset();
+        self.pending_personal_hook_fetch = None;
+        self.account.reset_session();
         self.account.user_id = Some(user_id);
         self.account.recovery_prompt = None;
         self.account.recovery_input.clear();
         self.account.busy = false;
         self.account.error = None;
         self.account.notice = None;
+        self.account.cached_code = Some(SecretText(recovery_code.clone()));
+        self.account.pending_save_code = true;
         self.account.code_dialog = Some(RecoveryCodeDialog {
             code: SecretText(recovery_code),
             copied: false,
@@ -126,7 +131,66 @@ impl AppState {
         });
     }
 
+    pub(super) fn manage_devices(
+        &mut self,
+        reveal: bool,
+        unlink: Option<String>,
+    ) -> Vec<UiCommand> {
+        if self.account.busy
+            || !self.has_device_secret()
+            || matches!(self.screen, Screen::Onboarding)
+        {
+            return Vec::new();
+        }
+        let a = &mut self.account;
+        a.busy = true;
+        a.revealed = false;
+        a.error = None;
+        a.notice = None;
+        a.reveal_pending = reveal;
+        a.confirm_unlink = None;
+        vec![UiCommand::ManageDevices {
+            cached: a
+                .cached_code
+                .as_ref()
+                .map(|c| zenha_core::RecoveryCode(c.0.clone())),
+            unlink,
+        }]
+    }
+
+    pub(super) fn devices_updated(
+        &mut self,
+        devices: Vec<zenha_protocol::LinkedDevice>,
+        valid: bool,
+        new_code: Option<zenha_core::RecoveryCode>,
+    ) {
+        if matches!(self.screen, Screen::Onboarding) {
+            return;
+        }
+        let a = &mut self.account;
+        a.busy = false;
+        a.devices = Some(devices);
+        a.revealed = valid && a.reveal_pending && self.audio.open && a.cached_code.is_some();
+        if a.reveal_pending && !valid {
+            a.cached_code = None;
+            a.notice = Some(
+                "Código indisponível neste PC. Gere um novo código para substituir o anterior."
+                    .into(),
+            );
+        }
+        a.reveal_pending = false;
+        if let Some(code) = new_code {
+            self.on_recovery_code_rotated(code.0);
+        }
+    }
+
     pub(super) fn on_recovery_code_rotated(&mut self, recovery_code: String) {
+        if matches!(self.screen, Screen::Onboarding) {
+            return;
+        }
+        self.account.revealed = false;
+        self.account.cached_code = Some(SecretText(recovery_code.clone()));
+        self.account.pending_save_code = true;
         self.account.busy = false;
         self.account.error = None;
         self.account.notice = None;
@@ -143,6 +207,9 @@ impl AppState {
             return;
         }
         self.account.busy = false;
+        self.account.cached_code = None;
+        self.account.devices = None;
+        self.account.revealed = false;
         self.account.recovery_prompt = Some(reason);
     }
 
@@ -150,6 +217,14 @@ impl AppState {
         self.account.busy = false;
         self.account.error = Some(message);
         self.account.notice = None;
+    }
+
+    /// Network failures arrive as generic errors; without this the account controls stay disabled.
+    pub(super) fn release_account_request(&mut self, message: &str) {
+        if self.account.busy {
+            self.account.reveal_pending = false;
+            self.on_account_failed(message.to_owned());
+        }
     }
 
     pub(super) fn submit_recovery_code(&mut self) -> Vec<UiCommand> {
@@ -385,5 +460,89 @@ mod tests {
         let dialog = state.account.code_dialog.as_ref().expect("rotated dialog");
         assert!(dialog.rotated);
         assert_eq!(dialog.code.0, "99999-88888-77777-66666");
+    }
+
+    fn linked_state() -> AppState {
+        let mut state = lobby_state();
+        state.load_device_secret_with(|_| Some("secret".into()));
+        state.account.cached_code = Some(SecretText("ABCD2-EFGH3-JKMN4-PQRST".into()));
+        state.handle_action(UserAction::OpenSettings);
+        state
+    }
+
+    fn updated(code_valid: bool, new_code: Option<&str>) -> UiEvent {
+        UiEvent::DevicesUpdated {
+            devices: Vec::new(),
+            code_valid,
+            new_code: new_code.map(|code| RecoveryCode(code.into())),
+        }
+    }
+
+    const REVEAL: UserAction = UserAction::ManageDevices {
+        reveal: true,
+        unlink: None,
+    };
+
+    #[test]
+    fn saved_code_is_shown_only_while_the_server_accepts_it() {
+        let mut state = linked_state();
+        assert_eq!(
+            state.handle_action(REVEAL),
+            vec![UiCommand::ManageDevices {
+                cached: Some(RecoveryCode("ABCD2-EFGH3-JKMN4-PQRST".into())),
+                unlink: None,
+            }]
+        );
+        assert!(!state.account.revealed);
+        state.apply_event(updated(true, None));
+        assert!(state.account.revealed);
+        state.handle_action(UserAction::CloseSettings);
+        assert!(!state.account.revealed);
+
+        state.handle_action(UserAction::OpenSettings);
+        state.handle_action(REVEAL);
+        state.apply_event(updated(false, None));
+        assert!(!state.account.revealed);
+        assert!(state.account.cached_code.is_none());
+        assert!(state.account.notice.is_some());
+    }
+
+    #[test]
+    fn unlinking_replaces_the_saved_code() {
+        let mut state = linked_state();
+        state.handle_action(UserAction::ManageDevices {
+            reveal: false,
+            unlink: Some("outro".into()),
+        });
+        state.apply_event(updated(false, Some("99999-88888-77777-66666")));
+        assert!(state.account.pending_save_code);
+        assert_eq!(
+            state
+                .account
+                .cached_code
+                .as_ref()
+                .map(|code| code.0.as_str()),
+            Some("99999-88888-77777-66666")
+        );
+        assert!(state.account.code_dialog.is_some());
+    }
+
+    #[test]
+    fn network_failure_releases_the_account_controls() {
+        for event in [
+            UiEvent::RoomsFailed {
+                message: "sem rede".into(),
+            },
+            UiEvent::CommandFailed {
+                message: "sem rede".into(),
+            },
+        ] {
+            let mut state = linked_state();
+            state.handle_action(REVEAL);
+            assert!(state.account.busy);
+            state.apply_event(event);
+            assert!(!state.account.busy);
+            assert_eq!(state.account.error.as_deref(), Some("sem rede"));
+        }
     }
 }

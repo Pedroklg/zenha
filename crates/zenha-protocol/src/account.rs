@@ -205,6 +205,26 @@ pub fn format_recovery_code(canonical: &str) -> Option<String> {
     Some(out)
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct DevicesRequest {
+    pub device_secret: String,
+    pub cached_code: Option<String>,
+    pub unlink: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedDevice {
+    pub id: String,
+    pub current: bool,
+    pub last_name: String,
+    pub last_used_unix_ms: u64,
+}
+#[derive(Serialize, Deserialize)]
+pub struct DevicesResponse {
+    pub devices: Vec<LinkedDevice>,
+    pub code_valid: bool,
+    pub new_code: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

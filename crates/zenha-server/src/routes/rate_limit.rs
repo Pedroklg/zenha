@@ -12,6 +12,8 @@ pub(super) const ACCOUNT_REGISTER_RATE_LIMIT: usize = 10;
 const ACCOUNT_REGISTER_WINDOW: Duration = Duration::from_secs(60);
 const ADMIN_LOGIN_RATE_LIMIT: usize = 5;
 const ADMIN_LOGIN_WINDOW: Duration = Duration::from_secs(60);
+pub(super) const INVITE_FAILURE_RATE_LIMIT: usize = 20;
+const INVITE_FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT_PRUNE_THRESHOLD: usize = 1024;
 
 struct SlidingWindowLimiter {
@@ -144,6 +146,27 @@ impl AccountRegisterLimiter {
 
     fn check_at(&self, key: &str, now: Instant) -> bool {
         self.0.check_and_record_at(key, now)
+    }
+}
+
+pub struct InviteLimiter(SlidingWindowLimiter);
+
+impl Default for InviteLimiter {
+    fn default() -> Self {
+        Self(SlidingWindowLimiter::new(
+            INVITE_FAILURE_RATE_LIMIT,
+            INVITE_FAILURE_WINDOW,
+        ))
+    }
+}
+
+impl InviteLimiter {
+    pub(super) fn is_allowed(&self, keys: &[String]) -> bool {
+        self.0.is_allowed_at(keys, Instant::now())
+    }
+
+    pub(super) fn record(&self, keys: &[String]) {
+        self.0.record_at(keys, Instant::now());
     }
 }
 

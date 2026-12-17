@@ -75,11 +75,8 @@ pub fn write_password(service: &str, user: &str, password: &str) -> Result<(), S
 /// Missing entries (`ERROR_NOT_FOUND`) are treated as success.
 pub fn delete_password(service: &str, user: &str) -> Result<(), String> {
     let primary = primary_target(service, user);
-    let deleted_primary = delete_target(&primary)?;
-    if !deleted_primary {
-        let fallback = fallback_target(service, user);
-        let _ = delete_target(&fallback)?;
-    }
+    delete_target(&primary)?;
+    delete_target(&fallback_target(service, user))?;
     Ok(())
 }
 

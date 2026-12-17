@@ -182,7 +182,7 @@ pub fn admin_dialog(
                         ui,
                         "Desvincular PCs",
                         &format!(
-                            "Desvincular todos os PCs de \"{name}\"? A pessoa precisará do código de recuperação para entrar novamente."
+                            "Desvincular todos os PCs de \"{name}\"? O código de recuperação dela também deixa de valer. Depois, gere um código de acesso para ela entrar de novo."
                         ),
                         "Desvincular",
                         &mut actions,

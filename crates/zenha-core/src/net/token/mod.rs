@@ -45,6 +45,12 @@ pub trait TokenClient: Send + Sync + 'static {
         &self,
         request: RecoverAccountRequest,
     ) -> Result<AccountResponse, SessionError>;
+    async fn manage_devices(
+        &self,
+        _request: zenha_protocol::DevicesRequest,
+    ) -> Result<zenha_protocol::DevicesResponse, SessionError> {
+        Err(SessionError::AccountUnsupported)
+    }
     async fn rotate_recovery_code(
         &self,
         request: RotateRecoveryCodeRequest,
@@ -193,8 +199,14 @@ pub struct HttpTokenClient {
 
 impl HttpTokenClient {
     pub fn new(token_server_url: &str) -> Result<Self, SessionError> {
+        if !crate::secure_server_url(token_server_url) {
+            return Err(SessionError::InvalidInput(
+                "Use HTTPS para servidores remotos.".into(),
+            ));
+        }
         super::install_crypto_provider();
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|err| SessionError::Internal(err.to_string()))?;
@@ -229,6 +241,17 @@ impl TokenClient for HttpTokenClient {
         .await
     }
 
+    async fn manage_devices(
+        &self,
+        request: zenha_protocol::DevicesRequest,
+    ) -> Result<zenha_protocol::DevicesResponse, SessionError> {
+        errors::send_account_request(
+            self.http.post(self.url("/account/devices")).json(&request),
+            rotate_recovery_code_error,
+        )
+        .await
+    }
+
     async fn rotate_recovery_code(
         &self,
         request: RotateRecoveryCodeRequest,
@@ -257,10 +280,18 @@ impl TokenClient for HttpTokenClient {
                 &request.room,
             ));
         }
-        response
+        let token = response
             .json::<TokenResponse>()
             .await
-            .map_err(|err| transport_error(&err))
+            .map_err(|err| transport_error(&err))?;
+        if self.base_url.to_ascii_lowercase().starts_with("https://")
+            && !token.livekit_url.starts_with("wss://")
+        {
+            return Err(SessionError::InvalidInput(
+                "O servidor de voz precisa usar WSS.".into(),
+            ));
+        }
+        Ok(token)
     }
 
     async fn fetch_rooms(

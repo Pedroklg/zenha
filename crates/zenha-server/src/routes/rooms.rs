@@ -16,7 +16,7 @@ use crate::directory::Occupant;
 use crate::room_access::{key_matches, lock_owners, room_key};
 use crate::store::RoomRecord;
 
-use super::admin::{OptionalPeerIp, resolved_client_ip};
+use super::admin::{OptionalPeerIp, ip_rate_limit_key, resolved_client_ip};
 use super::{
     ApiError, AppState, authenticate_device_secret, authenticate_moderation, room_records,
     verify_invite, verify_password_hash,
@@ -76,15 +76,14 @@ async fn fetch_rooms_occupants(
 
 pub(super) async fn list_rooms(
     State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
     headers: HeaderMap,
 ) -> Result<Json<RoomsResponse>, ApiError> {
     let provided = headers
         .get(INVITE_HEADER)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    if !verify_invite(&state, provided).await? {
-        return Err(ApiError::Unauthorized);
-    }
+    verify_invite(&state, &ip_rate_limit_key(peer_ip, &headers), provided).await?;
     let moderator = match authenticate_moderation(&state, &headers).await {
         Ok(actor) => Some(actor),
         Err(ApiError::ChatStoreFailure) => return Err(ApiError::ChatStoreFailure),
@@ -199,9 +198,12 @@ pub(super) async fn unlock_room(
 ) -> Result<Json<UnlockRoomResponse>, ApiError> {
     let request: UnlockRoomRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
-    if !verify_invite(&state, &request.invite_code).await? {
-        return Err(ApiError::Unauthorized);
-    }
+    verify_invite(
+        &state,
+        &ip_rate_limit_key(peer_ip, &headers),
+        &request.invite_code,
+    )
+    .await?;
     validate_room_name(&room).map_err(|_| ApiError::Invalid("invalid room name"))?;
     let device_secret = request.device_secret.as_deref().or_else(|| {
         headers
@@ -210,6 +212,7 @@ pub(super) async fn unlock_room(
     });
     let user_id = match device_secret {
         Some(secret) => Some(authenticate_device_secret(&state, secret, None).await?),
+        None if state.config.require_account => return Err(ApiError::AccountRequired),
         None => None,
     };
 

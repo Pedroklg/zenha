@@ -243,6 +243,9 @@ impl App {
 
     fn configure_session(&mut self) {
         if !self.is_demo {
+            self.state.account.cached_code =
+                crate::platform::credentials::load_recovery_code(self.state.form.server_url.trim())
+                    .map(crate::state::SecretText);
             self.state
                 .load_device_secret_with(crate::platform::credentials::load_device_secret);
         }
