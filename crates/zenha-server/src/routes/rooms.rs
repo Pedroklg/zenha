@@ -17,7 +17,9 @@ use crate::room_access::{key_matches, lock_owners, room_key};
 use crate::store::RoomRecord;
 
 use super::admin::{OptionalPeerIp, resolved_client_ip};
-use super::{ApiError, AppState, room_records, verify_invite, verify_password_hash};
+use super::{
+    ApiError, AppState, authenticate_admin, room_records, verify_invite, verify_password_hash,
+};
 
 pub(super) const INVITE_HEADER: &str = "x-invite-code";
 
@@ -82,6 +84,7 @@ pub(super) async fn list_rooms(
     if !verify_invite(&state, provided).await? {
         return Err(ApiError::Unauthorized);
     }
+    let is_admin = authenticate_admin(&state.config, &headers).is_ok();
 
     let keys: HashMap<String, String> = headers
         .get(ROOM_KEYS_HEADER)
@@ -104,10 +107,10 @@ pub(super) async fn list_rooms(
                     .is_some_and(|key| key_matches(secret, owner, hash, key))
             });
         let participant_count = occupants.len();
-        let (participants, voice) = if locked && !unlocked {
-            (Vec::new(), Vec::new())
+        let (participants, voice, identities) = if locked && !unlocked && !is_admin {
+            (Vec::new(), Vec::new(), Vec::new())
         } else {
-            occupant_lists(occupants)
+            occupant_lists(occupants, is_admin)
         };
         rooms.push(RoomSummary {
             name: record.id.clone(),
@@ -118,22 +121,36 @@ pub(super) async fn list_rooms(
             unlocked,
             parent: record.parent.clone(),
             voice,
+            identities,
         });
     }
     Ok(Json(RoomsResponse { rooms }))
 }
 
-/// Names and their voice state; the state list stays empty when nobody has anything off.
-fn occupant_lists(occupants: Vec<Occupant>) -> (Vec<String>, Vec<VoiceState>) {
-    let (names, voice): (Vec<String>, Vec<VoiceState>) = occupants
-        .into_iter()
-        .map(|occupant| (occupant.name, occupant.voice))
-        .unzip();
-    if voice.iter().all(|state| *state == VoiceState::default()) {
-        (names, Vec::new())
+/// Names, voice state and (when `include_identities`) participant identities in the same order.
+/// The voice list stays empty when nobody has anything off.
+fn occupant_lists(
+    occupants: Vec<Occupant>,
+    include_identities: bool,
+) -> (Vec<String>, Vec<VoiceState>, Vec<String>) {
+    let mut names = Vec::with_capacity(occupants.len());
+    let mut voice = Vec::with_capacity(occupants.len());
+    let mut identities = if include_identities {
+        Vec::with_capacity(occupants.len())
     } else {
-        (names, voice)
+        Vec::new()
+    };
+    for occupant in occupants {
+        names.push(occupant.name);
+        voice.push(occupant.voice);
+        if include_identities {
+            identities.push(occupant.identity);
+        }
     }
+    if voice.iter().all(|state| *state == VoiceState::default()) {
+        voice.clear();
+    }
+    (names, voice, identities)
 }
 
 pub(super) async fn unlock_room(
@@ -407,5 +424,113 @@ mod tests {
         assert!(!rooms[0].unlocked);
         let fresh = unlock(&app, "geral", "senha-nova").await.room_key;
         assert_ne!(fresh, key);
+    }
+
+    async fn rooms_with_auth(app: &Router, auth: Option<&str>) -> (StatusCode, Vec<u8>) {
+        let mut request = rooms_request(Some(INVITE));
+        if let Some(auth) = auth {
+            request
+                .headers_mut()
+                .insert(axum::http::header::AUTHORIZATION, auth.parse().unwrap());
+        }
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        (status, body_bytes(response).await)
+    }
+
+    #[tokio::test]
+    async fn rooms_include_identities_and_locked_occupants_only_for_valid_admin_token() {
+        let config = super::super::test_support::test_admin_config();
+        let store = seeded_store(&config.rooms);
+        let vip_hash = crate::config::hash_secret("senha-vip").unwrap();
+        store
+            .update_room(
+                "jogos".to_owned(),
+                RoomUpdate {
+                    password_hash: Some(Some(vip_hash)),
+                    ..RoomUpdate::default()
+                },
+            )
+            .await
+            .unwrap();
+        let deafened = VoiceState {
+            muted: true,
+            deafened: true,
+        };
+        let dir = Arc::new(
+            FakeDirectory::default()
+                .with_named_participants("geral", &[("id-ana", "Ana"), ("id-bia", "Bia")])
+                .with_named_participants("jogos", &[("id-duda", "Duda")])
+                .with_voice("jogos", "id-duda", deafened),
+        );
+        let admin_jwt = crate::token::mint_admin(&config, "admin-client").unwrap().0;
+        let room_jwt = super::super::test_support::mint_room_jwt("id-ana", "Ana", "geral", true);
+        let app = router(state_with(
+            config,
+            dir.clone(),
+            Some(store.clone()),
+            Duration::ZERO,
+        ));
+
+        // 1. Without token: no identities, locked room hides participants/voice/identities.
+        let (status, bytes) = rooms_with_auth(&app, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let raw_json = std::str::from_utf8(&bytes).unwrap();
+        assert!(!raw_json.contains("identities"));
+        let parsed: RoomsResponse = serde_json::from_slice(&bytes).unwrap();
+        let geral = parsed.rooms.iter().find(|r| r.name == "geral").unwrap();
+        assert_eq!(geral.participants, vec!["Ana", "Bia"]);
+        assert!(geral.identities.is_empty());
+        let jogos = parsed.rooms.iter().find(|r| r.name == "jogos").unwrap();
+        assert!(jogos.locked && !jogos.unlocked);
+        assert_eq!(jogos.participant_count, 1);
+        assert!(jogos.participants.is_empty());
+        assert!(jogos.voice.is_empty());
+        assert!(jogos.identities.is_empty());
+
+        // 2. With regular room token or invalid token: still 200 OK, no identities, locked stays hidden.
+        for auth in [
+            format!("Bearer {room_jwt}"),
+            "Bearer invalid-token".to_owned(),
+        ] {
+            let (status, bytes) = rooms_with_auth(&app, Some(&auth)).await;
+            assert_eq!(status, StatusCode::OK, "{auth}");
+            let parsed: RoomsResponse = serde_json::from_slice(&bytes).unwrap();
+            let geral = parsed.rooms.iter().find(|r| r.name == "geral").unwrap();
+            assert!(geral.identities.is_empty());
+            let jogos = parsed.rooms.iter().find(|r| r.name == "jogos").unwrap();
+            assert!(jogos.participants.is_empty());
+            assert!(jogos.identities.is_empty());
+        }
+
+        // 3. With valid admin token: identities match participants order, locked room exposes occupants.
+        let admin_auth = format!("Bearer {admin_jwt}");
+        let (status, bytes) = rooms_with_auth(&app, Some(&admin_auth)).await;
+        assert_eq!(status, StatusCode::OK);
+        let parsed: RoomsResponse = serde_json::from_slice(&bytes).unwrap();
+        let geral = parsed.rooms.iter().find(|r| r.name == "geral").unwrap();
+        assert_eq!(geral.participants, vec!["Ana", "Bia"]);
+        assert_eq!(geral.identities, vec!["id-ana", "id-bia"]);
+        let jogos = parsed.rooms.iter().find(|r| r.name == "jogos").unwrap();
+        assert!(jogos.locked && !jogos.unlocked);
+        assert_eq!(jogos.participants, vec!["Duda"]);
+        assert_eq!(jogos.voice, vec![deafened]);
+        assert_eq!(jogos.identities, vec!["id-duda"]);
+
+        // 4. Even an admin-shaped JWT is ignored when admin_code_hash is unset on the server.
+        let unconfigured_app = router(state_with(test_config(), dir, Some(store), Duration::ZERO));
+        let (status, bytes) = rooms_with_auth(&unconfigured_app, Some(&admin_auth)).await;
+        assert_eq!(status, StatusCode::OK);
+        let parsed: RoomsResponse = serde_json::from_slice(&bytes).unwrap();
+        assert!(parsed.rooms.iter().all(|r| r.identities.is_empty()));
+        assert!(
+            parsed
+                .rooms
+                .iter()
+                .find(|r| r.name == "jogos")
+                .unwrap()
+                .participants
+                .is_empty()
+        );
     }
 }

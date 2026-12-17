@@ -100,6 +100,10 @@ pub struct RoomSummary {
     /// Empty when nobody has either off, and from servers older than 0.1.20.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub voice: Vec<VoiceState>,
+    /// Participant identities matching `participants`, same order.
+    /// Populated only for authenticated admins; empty for regular users and older servers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identities: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +125,13 @@ pub fn parse_deafened_attribute(raw: &str) -> bool {
 impl RoomSummary {
     pub fn voice_of(&self, index: usize) -> VoiceState {
         self.voice.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn identity_of(&self, index: usize) -> Option<&str> {
+        self.identities
+            .get(index)
+            .map(String::as_str)
+            .filter(|id| !id.is_empty())
     }
 
     pub fn occupant_count(&self) -> usize {
@@ -683,6 +694,46 @@ mod tests {
         assert!(parse_deafened_attribute(deafened_attribute(true)));
         assert!(!parse_deafened_attribute(deafened_attribute(false)));
         assert!(!parse_deafened_attribute(""));
+    }
+
+    #[test]
+    fn room_summary_identities_round_trip_and_stay_backward_compatible() {
+        let legacy = r#"{"name":"geral","participants":["ana"]}"#;
+        let parsed_legacy: RoomSummary = serde_json::from_str(legacy).unwrap();
+        assert!(parsed_legacy.identities.is_empty());
+        assert!(
+            !serde_json::to_string(&parsed_legacy)
+                .unwrap()
+                .contains("identities")
+        );
+
+        let with_ids = RoomSummary {
+            name: "geral".to_owned(),
+            participants: vec!["Ana".to_owned(), "Bia".to_owned()],
+            identities: vec!["id-ana".to_owned(), "id-bia".to_owned()],
+            ..RoomSummary::default()
+        };
+        let json = serde_json::to_string(&with_ids).unwrap();
+        assert!(json.contains(r#""identities":["id-ana","id-bia"]"#));
+        assert_eq!(
+            serde_json::from_str::<RoomSummary>(&json).unwrap(),
+            with_ids
+        );
+        assert_eq!(with_ids.identity_of(0), Some("id-ana"));
+        assert_eq!(with_ids.identity_of(1), Some("id-bia"));
+        assert_eq!(with_ids.identity_of(2), None);
+
+        let without_ids = RoomSummary {
+            identities: Vec::new(),
+            ..with_ids
+        };
+        let plain_json = serde_json::to_string(&without_ids).unwrap();
+        assert!(!plain_json.contains("identities"));
+        assert_eq!(
+            serde_json::from_str::<RoomSummary>(&plain_json).unwrap(),
+            without_ids
+        );
+        assert_eq!(without_ids.identity_of(0), None);
     }
 
     #[test]
