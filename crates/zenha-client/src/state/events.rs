@@ -7,7 +7,9 @@ use crate::ui_model::{UiCommand, UiEvent};
 
 use super::admin::upsert_admin_room;
 use super::room::{RoomEventOutcome, apply_room_event};
-use super::{AdminDialog, AppState, CredentialOp, MicLevelView, Screen, room_display_title};
+use super::{
+    AdminDialog, AdminTab, AppState, CredentialOp, MicLevelView, Screen, room_display_title,
+};
 
 impl AppState {
     pub fn apply_event(&mut self, event: UiEvent) {
@@ -96,15 +98,38 @@ impl AppState {
                 self.pending_move_notice = None;
                 self.leave_to_lobby();
             }
-            UiEvent::AdminChanged { active } => {
+            UiEvent::AccountReady {
+                user_id,
+                device_secret,
+                recovery_code,
+            } => self.on_account_ready(user_id, device_secret.0, recovery_code.0),
+            UiEvent::RecoveryCodeRotated { recovery_code } => {
+                self.on_recovery_code_rotated(recovery_code.0);
+            }
+            UiEvent::AccountRecoveryRequired { reason } => {
+                self.on_account_recovery_required(reason);
+            }
+            UiEvent::AccountFailed { message } => self.on_account_failed(message),
+            UiEvent::AdminChanged {
+                active,
+                is_admin,
+                moderated_rooms,
+            } => {
                 if active {
                     self.admin.active = true;
+                    self.admin.is_global_admin = is_admin;
+                    self.admin.moderated_rooms = moderated_rooms;
                     self.admin.logging_in = false;
                     self.admin.error = None;
-                    if self.audio.open
-                        && let Some(command) = self.request_webhooks()
-                    {
-                        self.pending_commands.push(command);
+                    if self.audio.open && is_admin {
+                        if let Some(command) = self.request_webhooks() {
+                            self.pending_commands.push(command);
+                        }
+                        if self.admin.tab == AdminTab::People
+                            && let Some(command) = self.request_admin_users(false)
+                        {
+                            self.pending_commands.push(command);
+                        }
                     }
                 } else {
                     self.admin.reset();
@@ -145,6 +170,25 @@ impl AppState {
             UiEvent::AdminWebhooks(webhooks) => self.on_webhooks_listed(webhooks),
             UiEvent::AdminWebhookCreated(created) => self.on_webhook_created(created),
             UiEvent::AdminWebhookDeleted { id } => self.on_webhook_deleted(&id),
+            UiEvent::AdminUsers(users) => self.on_admin_users_listed(users),
+            UiEvent::AdminRoomModeratorAdded { room, user_id } => {
+                self.on_admin_room_moderator_changed(&room, &user_id, true);
+            }
+            UiEvent::AdminRoomModeratorRemoved { room, user_id } => {
+                self.on_admin_room_moderator_changed(&room, &user_id, false);
+            }
+            UiEvent::AdminRoomMemberAdded { room, user_id } => {
+                self.on_admin_room_member_changed(&room, &user_id, true);
+            }
+            UiEvent::AdminRoomMemberRemoved { room, user_id } => {
+                self.on_admin_room_member_changed(&room, &user_id, false);
+            }
+            UiEvent::AdminRecoveryTicketCreated { user_id, ticket } => {
+                self.on_admin_recovery_ticket_created(user_id, ticket);
+            }
+            UiEvent::AdminUserDevicesUnlinked { user_id } => {
+                self.on_admin_user_devices_unlinked(&user_id);
+            }
             UiEvent::AdminStoppedScreenShare => {
                 self.set_chat_notice("Um admin parou sua transmissão".to_owned());
             }
@@ -176,6 +220,7 @@ impl AppState {
             UiEvent::AdminFailed { message } => {
                 self.admin.logging_in = false;
                 self.admin.webhooks.creating = false;
+                self.admin.people.loading = false;
                 self.admin.set_error(message.clone());
                 if !self.audio.open {
                     match &mut self.screen {

@@ -1,0 +1,205 @@
+//! Account registration, recovery and recovery-code rotation routes (`/account/*`).
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::HeaderMap;
+use uuid::Uuid;
+use zenha_protocol::{
+    AccountResponse, RecoverAccountRequest, RecoveryCodeResponse, RegisterAccountRequest,
+    RotateRecoveryCodeRequest, validate_client_id, validate_device_secret, validate_display_name,
+};
+
+use crate::secrets::{
+    generate_device_secret, generate_recovery_code, hash_device_secret, hash_recovery_code,
+};
+use crate::store::{RegisterOutcome, now_unix_ms};
+
+use super::admin::{OptionalPeerIp, resolved_client_ip};
+use super::{ApiError, AppState, verify_invite};
+
+fn ip_rate_limit_key(peer_ip: Option<std::net::IpAddr>, headers: &HeaderMap) -> String {
+    match resolved_client_ip(peer_ip, headers) {
+        Some(ip) => format!("ip:{ip}"),
+        None => "ip:anon".to_owned(),
+    }
+}
+
+fn generate_credentials() -> Result<(String, String, String, String, String), ApiError> {
+    let device_id = Uuid::new_v4().simple().to_string();
+    let device_secret = generate_device_secret().map_err(|err| {
+        tracing::error!(%err, "generating device secret failed");
+        ApiError::SecretGenerationFailure
+    })?;
+    let recovery_code = generate_recovery_code().map_err(|err| {
+        tracing::error!(%err, "generating recovery code failed");
+        ApiError::SecretGenerationFailure
+    })?;
+    let secret_hash = hash_device_secret(&device_secret);
+    let recovery_hash = hash_recovery_code(&recovery_code).ok_or_else(|| {
+        tracing::error!("generated recovery code failed normalization");
+        ApiError::SecretGenerationFailure
+    })?;
+    Ok((
+        device_id,
+        device_secret,
+        secret_hash,
+        recovery_code,
+        recovery_hash,
+    ))
+}
+
+pub(super) async fn register_account(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<AccountResponse>, ApiError> {
+    let request: RegisterAccountRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
+    let limit_key = ip_rate_limit_key(peer_ip, &headers);
+    if !state.account_register_limiter.check(&limit_key) {
+        tracing::warn!("account register rate limited");
+        return Err(ApiError::RateLimited);
+    }
+    if !verify_invite(&state, &request.invite_code).await? {
+        return Err(ApiError::Unauthorized);
+    }
+    validate_client_id(&request.client_id).map_err(|_| ApiError::Invalid("invalid client id"))?;
+    validate_display_name(&request.display_name)
+        .map_err(|_| ApiError::Invalid("invalid display name"))?;
+    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+
+    let (device_id, device_secret, secret_hash, recovery_code, recovery_hash) =
+        generate_credentials()?;
+    let user_id = request.client_id;
+    let outcome = chat
+        .register_account(
+            user_id.clone(),
+            device_id,
+            secret_hash,
+            recovery_hash,
+            request.display_name.trim().to_owned(),
+            now_unix_ms(),
+        )
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "account registration failed");
+            ApiError::ChatStoreFailure
+        })?;
+
+    match outcome {
+        RegisterOutcome::Registered => {
+            tracing::info!(%user_id, "account registered");
+            Ok(Json(AccountResponse {
+                user_id,
+                device_secret,
+                recovery_code,
+            }))
+        }
+        RegisterOutcome::AlreadyClaimed => Err(ApiError::AccountAlreadyClaimed),
+    }
+}
+
+pub(super) async fn recover_account(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<AccountResponse>, ApiError> {
+    let request: RecoverAccountRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
+    if !verify_invite(&state, &request.invite_code).await? {
+        return Err(ApiError::Unauthorized);
+    }
+    validate_display_name(&request.display_name)
+        .map_err(|_| ApiError::Invalid("invalid display name"))?;
+    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+
+    let limit_keys = vec![ip_rate_limit_key(peer_ip, &headers)];
+    if !state.account_recover_limiter.is_allowed(&limit_keys) {
+        tracing::warn!("account recovery rate limited");
+        return Err(ApiError::RateLimited);
+    }
+
+    let Some(code_hash) = hash_recovery_code(&request.code) else {
+        state.account_recover_limiter.record(&limit_keys);
+        tracing::warn!("account recovery failed");
+        if !state.admin_failure_delay.is_zero() {
+            tokio::time::sleep(state.admin_failure_delay).await;
+        }
+        return Err(ApiError::InvalidRecoveryCode);
+    };
+
+    let (device_id, device_secret, secret_hash, recovery_code, recovery_hash) =
+        generate_credentials()?;
+    let recovered = chat
+        .recover_account(
+            code_hash,
+            device_id,
+            secret_hash,
+            recovery_hash,
+            request.display_name.trim().to_owned(),
+            now_unix_ms(),
+        )
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "account recovery failed");
+            ApiError::ChatStoreFailure
+        })?;
+
+    let Some(user_id) = recovered else {
+        state.account_recover_limiter.record(&limit_keys);
+        tracing::warn!("account recovery failed");
+        if !state.admin_failure_delay.is_zero() {
+            tokio::time::sleep(state.admin_failure_delay).await;
+        }
+        return Err(ApiError::InvalidRecoveryCode);
+    };
+
+    tracing::info!(%user_id, "account recovered");
+    Ok(Json(AccountResponse {
+        user_id,
+        device_secret,
+        recovery_code,
+    }))
+}
+
+pub(super) async fn rotate_recovery_code(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Json<RecoveryCodeResponse>, ApiError> {
+    let request: RotateRecoveryCodeRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
+    if validate_device_secret(&request.device_secret).is_err() {
+        return Err(ApiError::InvalidDeviceSecret);
+    }
+    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+
+    let recovery_code = generate_recovery_code().map_err(|err| {
+        tracing::error!(%err, "generating recovery code failed");
+        ApiError::SecretGenerationFailure
+    })?;
+    let recovery_hash = hash_recovery_code(&recovery_code).ok_or_else(|| {
+        tracing::error!("generated recovery code failed normalization");
+        ApiError::SecretGenerationFailure
+    })?;
+    let secret_hash = hash_device_secret(&request.device_secret);
+
+    let Some(user_id) = chat
+        .rotate_recovery_code(secret_hash, recovery_hash, now_unix_ms())
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "recovery code rotation failed");
+            ApiError::ChatStoreFailure
+        })?
+    else {
+        return Err(ApiError::InvalidDeviceSecret);
+    };
+
+    tracing::info!(%user_id, "recovery code rotated");
+    Ok(Json(RecoveryCodeResponse { recovery_code }))
+}
+
+#[cfg(test)]
+mod tests;

@@ -11,8 +11,8 @@ use zenha_protocol::RoomSummary;
 use crate::chat_images::ChatImages;
 use crate::platform::settings::Settings;
 use crate::state::{
-    AppState, ConnectionStatus, LobbyVoiceState, LocalShare, RoomState, Screen, ShareState,
-    UserAction, WatchState,
+    AccountState, AppState, ConnectionStatus, LobbyVoiceState, LocalShare, ModerationScope,
+    RoomState, Screen, ShareState, UserAction, WatchState,
 };
 use crate::theme;
 use crate::ui_model::{FeedHandle, FrameFeed, ParticipantView, UiEvent, UiFrame};
@@ -99,7 +99,8 @@ fn room_harness(size: (f32, f32), room: RoomState) -> Harness<'static, RoomHarne
                     &state.volumes,
                     Some("Segure F9 para falar"),
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             RoomHarness {
@@ -339,7 +340,8 @@ fn lobby_shows_server_error_state_and_retry_button_in_sidebar() {
                     Some("Falha ao conectar"),
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             Vec::new(),
@@ -379,7 +381,8 @@ fn lobby_hides_voice_panel_and_leave_button() {
                     None,
                     None,
                     None,
-                    false,
+                    &ModerationScope::default(),
+                    &mut AccountState::default(),
                 ));
             },
             Vec::new(),

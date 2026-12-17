@@ -296,6 +296,7 @@ mod tests {
                 client_id: "bot".into(),
                 display_name: "bot".into(),
                 invite_code: "code".into(),
+                device_secret: None,
                 avatar_version: None,
                 avatar_cache_dir: None,
                 room_keys: Default::default(),

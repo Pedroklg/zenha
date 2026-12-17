@@ -23,7 +23,10 @@ use crate::store::{
 };
 
 use super::chat::validate_chat_id;
-use super::{ApiError, AppState, authenticate_admin, room_records, verify_password_hash};
+use super::{
+    ApiError, AppState, authenticate_device_secret, authenticate_global_admin,
+    authenticate_moderation, room_records, verify_password_hash,
+};
 
 pub const DEFAULT_ADMIN_FAILURE_DELAY: Duration = Duration::from_millis(250);
 
@@ -102,11 +105,79 @@ pub(super) async fn admin_login(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<AdminLoginResponse>, ApiError> {
-    let Some(admin_hash) = state.config.admin_code_hash.as_ref() else {
-        return Err(ApiError::AdminNotConfigured);
-    };
     let request: AdminLoginRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
+    let admin_hash = state.config.admin_code_hash.as_ref();
+    if admin_hash.is_none() && (request.device_secret.is_none() || !request.password.is_empty()) {
+        return Err(ApiError::AdminNotConfigured);
+    }
+
+    if let Some(secret) = request.device_secret.as_deref() {
+        let user_id = authenticate_device_secret(&state, secret, None).await?;
+        let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+        if request.password.is_empty() {
+            let roles = chat.get_user_roles(user_id.clone()).await.map_err(|err| {
+                tracing::error!(%err, "loading user roles failed");
+                ApiError::ChatStoreFailure
+            })?;
+            if !roles.has_any_moderation_role() {
+                return Err(ApiError::ForbiddenAdmin);
+            }
+            let (token, expires_at) = crate::token::mint_account_admin(&state.config, &user_id)
+                .map_err(|err| {
+                    tracing::error!(%err, "minting admin token failed");
+                    ApiError::TokenFailure
+                })?;
+            let mut moderated_rooms: Vec<String> = roles.moderated_rooms.into_iter().collect();
+            moderated_rooms.sort();
+            tracing::info!(%user_id, "account moderator logged in");
+            return Ok(Json(AdminLoginResponse {
+                token,
+                expires_at,
+                is_admin: roles.is_admin,
+                moderated_rooms,
+            }));
+        }
+
+        let keys = login_rate_limit_keys(peer_ip, &headers, &user_id);
+        if !state.admin_login_limiter.is_allowed(&keys) {
+            tracing::warn!(%user_id, "admin login rate limited");
+            return Err(ApiError::RateLimited);
+        }
+        let valid = match admin_hash {
+            Some(hash) => verify_password_hash(hash.clone(), request.password).await,
+            None => false,
+        };
+        if !valid {
+            state.admin_login_limiter.record(&keys);
+            tracing::warn!(%user_id, "admin login failed");
+            if !state.admin_failure_delay.is_zero() {
+                tokio::time::sleep(state.admin_failure_delay).await;
+            }
+            return Err(ApiError::InvalidAdminPassword);
+        }
+        state.admin_login_limiter.clear(&format!("id:{user_id}"));
+        chat.add_admin(user_id.clone()).await.map_err(|err| {
+            tracing::error!(%err, "promoting user to admin failed");
+            ApiError::ChatStoreFailure
+        })?;
+        let (token, expires_at) = crate::token::mint_account_admin(&state.config, &user_id)
+            .map_err(|err| {
+                tracing::error!(%err, "minting admin token failed");
+                ApiError::TokenFailure
+            })?;
+        tracing::info!(%user_id, "account promoted to admin and logged in");
+        return Ok(Json(AdminLoginResponse {
+            token,
+            expires_at,
+            is_admin: true,
+            moderated_rooms: Vec::new(),
+        }));
+    }
+
+    if state.config.require_account {
+        return Err(ApiError::AccountRequired);
+    }
     validate_client_id(&request.client_id).map_err(|_| ApiError::Invalid("invalid client id"))?;
 
     let keys = login_rate_limit_keys(peer_ip, &headers, &request.client_id);
@@ -115,7 +186,10 @@ pub(super) async fn admin_login(
         return Err(ApiError::RateLimited);
     }
 
-    let valid = verify_password_hash(admin_hash.clone(), request.password).await;
+    let valid = match admin_hash {
+        Some(hash) => verify_password_hash(hash.clone(), request.password).await,
+        None => false,
+    };
     if !valid {
         state.admin_login_limiter.record(&keys);
         tracing::warn!(client_id = %request.client_id, "admin login failed");
@@ -136,7 +210,12 @@ pub(super) async fn admin_login(
         })?;
 
     tracing::info!(client_id = %request.client_id, "admin logged in");
-    Ok(Json(AdminLoginResponse { token, expires_at }))
+    Ok(Json(AdminLoginResponse {
+        token,
+        expires_at,
+        is_admin: true,
+        moderated_rooms: Vec::new(),
+    }))
 }
 
 pub(super) async fn admin_create_room(
@@ -144,7 +223,7 @@ pub(super) async fn admin_create_room(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<(StatusCode, Json<AdminRoom>), ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let admin_id = authenticate_global_admin(&state, &headers).await?;
     let request: CreateRoomRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
     validate_room_title(&request.title).map_err(|_| ApiError::Invalid("invalid room title"))?;
@@ -183,7 +262,7 @@ pub(super) async fn admin_update_room(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<AdminRoom>, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let admin_id = authenticate_global_admin(&state, &headers).await?;
     validate_room_name(&id).map_err(|_| ApiError::Invalid("invalid room id"))?;
     let request: UpdateRoomRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
@@ -235,7 +314,7 @@ pub(super) async fn admin_delete_room(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let admin_id = authenticate_global_admin(&state, &headers).await?;
     validate_room_name(&id).map_err(|_| ApiError::Invalid("invalid room id"))?;
     let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
 
@@ -282,13 +361,16 @@ pub(super) async fn admin_mute_participant(
     Path((room, identity)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let actor = authenticate_moderation(&state, &headers).await?;
     validate_room_and_identity(&room, &identity)?;
+    if !actor.can_moderate(&room) {
+        return Err(ApiError::ForbiddenAdmin);
+    }
     map_moderation_result(
         state.moderator.mute_microphone(&room, &identity).await,
         "mute_microphone",
     )?;
-    tracing::info!(%admin_id, %room, %identity, "admin muted participant microphone");
+    tracing::info!(admin_id = %actor.actor_id, %room, %identity, "admin muted participant microphone");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -297,8 +379,11 @@ pub(super) async fn admin_stop_share_participant(
     Path((room, identity)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let actor = authenticate_moderation(&state, &headers).await?;
     validate_room_and_identity(&room, &identity)?;
+    if !actor.can_moderate(&room) {
+        return Err(ApiError::ForbiddenAdmin);
+    }
     map_moderation_result(
         state.moderator.mute_screen_share(&room, &identity).await,
         "mute_screen_share",
@@ -316,7 +401,7 @@ pub(super) async fn admin_stop_share_participant(
             .await,
         "send_stop_share",
     )?;
-    tracing::info!(%admin_id, %room, %identity, "admin stopped participant screen share");
+    tracing::info!(admin_id = %actor.actor_id, %room, %identity, "admin stopped participant screen share");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -325,13 +410,16 @@ pub(super) async fn admin_kick_participant(
     Path((room, identity)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let actor = authenticate_moderation(&state, &headers).await?;
     validate_room_and_identity(&room, &identity)?;
+    if !actor.can_moderate(&room) {
+        return Err(ApiError::ForbiddenAdmin);
+    }
     map_moderation_result(
         state.moderator.remove_participant(&room, &identity).await,
         "remove_participant",
     )?;
-    tracing::info!(%admin_id, %room, %identity, "admin kicked participant");
+    tracing::info!(admin_id = %actor.actor_id, %room, %identity, "admin kicked participant");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -341,8 +429,11 @@ pub(super) async fn admin_move_participant(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let actor = authenticate_moderation(&state, &headers).await?;
     validate_room_and_identity(&room, &identity)?;
+    if !actor.can_moderate(&room) {
+        return Err(ApiError::ForbiddenAdmin);
+    }
     let request: MoveParticipantRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
     validate_room_name(&request.to_room)
@@ -356,12 +447,32 @@ pub(super) async fn admin_move_participant(
         .iter()
         .find(|r| r.id == request.to_room)
         .ok_or(ApiError::RoomNotFound)?;
-    let unlock = lock_owners(&rooms, target)
-        .first()
-        .map(|(owner, hash)| UnlockRoomResponse {
+    let owners = lock_owners(&rooms, target);
+    let unlock = if actor.is_global_admin() {
+        owners.first().map(|(owner, hash)| UnlockRoomResponse {
             room: (*owner).to_owned(),
             room_key: room_key(&state.config.livekit_api_secret, owner, hash),
-        });
+        })
+    } else {
+        if !owners.is_empty() {
+            let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+            let owner_ids: Vec<String> = owners
+                .iter()
+                .map(|(owner, _)| (*owner).to_owned())
+                .collect();
+            let can_enter = chat
+                .is_member_of_any(identity.clone(), owner_ids)
+                .await
+                .map_err(|err| {
+                    tracing::error!(%err, "destination room membership lookup failed");
+                    ApiError::ChatStoreFailure
+                })?;
+            if !can_enter {
+                return Err(ApiError::ForbiddenAdmin);
+            }
+        }
+        None
+    };
 
     map_moderation_result(
         state.moderator.ensure_participant(&room, &identity).await,
@@ -380,7 +491,7 @@ pub(super) async fn admin_move_participant(
             .await,
         "send_move",
     )?;
-    tracing::info!(%admin_id, from_room = %room, to_room = %request.to_room, %identity, "admin requested participant move");
+    tracing::info!(admin_id = %actor.actor_id, from_room = %room, to_room = %request.to_room, %identity, "admin requested participant move");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -389,9 +500,12 @@ pub(super) async fn admin_delete_chat(
     Path((room, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let actor = authenticate_moderation(&state, &headers).await?;
     validate_room_name(&room).map_err(|_| ApiError::Invalid("invalid room name"))?;
     validate_chat_id(&id)?;
+    if !actor.can_moderate(&room) {
+        return Err(ApiError::ForbiddenAdmin);
+    }
     let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
 
     let deleted = chat
@@ -418,7 +532,7 @@ pub(super) async fn admin_delete_chat(
         }
     }
 
-    tracing::info!(%admin_id, %room, %id, "admin deleted chat message");
+    tracing::info!(admin_id = %actor.actor_id, %room, %id, "admin deleted chat message");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -427,7 +541,7 @@ pub(super) async fn admin_rotate_invite(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    let admin_id = authenticate_admin(&state.config, &headers)?;
+    let admin_id = authenticate_global_admin(&state, &headers).await?;
     let request: UpdateInviteRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
     validate_invite_code(&request.new_code)
@@ -500,8 +614,14 @@ async fn broadcast_rooms_changed(state: &AppState) {
     }
 }
 
+mod accounts;
 mod webhooks;
 
+pub(super) use self::accounts::{
+    admin_add_room_member, admin_add_room_moderator, admin_create_recovery_ticket,
+    admin_list_room_members, admin_list_room_moderators, admin_list_users,
+    admin_remove_room_member, admin_remove_room_moderator, admin_unlink_user_devices,
+};
 pub(super) use self::webhooks::{admin_create_webhook, admin_delete_webhook, admin_list_webhooks};
 
 #[cfg(test)]

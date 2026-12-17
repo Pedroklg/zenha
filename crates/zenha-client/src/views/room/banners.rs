@@ -1,9 +1,71 @@
 //! Dismissible room notices.
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Margin, RichText, Stroke};
+use zenha_protocol::MAX_RECOVERY_CODE_INPUT_LEN;
 
-use crate::state::{RoomState, UserAction};
+use crate::state::{AccountState, RoomState, UserAction, recovery_prompt_message};
 use crate::theme;
+
+pub(super) fn account_recovery_banner(
+    ui: &mut egui::Ui,
+    account: &mut AccountState,
+    actions: &mut Vec<UserAction>,
+) {
+    let Some(reason) = account.recovery_prompt else {
+        return;
+    };
+    let message = recovery_prompt_message(reason);
+    egui::Frame::new()
+        .fill(theme::PANEL_DARK)
+        .stroke(Stroke::new(1.0, theme::STATUS_PENDING))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                if ui.small_button("Fechar").clicked() {
+                    actions.push(UserAction::DismissRecoveryPrompt);
+                }
+                ui.add_space(8.0);
+                ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(message)
+                                .size(13.0)
+                                .color(theme::STATUS_PENDING),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let input = ui.add_enabled(
+                    !account.busy,
+                    egui::TextEdit::singleline(&mut account.recovery_input)
+                        .char_limit(MAX_RECOVERY_CODE_INPUT_LEN)
+                        .desired_width(240.0)
+                        .hint_text("XXXXX-XXXXX-XXXXX-XXXXX"),
+                );
+                let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let submit =
+                    theme::add_accent(ui, !account.busy, theme::accent_button("Recuperar conta"));
+                if (submit.clicked() || enter) && !account.busy {
+                    actions.push(UserAction::SubmitRecoveryCode);
+                }
+                if account.busy {
+                    ui.spinner();
+                }
+            });
+            if let Some(err) = &account.error {
+                ui.add_space(4.0);
+                ui.small(RichText::new(err).color(theme::ERROR));
+            }
+        });
+    ui.add_space(12.0);
+}
 
 pub(super) fn share_error_banner(
     ui: &mut egui::Ui,
@@ -118,5 +180,45 @@ mod tests {
         harness.get_by_label("Fechar").click();
         harness.run_steps(2);
         assert_eq!(harness.state().as_slice(), &[UserAction::DismissChatNotice]);
+    }
+
+    #[test]
+    fn account_recovery_banner_submits_code_and_can_be_dismissed() {
+        let account = AccountState {
+            recovery_prompt: Some(zenha_core::AccountRecoveryReason::AlreadyClaimed),
+            recovery_input: "ABCD2-EFGH3-JKMN4-PQRST".to_owned(),
+            ..AccountState::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(640.0, 220.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut (AccountState, Vec<UserAction>)| {
+                    account_recovery_banner(ui, &mut state.0, &mut state.1);
+                },
+                (account, Vec::new()),
+            );
+        harness.run_steps(2);
+
+        assert!(
+            harness
+                .query_by_label(recovery_prompt_message(
+                    zenha_core::AccountRecoveryReason::AlreadyClaimed
+                ))
+                .is_some()
+        );
+        harness.get_by_label("Recuperar conta").click();
+        harness.run_steps(2);
+        assert!(harness.state().1.contains(&UserAction::SubmitRecoveryCode));
+
+        harness.get_by_label("Fechar").click();
+        harness.run_steps(2);
+        assert!(
+            harness
+                .state()
+                .1
+                .contains(&UserAction::DismissRecoveryPrompt)
+        );
     }
 }

@@ -11,7 +11,8 @@ use zenha_protocol::RoomSummary;
 use super::room::{FOOTER_HEIGHT, HEADER_HEIGHT};
 use crate::icons;
 use crate::state::{
-    ConnectionStatus, LocalShare, ShareState, UpdateBanner, UserAction, room_display_title,
+    ConnectionStatus, LocalShare, ModerationScope, ShareState, UpdateBanner, UserAction,
+    room_display_title,
 };
 use crate::theme;
 use crate::ui_model::ParticipantView;
@@ -52,7 +53,7 @@ pub(super) struct SidebarArgs<'a> {
     pub(super) rooms_error: Option<&'a str>,
     pub(super) server_host: &'a str,
     pub(super) update_banner: Option<&'a UpdateBanner>,
-    pub(super) is_admin: bool,
+    pub(super) moderation: &'a ModerationScope,
 }
 
 pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Vec<UserAction>) {
@@ -89,7 +90,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                         fonts.row_height(&brand_font) + fonts.row_height(&subtitle_font)
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if args.is_admin
+                        if args.moderation.can_manage_server()
                             && icons::icon_button(ui, 28.0, icons::plus, false, "Criar sala")
                                 .clicked()
                         {
@@ -185,7 +186,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                             participant_volumes: args.participant_volumes,
                             rooms: args.rooms,
                             rooms_error: args.rooms_error,
-                            is_admin: args.is_admin,
+                            moderation: args.moderation,
                         },
                         actions,
                     );

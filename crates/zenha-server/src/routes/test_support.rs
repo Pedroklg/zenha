@@ -20,8 +20,8 @@ use crate::token::{Claims, VideoGrants, sign_claims};
 
 use super::rooms::INVITE_HEADER;
 use super::{
-    AdminLoginLimiter, AppState, AvatarRateLimiter, ChatRateLimiter, InviteCache,
-    RoomUnlockLimiter, router,
+    AccountRecoverLimiter, AccountRegisterLimiter, AdminLoginLimiter, AppState, AvatarRateLimiter,
+    ChatRateLimiter, InviteCache, RoomUnlockLimiter, router,
 };
 
 pub(super) const INVITE: &str = "s3cret-invite";
@@ -48,6 +48,7 @@ pub(super) fn test_config() -> Config {
         token_ttl_secs: TTL,
         rooms: vec!["geral".to_owned(), "jogos".to_owned(), "afk".to_owned()],
         chat_db_path: PathBuf::from("chat.db"),
+        require_account: false,
     }
 }
 
@@ -88,6 +89,8 @@ pub(super) fn state_with(
         avatar_limiter: Arc::new(AvatarRateLimiter::default()),
         admin_login_limiter: Arc::new(AdminLoginLimiter::default()),
         unlock_limiter: Arc::new(RoomUnlockLimiter::default()),
+        account_register_limiter: Arc::new(AccountRegisterLimiter::default()),
+        account_recover_limiter: Arc::new(AccountRecoverLimiter::default()),
         admin_failure_delay,
     }
 }
@@ -119,6 +122,7 @@ pub(super) fn token_body_with_id(
         room: room.to_owned(),
         invite_code: invite.to_owned(),
         room_key: None,
+        device_secret: None,
     })
     .unwrap()
 }
@@ -249,6 +253,7 @@ pub(super) fn unlock_request(room: &str, invite: &str, password: &str) -> Reques
     let body = serde_json::to_string(&UnlockRoomRequest {
         invite_code: invite.to_owned(),
         password: password.to_owned(),
+        device_secret: None,
     })
     .unwrap();
     Request::builder()

@@ -263,7 +263,30 @@ impl Translator {
                 }]
             }
             Event::ChatDeleted { id, sender } => vec![UiEvent::ChatDeleted { id, sender }],
-            Event::AdminChanged { active } => vec![UiEvent::AdminChanged { active }],
+            Event::AccountReady {
+                user_id,
+                device_secret,
+                recovery_code,
+            } => vec![UiEvent::AccountReady {
+                user_id,
+                device_secret,
+                recovery_code,
+            }],
+            Event::RecoveryCodeRotated { recovery_code } => {
+                vec![UiEvent::RecoveryCodeRotated { recovery_code }]
+            }
+            Event::AccountRecoveryRequired { reason } => {
+                vec![UiEvent::AccountRecoveryRequired { reason }]
+            }
+            Event::AdminChanged {
+                active,
+                is_admin,
+                moderated_rooms,
+            } => vec![UiEvent::AdminChanged {
+                active,
+                is_admin,
+                moderated_rooms,
+            }],
             Event::AdminRoomCreated(room) => vec![UiEvent::AdminRoomCreated(room)],
             Event::AdminRoomUpdated(room) => vec![UiEvent::AdminRoomUpdated(room)],
             Event::AdminRoomDeleted { id } => vec![UiEvent::AdminRoomDeleted { id }],
@@ -271,6 +294,26 @@ impl Translator {
             Event::AdminWebhooks(webhooks) => vec![UiEvent::AdminWebhooks(webhooks)],
             Event::AdminWebhookCreated(created) => vec![UiEvent::AdminWebhookCreated(created)],
             Event::AdminWebhookDeleted { id } => vec![UiEvent::AdminWebhookDeleted { id }],
+            Event::AdminUsers(users) => vec![UiEvent::AdminUsers(users)],
+            Event::AdminRoomModerators { .. } | Event::AdminRoomMembers { .. } => Vec::new(),
+            Event::AdminRoomModeratorAdded { room, user_id } => {
+                vec![UiEvent::AdminRoomModeratorAdded { room, user_id }]
+            }
+            Event::AdminRoomModeratorRemoved { room, user_id } => {
+                vec![UiEvent::AdminRoomModeratorRemoved { room, user_id }]
+            }
+            Event::AdminRoomMemberAdded { room, user_id } => {
+                vec![UiEvent::AdminRoomMemberAdded { room, user_id }]
+            }
+            Event::AdminRoomMemberRemoved { room, user_id } => {
+                vec![UiEvent::AdminRoomMemberRemoved { room, user_id }]
+            }
+            Event::AdminRecoveryTicketCreated { user_id, ticket } => {
+                vec![UiEvent::AdminRecoveryTicketCreated { user_id, ticket }]
+            }
+            Event::AdminUserDevicesUnlinked { user_id } => {
+                vec![UiEvent::AdminUserDevicesUnlinked { user_id }]
+            }
             Event::WebhookPosted(post) => vec![UiEvent::WebhookPosted(post)],
             Event::AdminStoppedScreenShare => vec![UiEvent::AdminStoppedScreenShare],
             Event::MovedByAdmin { to_room } => {
@@ -290,6 +333,14 @@ impl Translator {
                 tracing::warn!(%error, "command failed");
                 match error {
                     SessionError::InviteRejected => vec![UiEvent::InviteRejected],
+                    SessionError::AccountAlreadyClaimed
+                    | SessionError::AccountRequired
+                    | SessionError::DeviceSecretRejected
+                    | SessionError::InvalidRecoveryCode
+                    | SessionError::AccountRateLimited
+                    | SessionError::AccountUnsupported => vec![UiEvent::AccountFailed {
+                        message: describe(&error),
+                    }],
                     SessionError::RoomLocked(room) => vec![UiEvent::RoomLocked { room }],
                     SessionError::RoomPasswordRejected | SessionError::RoomUnlockRateLimited => {
                         vec![UiEvent::RoomUnlockFailed {

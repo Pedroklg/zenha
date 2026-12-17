@@ -10,7 +10,7 @@ use zenha_protocol::{
     validate_room_password,
 };
 
-use crate::api::{Event, RoomKey, SessionError};
+use crate::api::{AccountRecoveryReason, Event, RoomKey, SessionError};
 
 use super::Session;
 
@@ -58,6 +58,7 @@ impl Session {
         let request = UnlockRoomRequest {
             invite_code: self.config.invite_code.clone(),
             password,
+            device_secret: self.config.device_secret.clone(),
         };
         match self.tokens.unlock_room(&room, request).await {
             Ok(unlocked) => {
@@ -69,6 +70,12 @@ impl Session {
                     key: RoomKey(unlocked.room_key),
                 });
                 self.refresh_rooms_or_queue();
+            }
+            Err(SessionError::DeviceSecretRejected) => {
+                self.emit(Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::DeviceSecretRejected,
+                });
+                self.emit(Event::CommandFailed(SessionError::DeviceSecretRejected));
             }
             Err(err) => self.emit(Event::CommandFailed(err)),
         }
@@ -117,10 +124,16 @@ impl Session {
         let invite_code = self.config.invite_code.clone();
         let room_keys = self.config.room_keys.clone();
         let admin_jwt = self.active_admin_token();
+        let device_secret = self.config.device_secret.clone();
         tokio::spawn(async move {
             let _ = rooms_tx.send(
                 tokens
-                    .fetch_rooms(&invite_code, &room_keys, admin_jwt.as_deref())
+                    .fetch_rooms(
+                        &invite_code,
+                        &room_keys,
+                        admin_jwt.as_deref(),
+                        device_secret.as_deref(),
+                    )
                     .await,
             );
         });
@@ -134,7 +147,7 @@ impl Session {
         self.refresh_rooms();
     }
 
-    pub(super) fn on_rooms(&mut self, result: Result<Vec<RoomSummary>, SessionError>) {
+    pub(super) async fn on_rooms(&mut self, result: Result<Vec<RoomSummary>, SessionError>) {
         self.rooms_refresh_in_flight = false;
         match result {
             Ok(rooms) => {
@@ -143,6 +156,13 @@ impl Session {
                     .filter_map(|r| Some((r.name.clone(), r.parent.clone()?)))
                     .collect();
                 self.emit(Event::RoomsUpdated(rooms));
+                self.try_auto_admin_login().await;
+            }
+            Err(SessionError::DeviceSecretRejected) => {
+                self.emit(Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::DeviceSecretRejected,
+                });
+                self.emit(Event::CommandFailed(SessionError::DeviceSecretRejected));
             }
             Err(err) => self.emit(Event::CommandFailed(err)),
         }
@@ -411,10 +431,13 @@ mod tests {
         use async_trait::async_trait;
         use tokio::sync::Notify;
         use zenha_protocol::{
-            AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminWebhook, AvatarUploadResponse,
-            ChatHistoryResponse, ChatMessage, CreateRoomRequest, CreateWebhookRequest,
-            CreatedWebhook, MoveParticipantRequest, SaveChatRequest, TokenRequest, TokenResponse,
-            UnlockRoomRequest, UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest,
+            AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser,
+            AdminWebhook, AvatarUploadResponse, ChatHistoryResponse, ChatMessage,
+            CreateRoomRequest, CreateWebhookRequest, CreatedWebhook, MoveParticipantRequest,
+            RecoverAccountRequest, RecoveryCodeResponse, RecoveryTicketResponse,
+            RegisterAccountRequest, RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest,
+            TokenResponse, UnlockRoomRequest, UnlockRoomResponse, UpdateInviteRequest,
+            UpdateRoomRequest,
         };
 
         use crate::net::token::TokenClient;
@@ -428,6 +451,27 @@ mod tests {
 
         #[async_trait]
         impl TokenClient for GatedRoomsClient {
+            async fn register_account(
+                &self,
+                request: RegisterAccountRequest,
+            ) -> Result<AccountResponse, SessionError> {
+                self.inner.register_account(request).await
+            }
+
+            async fn recover_account(
+                &self,
+                request: RecoverAccountRequest,
+            ) -> Result<AccountResponse, SessionError> {
+                self.inner.recover_account(request).await
+            }
+
+            async fn rotate_recovery_code(
+                &self,
+                request: RotateRecoveryCodeRequest,
+            ) -> Result<RecoveryCodeResponse, SessionError> {
+                self.inner.rotate_recovery_code(request).await
+            }
+
             async fn fetch_token(
                 &self,
                 request: TokenRequest,
@@ -440,12 +484,13 @@ mod tests {
                 invite_code: &str,
                 room_keys: &BTreeMap<String, String>,
                 admin_jwt: Option<&str>,
+                device_secret: Option<&str>,
             ) -> Result<Vec<RoomSummary>, SessionError> {
                 self.in_flight_calls.fetch_add(1, Ordering::SeqCst);
                 self.started.notify_one();
                 self.release.notified().await;
                 self.inner
-                    .fetch_rooms(invite_code, room_keys, admin_jwt)
+                    .fetch_rooms(invite_code, room_keys, admin_jwt, device_secret)
                     .await
             }
 
@@ -589,6 +634,84 @@ mod tests {
                 self.inner.admin_delete_webhook(jwt, id).await
             }
 
+            async fn admin_list_users(&self, jwt: &str) -> Result<Vec<AdminUser>, SessionError> {
+                self.inner.admin_list_users(jwt).await
+            }
+
+            async fn admin_list_room_moderators(
+                &self,
+                jwt: &str,
+                room: &str,
+            ) -> Result<Vec<String>, SessionError> {
+                self.inner.admin_list_room_moderators(jwt, room).await
+            }
+
+            async fn admin_add_room_moderator(
+                &self,
+                jwt: &str,
+                room: &str,
+                user_id: &str,
+            ) -> Result<(), SessionError> {
+                self.inner
+                    .admin_add_room_moderator(jwt, room, user_id)
+                    .await
+            }
+
+            async fn admin_remove_room_moderator(
+                &self,
+                jwt: &str,
+                room: &str,
+                user_id: &str,
+            ) -> Result<(), SessionError> {
+                self.inner
+                    .admin_remove_room_moderator(jwt, room, user_id)
+                    .await
+            }
+
+            async fn admin_list_room_members(
+                &self,
+                jwt: &str,
+                room: &str,
+            ) -> Result<Vec<String>, SessionError> {
+                self.inner.admin_list_room_members(jwt, room).await
+            }
+
+            async fn admin_add_room_member(
+                &self,
+                jwt: &str,
+                room: &str,
+                user_id: &str,
+            ) -> Result<(), SessionError> {
+                self.inner.admin_add_room_member(jwt, room, user_id).await
+            }
+
+            async fn admin_remove_room_member(
+                &self,
+                jwt: &str,
+                room: &str,
+                user_id: &str,
+            ) -> Result<(), SessionError> {
+                self.inner
+                    .admin_remove_room_member(jwt, room, user_id)
+                    .await
+            }
+
+            async fn admin_create_recovery_ticket(
+                &self,
+                jwt: &str,
+                user_id: &str,
+            ) -> Result<RecoveryTicketResponse, SessionError> {
+                self.inner.admin_create_recovery_ticket(jwt, user_id).await
+            }
+
+            async fn admin_unlink_user_devices(
+                &self,
+                jwt: &str,
+                user_id: &str,
+            ) -> Result<(), SessionError> {
+                self.inner.admin_unlink_user_devices(jwt, user_id).await
+            }
+
             async fn upload_avatar(
                 &self,
                 jwt: &str,
@@ -700,12 +823,26 @@ mod tests {
         h.send(Command::AdminLogin {
             password: "admin".to_owned(),
         });
-        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: true,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+            }
+        );
         h.send(Command::RefreshRooms);
         assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
 
         h.send(Command::AdminLogout);
-        assert_eq!(h.next().await, Event::AdminChanged { active: false });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: false,
+                is_admin: false,
+                moderated_rooms: Vec::new(),
+            }
+        );
         h.send(Command::RefreshRooms);
         assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
 
@@ -713,11 +850,20 @@ mod tests {
             .push_admin_login_result(Ok(zenha_protocol::AdminLoginResponse {
                 token: "expired-jwt".to_owned(),
                 expires_at: 1,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
             }));
         h.send(Command::AdminLogin {
             password: "admin".to_owned(),
         });
-        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        assert_eq!(
+            h.next().await,
+            Event::AdminChanged {
+                active: true,
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+            }
+        );
         h.send(Command::RefreshRooms);
         assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
 

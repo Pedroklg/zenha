@@ -1,4 +1,5 @@
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
+use zenha_protocol::MAX_RECOVERY_CODE_INPUT_LEN;
 
 use crate::state::{LoginErrors, LoginForm, OnboardingState, UserAction};
 use crate::theme;
@@ -219,6 +220,45 @@ fn card_contents(
         }
     }
 
+    ui.add_space(8.0);
+    let recovery_link = egui::Button::new(
+        RichText::new("Já tenho conta")
+            .size(13.0)
+            .color(theme::ACCENT_TEXT),
+    )
+    .frame(false);
+    if ui
+        .add(recovery_link)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        actions.push(UserAction::ToggleOnboardingRecovery);
+    }
+
+    if onboarding.recovery_open {
+        ui.add_space(6.0);
+        field_label(ui, "Código de recuperação");
+        let rec_resp = ui.add(
+            egui::TextEdit::singleline(&mut onboarding.recovery_input)
+                .char_limit(MAX_RECOVERY_CODE_INPUT_LEN)
+                .hint_text("XXXXX-XXXXX-XXXXX-XXXXX")
+                .desired_width(width)
+                .margin(Margin::symmetric(12, 8)),
+        );
+        if onboarding.focus_recovery {
+            rec_resp.request_focus();
+            onboarding.focus_recovery = false;
+        }
+        submitted |= enter_pressed(ui, &rec_resp);
+        ui.small(
+            RichText::new("Cole seu código de recuperação ou código de acesso do admin.")
+                .color(theme::TEXT_WEAK),
+        );
+        if let Some(err) = &onboarding.recovery_error {
+            ui.small(RichText::new(err).color(theme::ERROR));
+        }
+    }
+
     submitted
 }
 
@@ -270,6 +310,36 @@ mod tests {
         harness.run_steps(3);
         assert!(harness.state().1.link_open);
         assert!(!harness.state().1.focus_link);
+        assert!(harness.ctx.text_edit_focused());
+    }
+
+    #[test]
+    fn already_have_account_link_opens_recovery_code_input() {
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(640.0, 680.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (form, onboarding): &mut (LoginForm, OnboardingState)| {
+                    theme::install(ui.ctx());
+                    let actions = show(ui, form, onboarding, true);
+                    for action in actions {
+                        if matches!(action, UserAction::ToggleOnboardingRecovery) {
+                            onboarding.recovery_open = !onboarding.recovery_open;
+                            onboarding.focus_recovery = onboarding.recovery_open;
+                        }
+                    }
+                },
+                (LoginForm::default(), OnboardingState::default()),
+            );
+
+        harness.run_steps(2);
+        assert!(!harness.state().1.recovery_open);
+        assert!(harness.query_by_label("Código de recuperação").is_none());
+
+        harness.get_by_label("Já tenho conta").click();
+        harness.run_steps(3);
+        assert!(harness.state().1.recovery_open);
+        assert!(harness.query_by_label("Código de recuperação").is_some());
         assert!(harness.ctx.text_edit_focused());
     }
 }

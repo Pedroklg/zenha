@@ -3,8 +3,8 @@ use std::fmt;
 use std::path::PathBuf;
 
 use zenha_protocol::{
-    AdminRoom, AdminWebhook, ChatMessage, CreatedWebhook, RoomSummary, SavedChatMessage,
-    WebhookPost,
+    AdminRoom, AdminUser, AdminWebhook, ChatMessage, CreatedWebhook, RecoveryTicketResponse,
+    RoomSummary, SavedChatMessage, WebhookPost,
 };
 
 use crate::audio::cue::Cue;
@@ -17,6 +17,7 @@ pub struct SessionConfig {
     pub client_id: String,
     pub display_name: String,
     pub invite_code: String,
+    pub device_secret: Option<String>,
     pub avatar_version: Option<String>,
     pub avatar_cache_dir: Option<PathBuf>,
     /// Access keys of password-protected rooms, by the name of the room that owns the password.
@@ -30,6 +31,10 @@ impl fmt::Debug for SessionConfig {
             .field("client_id", &self.client_id)
             .field("display_name", &self.display_name)
             .field("invite_code", &"<redacted>")
+            .field(
+                "device_auth",
+                &self.device_secret.as_ref().map(|_| "<redacted>"),
+            )
             .field("avatar_version", &self.avatar_version)
             .field("avatar_cache_dir", &self.avatar_cache_dir)
             .field("room_keys", &self.room_keys.keys().collect::<Vec<_>>())
@@ -45,6 +50,37 @@ impl fmt::Debug for RoomKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("RoomKey(<redacted>)")
     }
+}
+
+/// Per-server secret identifying this device; `Debug` does not show the value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceSecret(pub String);
+
+impl fmt::Debug for DeviceSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DeviceSecret(<redacted>)")
+    }
+}
+
+/// One-time recovery code shown to the user; `Debug` does not show the value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RecoveryCode(pub String);
+
+impl fmt::Debug for RecoveryCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RecoveryCode(<redacted>)")
+    }
+}
+
+/// Why the server asked the user to supply a recovery code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountRecoveryReason {
+    /// `client_id` already belongs to a registered account (`409 account_already_claimed`).
+    AlreadyClaimed,
+    /// Saved `device_secret` was rejected (e.g. an admin unlinked this device).
+    DeviceSecretRejected,
+    /// Server requires a registered account (`ZENHA_REQUIRE_ACCOUNT=1`).
+    AccountRequired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +210,35 @@ pub enum AdminAction {
     DeleteWebhook {
         id: String,
     },
+    ListUsers,
+    AddRoomModerator {
+        room: String,
+        user_id: String,
+    },
+    RemoveRoomModerator {
+        room: String,
+        user_id: String,
+    },
+    ListRoomModerators {
+        room: String,
+    },
+    AddRoomMember {
+        room: String,
+        user_id: String,
+    },
+    RemoveRoomMember {
+        room: String,
+        user_id: String,
+    },
+    ListRoomMembers {
+        room: String,
+    },
+    CreateRecoveryTicket {
+        user_id: String,
+    },
+    UnlinkUserDevices {
+        user_id: String,
+    },
 }
 
 impl fmt::Debug for AdminAction {
@@ -245,6 +310,43 @@ impl fmt::Debug for AdminAction {
                 .field("name", name)
                 .finish(),
             Self::DeleteWebhook { id } => f.debug_struct("DeleteWebhook").field("id", id).finish(),
+            Self::ListUsers => f.write_str("ListUsers"),
+            Self::AddRoomModerator { room, user_id } => f
+                .debug_struct("AddRoomModerator")
+                .field("room", room)
+                .field("user_id", user_id)
+                .finish(),
+            Self::RemoveRoomModerator { room, user_id } => f
+                .debug_struct("RemoveRoomModerator")
+                .field("room", room)
+                .field("user_id", user_id)
+                .finish(),
+            Self::ListRoomModerators { room } => f
+                .debug_struct("ListRoomModerators")
+                .field("room", room)
+                .finish(),
+            Self::AddRoomMember { room, user_id } => f
+                .debug_struct("AddRoomMember")
+                .field("room", room)
+                .field("user_id", user_id)
+                .finish(),
+            Self::RemoveRoomMember { room, user_id } => f
+                .debug_struct("RemoveRoomMember")
+                .field("room", room)
+                .field("user_id", user_id)
+                .finish(),
+            Self::ListRoomMembers { room } => f
+                .debug_struct("ListRoomMembers")
+                .field("room", room)
+                .finish(),
+            Self::CreateRecoveryTicket { user_id } => f
+                .debug_struct("CreateRecoveryTicket")
+                .field("user_id", user_id)
+                .finish(),
+            Self::UnlinkUserDevices { user_id } => f
+                .debug_struct("UnlinkUserDevices")
+                .field("user_id", user_id)
+                .finish(),
         }
     }
 }
@@ -327,6 +429,12 @@ pub enum Command {
     AdminLogout,
     /// Runs an authenticated administrative action.
     Admin(AdminAction),
+    /// Links this device to an existing account using a recovery code or admin ticket.
+    RecoverAccount {
+        code: String,
+    },
+    /// Generates a new recovery code for this account (invalidates the previous one).
+    RotateRecoveryCode,
 }
 
 impl fmt::Debug for Command {
@@ -399,6 +507,11 @@ impl fmt::Debug for Command {
                 .finish(),
             Self::AdminLogout => f.write_str("AdminLogout"),
             Self::Admin(action) => f.debug_tuple("Admin").field(action).finish(),
+            Self::RecoverAccount { .. } => f
+                .debug_struct("RecoverAccount")
+                .field("code", &"<redacted>")
+                .finish(),
+            Self::RotateRecoveryCode => f.write_str("RotateRecoveryCode"),
         }
     }
 }
@@ -508,9 +621,25 @@ pub enum Event {
         frames: FrameSlot,
     },
     WatchingStopped,
+    /// Account registered or recovered; client must persist `device_secret` and show `recovery_code` once.
+    AccountReady {
+        user_id: String,
+        device_secret: DeviceSecret,
+        recovery_code: RecoveryCode,
+    },
+    /// Recovery code rotated on user request; shown once.
+    RecoveryCodeRotated {
+        recovery_code: RecoveryCode,
+    },
+    /// Server asked for a recovery code (`409`, revoked device secret, or account required).
+    AccountRecoveryRequired {
+        reason: AccountRecoveryReason,
+    },
     /// The in-memory administrative session state changed.
     AdminChanged {
         active: bool,
+        is_admin: bool,
+        moderated_rooms: Vec<String>,
     },
     /// Room created via administrative action.
     AdminRoomCreated(AdminRoom),
@@ -529,6 +658,47 @@ pub enum Event {
     /// Webhook revoked via administrative action.
     AdminWebhookDeleted {
         id: String,
+    },
+    /// Registered accounts listed via administrative action.
+    AdminUsers(Vec<AdminUser>),
+    /// Room moderators listed via administrative action.
+    AdminRoomModerators {
+        room: String,
+        user_ids: Vec<String>,
+    },
+    /// Room moderator added via administrative action.
+    AdminRoomModeratorAdded {
+        room: String,
+        user_id: String,
+    },
+    /// Room moderator removed via administrative action.
+    AdminRoomModeratorRemoved {
+        room: String,
+        user_id: String,
+    },
+    /// Room members listed via administrative action.
+    AdminRoomMembers {
+        room: String,
+        user_ids: Vec<String>,
+    },
+    /// Room member added via administrative action.
+    AdminRoomMemberAdded {
+        room: String,
+        user_id: String,
+    },
+    /// Room member removed via administrative action.
+    AdminRoomMemberRemoved {
+        room: String,
+        user_id: String,
+    },
+    /// Single-use recovery ticket generated for a user; shown only this once.
+    AdminRecoveryTicketCreated {
+        user_id: String,
+        ticket: RecoveryTicketResponse,
+    },
+    /// All devices of a user were unlinked via administrative action.
+    AdminUserDevicesUnlinked {
+        user_id: String,
     },
     /// Message from an integration, received from the server on topic `webhook`.
     WebhookPosted(WebhookPost),
@@ -551,6 +721,18 @@ pub enum SessionError {
     TokenServer(String),
     #[error("invite code rejected")]
     InviteRejected,
+    #[error("account already claimed")]
+    AccountAlreadyClaimed,
+    #[error("server requires a registered account")]
+    AccountRequired,
+    #[error("device secret rejected")]
+    DeviceSecretRejected,
+    #[error("invalid recovery code")]
+    InvalidRecoveryCode,
+    #[error("too many account requests; try again later")]
+    AccountRateLimited,
+    #[error("accounts are not enabled on this server")]
+    AccountUnsupported,
     #[error("room {0} requires a password")]
     RoomLocked(String),
     #[error("wrong room password")]
@@ -644,10 +826,28 @@ mod tests {
             client_id: String::new(),
             display_name: String::new(),
             invite_code: String::new(),
+            device_secret: Some("segredo-do-pc".to_owned()),
             avatar_version: None,
             avatar_cache_dir: None,
             room_keys: [("vip".to_owned(), "chave-secreta".to_owned())].into(),
         };
-        assert!(!format!("{config:?}").contains("chave-secreta"));
+        let config_dbg = format!("{config:?}");
+        assert!(!config_dbg.contains("chave-secreta"));
+        assert!(!config_dbg.contains("segredo-do-pc"));
+
+        let recover = Command::RecoverAccount {
+            code: "ABCDE-FGHJK-MNPQR-STVWX".to_owned(),
+        };
+        assert!(!format!("{recover:?}").contains("ABCDE"));
+
+        let ready = Event::AccountReady {
+            user_id: "ana".to_owned(),
+            device_secret: DeviceSecret("segredo-disp-xyz".to_owned()),
+            recovery_code: RecoveryCode("ABCDE-FGHJK-MNPQR-STVWX".to_owned()),
+        };
+        let ready_dbg = format!("{ready:?}");
+        assert!(!ready_dbg.contains("segredo-disp-xyz"));
+        assert!(!ready_dbg.contains("ABCDE"));
+        assert!(ready_dbg.contains("ana"));
     }
 }

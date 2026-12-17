@@ -568,6 +568,7 @@ fn personal_hook_issue_req(invite: &str, client_id: &str) -> Request<Body> {
     let body = serde_json::to_string(&zenha_protocol::PersonalHookRequest {
         invite_code: invite.to_owned(),
         client_id: client_id.to_owned(),
+        device_secret: None,
     })
     .unwrap();
     Request::builder()

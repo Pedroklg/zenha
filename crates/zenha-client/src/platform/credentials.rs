@@ -6,6 +6,8 @@ const SERVICE: &str = "zenha";
 const IDENTITY_SERVICE: &str = "zenha-identity";
 #[cfg(windows)]
 const IDENTITY_USER: &str = "client_id";
+#[cfg(windows)]
+const DEVICE_SERVICE: &str = "zenha-device";
 
 /// Loads the saved password for `server` from Windows Credential Manager.
 /// Returns `None` if there is no saved entry, if `server` is empty, or on
@@ -113,6 +115,53 @@ pub fn store_identity(client_id: &str) {
 #[cfg(not(windows))]
 pub fn store_identity(_client_id: &str) {}
 
+/// Loads the saved per-server device secret from Windows Credential Manager.
+#[cfg(windows)]
+pub fn load_device_secret(server: &str) -> Option<String> {
+    let user = server.trim();
+    if user.is_empty() {
+        return None;
+    }
+    match zenha_core::win_platform::credentials::read_password(DEVICE_SERVICE, user) {
+        Ok(Some(secret)) if !secret.is_empty() => Some(secret),
+        Ok(_) => None,
+        Err(err) => {
+            tracing::warn!(%err, server = %user, "failed to load device secret");
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn load_device_secret(_server: &str) -> Option<String> {
+    None
+}
+
+/// Saves the per-server device secret in Windows Credential Manager synchronously.
+#[cfg(windows)]
+pub fn store_device_secret(server: &str, secret: &str) {
+    let user = server.trim();
+    if user.is_empty() || secret.is_empty() {
+        return;
+    }
+    if let Err(err) =
+        zenha_core::win_platform::credentials::write_password(DEVICE_SERVICE, user, secret)
+    {
+        tracing::warn!(%err, server = %user, "failed to save device secret");
+    }
+}
+
+#[cfg(not(windows))]
+pub fn store_device_secret(_server: &str, _secret: &str) {}
+
+/// Saves the per-server device secret on a short-lived thread so the GUI is not blocked.
+pub fn store_device_secret_in_background(server: String, secret: String) {
+    if server.trim().is_empty() || secret.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || store_device_secret(&server, &secret));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +177,10 @@ mod tests {
         forget("   ");
         store_identity("");
         store_identity("   ");
+        assert_eq!(load_device_secret(""), None);
+        assert_eq!(load_device_secret("   "), None);
+        store_device_secret("", "segredo");
+        store_device_secret("   ", "segredo");
+        store_device_secret("https://voz.exemplo", "");
     }
 }

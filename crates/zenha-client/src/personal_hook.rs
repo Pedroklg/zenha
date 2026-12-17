@@ -4,7 +4,10 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use eframe::egui;
-use zenha_protocol::{PersonalHookRequest, PersonalHookResponse};
+use zenha_protocol::{
+    ACCOUNT_REQUIRED_ERROR, ErrorResponse, INVALID_DEVICE_SECRET_ERROR, PersonalHookRequest,
+    PersonalHookResponse,
+};
 
 use crate::demo::{DEMO_SERVER_URL, SELF_IDENTITY};
 use crate::state::PersonalHookFetch;
@@ -77,6 +80,7 @@ fn fetch_blocking(fetch: &PersonalHookFetch) -> Result<String, String> {
             .json(&PersonalHookRequest {
                 invite_code: fetch.invite_code.clone(),
                 client_id: fetch.client_id.clone(),
+                device_secret: fetch.device_secret.clone(),
             })
             .send()
             .await
@@ -87,7 +91,14 @@ fn fetch_blocking(fetch: &PersonalHookFetch) -> Result<String, String> {
 
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
-            return Err("Senha do servidor recusada.".to_owned());
+            let body_err = response.json::<ErrorResponse>().await.ok().map(|e| e.error);
+            return Err(match body_err.as_deref() {
+                Some(INVALID_DEVICE_SECRET_ERROR) => {
+                    "Este PC foi desvinculado. Use seu código de recuperação.".to_owned()
+                }
+                Some(ACCOUNT_REQUIRED_ERROR) => "Este servidor exige conta vinculada.".to_owned(),
+                _ => "Senha do servidor recusada.".to_owned(),
+            });
         }
         if status == reqwest::StatusCode::NOT_FOUND {
             return Err("Este servidor ainda não suporta URL pessoal.".to_owned());

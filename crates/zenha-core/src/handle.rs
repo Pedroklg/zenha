@@ -83,6 +83,7 @@ impl SessionHandle {
             client_id: String::new(),
             display_name: String::new(),
             invite_code: String::new(),
+            device_secret: None,
             avatar_version: None,
             avatar_cache_dir: None,
             room_keys: BTreeMap::new(),

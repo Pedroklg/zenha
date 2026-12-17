@@ -1,5 +1,6 @@
 //! HTTP router, invite/JWT authentication, API errors and shared state.
 
+mod account;
 mod admin;
 mod avatar;
 mod chat;
@@ -12,6 +13,7 @@ mod rooms;
 mod test_support;
 mod token;
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,7 +27,7 @@ use axum::routing::{delete, get, patch, post, put};
 use subtle::ConstantTimeEq;
 use zenha_protocol::{
     ErrorResponse, MAX_AVATAR_UPLOAD_BYTES, MAX_CLIENT_REPORT_BODY_BYTES, MAX_WEBHOOK_BODY_BYTES,
-    validate_room_name,
+    validate_client_id, validate_device_secret, validate_room_name,
 };
 
 use crate::config::Config;
@@ -37,9 +39,10 @@ const MAX_LIVEKIT_WEBHOOK_BODY_BYTES: usize = 256 * 1024;
 
 pub use self::admin::DEFAULT_ADMIN_FAILURE_DELAY;
 #[cfg(test)]
-use self::rate_limit::AVATAR_RATE_LIMIT;
+use self::rate_limit::{ACCOUNT_REGISTER_RATE_LIMIT, AVATAR_RATE_LIMIT};
 pub use self::rate_limit::{
-    AdminLoginLimiter, AvatarRateLimiter, ChatRateLimiter, RoomUnlockLimiter,
+    AccountRecoverLimiter, AccountRegisterLimiter, AdminLoginLimiter, AvatarRateLimiter,
+    ChatRateLimiter, RoomUnlockLimiter,
 };
 
 pub struct InviteCache {
@@ -115,12 +118,20 @@ pub struct AppState {
     pub avatar_limiter: Arc<AvatarRateLimiter>,
     pub admin_login_limiter: Arc<AdminLoginLimiter>,
     pub unlock_limiter: Arc<RoomUnlockLimiter>,
+    pub account_register_limiter: Arc<AccountRegisterLimiter>,
+    pub account_recover_limiter: Arc<AccountRecoverLimiter>,
     pub admin_failure_delay: Duration,
 }
 
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/account/register", post(account::register_account))
+        .route("/account/recover", post(account::recover_account))
+        .route(
+            "/account/recovery-code",
+            post(account::rotate_recovery_code),
+        )
         .route("/token", post(token::issue_token))
         .route("/personal-hook", post(hooks::issue_personal_hook))
         .route("/rooms", get(rooms::list_rooms))
@@ -174,6 +185,31 @@ pub fn router(state: AppState) -> Router {
             get(admin::admin_list_webhooks).post(admin::admin_create_webhook),
         )
         .route("/admin/webhooks/{id}", delete(admin::admin_delete_webhook))
+        .route("/admin/users", get(admin::admin_list_users))
+        .route(
+            "/admin/users/{user_id}/recovery-ticket",
+            post(admin::admin_create_recovery_ticket),
+        )
+        .route(
+            "/admin/users/{user_id}/devices",
+            delete(admin::admin_unlink_user_devices),
+        )
+        .route(
+            "/admin/rooms/{room}/moderators",
+            get(admin::admin_list_room_moderators),
+        )
+        .route(
+            "/admin/rooms/{room}/moderators/{user_id}",
+            put(admin::admin_add_room_moderator).delete(admin::admin_remove_room_moderator),
+        )
+        .route(
+            "/admin/rooms/{room}/members",
+            get(admin::admin_list_room_members),
+        )
+        .route(
+            "/admin/rooms/{room}/members/{user_id}",
+            put(admin::admin_add_room_member).delete(admin::admin_remove_room_member),
+        )
         .route(
             "/hooks/{id}/{token}",
             post(hooks::post_hook)
@@ -204,6 +240,12 @@ enum ApiError {
     Unauthorized,
     #[error("invalid admin password")]
     InvalidAdminPassword,
+    #[error("invalid device secret")]
+    InvalidDeviceSecret,
+    #[error("invalid recovery code")]
+    InvalidRecoveryCode,
+    #[error("account_required")]
+    AccountRequired,
     #[error("invalid or missing token")]
     InvalidToken,
     #[error("admin privileges required")]
@@ -220,6 +262,8 @@ enum ApiError {
     AdminNotConfigured,
     #[error("room not found")]
     RoomNotFound,
+    #[error("user not found")]
+    UserNotFound,
     #[error("room or participant not found")]
     TargetNotFound,
     #[error("message not found")]
@@ -232,6 +276,8 @@ enum ApiError {
     WebhookLimitReached,
     #[error("message id already exists")]
     MessageConflict,
+    #[error("account_already_claimed")]
+    AccountAlreadyClaimed,
     #[error("maximum room limit reached")]
     RoomLimitReached,
     #[error("cannot delete the last room")]
@@ -246,6 +292,8 @@ enum ApiError {
     InvalidAvatar(String),
     #[error("could not issue token")]
     TokenFailure,
+    #[error("could not generate credentials")]
+    SecretGenerationFailure,
     #[error("room directory unavailable")]
     DirectoryFailure,
     #[error("livekit moderation failed")]
@@ -262,9 +310,12 @@ impl IntoResponse for ApiError {
             Self::MalformedBody | Self::Invalid(_) | Self::InvalidAvatar(_) => {
                 StatusCode::BAD_REQUEST
             }
-            Self::Unauthorized | Self::InvalidAdminPassword | Self::InvalidToken => {
-                StatusCode::UNAUTHORIZED
-            }
+            Self::Unauthorized
+            | Self::InvalidAdminPassword
+            | Self::InvalidDeviceSecret
+            | Self::InvalidRecoveryCode
+            | Self::AccountRequired
+            | Self::InvalidToken => StatusCode::UNAUTHORIZED,
             Self::ForbiddenAdmin
             | Self::ForbiddenRoom
             | Self::ForbiddenMessage
@@ -272,17 +323,21 @@ impl IntoResponse for ApiError {
             | Self::WrongRoomPassword => StatusCode::FORBIDDEN,
             Self::AdminNotConfigured
             | Self::RoomNotFound
+            | Self::UserNotFound
             | Self::TargetNotFound
             | Self::MessageNotFound
             | Self::AvatarNotFound
             | Self::WebhookNotFound => StatusCode::NOT_FOUND,
             Self::MessageConflict
+            | Self::AccountAlreadyClaimed
             | Self::RoomLimitReached
             | Self::WebhookLimitReached
             | Self::CannotDeleteLastRoom => StatusCode::CONFLICT,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            Self::TokenFailure | Self::ChatStoreFailure => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::TokenFailure | Self::SecretGenerationFailure | Self::ChatStoreFailure => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
             Self::DirectoryFailure | Self::ModerationFailure => StatusCode::BAD_GATEWAY,
             Self::ChatUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         };
@@ -338,15 +393,124 @@ fn authenticate_room(
     })
 }
 
-fn authenticate_admin(config: &Config, headers: &HeaderMap) -> Result<String, ApiError> {
-    if config.admin_code_hash.is_none() {
+struct ModerationActor {
+    actor_id: String,
+    role: ModerationRole,
+}
+
+enum ModerationRole {
+    GlobalAdmin,
+    RoomModerator(HashSet<String>),
+}
+
+impl ModerationActor {
+    fn is_global_admin(&self) -> bool {
+        matches!(self.role, ModerationRole::GlobalAdmin)
+    }
+
+    fn can_moderate(&self, room: &str) -> bool {
+        match &self.role {
+            ModerationRole::GlobalAdmin => true,
+            ModerationRole::RoomModerator(rooms) => rooms.contains(room),
+        }
+    }
+}
+
+async fn authenticate_device_secret(
+    state: &AppState,
+    secret: &str,
+    display_name: Option<&str>,
+) -> Result<String, ApiError> {
+    if validate_device_secret(secret).is_err() {
+        return Err(ApiError::InvalidDeviceSecret);
+    }
+    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+    let secret_hash = crate::secrets::hash_device_secret(secret);
+    let updated_name = display_name.map(|name| name.trim().to_owned());
+    chat.authenticate_device(secret_hash, crate::store::now_unix_ms(), updated_name)
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "device authentication lookup failed");
+            ApiError::ChatStoreFailure
+        })?
+        .ok_or(ApiError::InvalidDeviceSecret)
+}
+
+/// Resolves caller identity: `device_secret` overrides `client_id` and refreshes device metadata;
+/// without it, falls back to `client_id` only while `ZENHA_REQUIRE_ACCOUNT` is disabled.
+async fn resolve_request_identity(
+    state: &AppState,
+    device_secret: Option<&str>,
+    client_id: &str,
+    display_name: Option<&str>,
+) -> Result<(String, bool), ApiError> {
+    if let Some(secret) = device_secret {
+        let user_id = authenticate_device_secret(state, secret, display_name).await?;
+        return Ok((user_id, true));
+    }
+    if state.config.require_account {
+        return Err(ApiError::AccountRequired);
+    }
+    validate_client_id(client_id).map_err(|_| ApiError::Invalid("invalid client id"))?;
+    Ok((client_id.to_owned(), false))
+}
+
+async fn authenticate_moderation(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<ModerationActor, ApiError> {
+    if state.config.admin_code_hash.is_none() && state.chat.is_none() {
         return Err(ApiError::AdminNotConfigured);
     }
-    let claims = verify_bearer_claims(config, headers)?;
+    let claims = verify_bearer_claims(&state.config, headers)?;
     if !crate::token::is_admin_claims(&claims) {
         return Err(ApiError::ForbiddenAdmin);
     }
-    Ok(claims.sub)
+    let account_chat = state
+        .chat
+        .as_ref()
+        .filter(|_| crate::token::is_account_admin_claims(&claims));
+    let Some(chat) = account_chat else {
+        // Password-only admin JWTs stay global admins while the admin password is configured.
+        if state.config.admin_code_hash.is_none() {
+            return Err(ApiError::AdminNotConfigured);
+        }
+        return Ok(ModerationActor {
+            actor_id: claims.sub,
+            role: ModerationRole::GlobalAdmin,
+        });
+    };
+    let roles = chat
+        .get_user_roles(claims.sub.clone())
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "loading moderator roles failed");
+            ApiError::ChatStoreFailure
+        })?;
+    if roles.is_admin {
+        Ok(ModerationActor {
+            actor_id: claims.sub,
+            role: ModerationRole::GlobalAdmin,
+        })
+    } else if !roles.moderated_rooms.is_empty() {
+        Ok(ModerationActor {
+            actor_id: claims.sub,
+            role: ModerationRole::RoomModerator(roles.moderated_rooms),
+        })
+    } else {
+        Err(ApiError::ForbiddenAdmin)
+    }
+}
+
+async fn authenticate_global_admin(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<String, ApiError> {
+    let actor = authenticate_moderation(state, headers).await?;
+    if !actor.is_global_admin() {
+        return Err(ApiError::ForbiddenAdmin);
+    }
+    Ok(actor.actor_id)
 }
 
 /// Rooms in list order; without a database, they come from `ZENHA_ROOM_LIST`, with no password or parent room.
@@ -431,14 +595,33 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;
 
-    use zenha_protocol::ROOM_LOCKED_ERROR;
+    use zenha_protocol::{
+        ACCOUNT_ALREADY_CLAIMED_ERROR, ACCOUNT_REQUIRED_ERROR, INVALID_DEVICE_SECRET_ERROR,
+        INVALID_RECOVERY_CODE_ERROR, ROOM_LOCKED_ERROR,
+    };
 
     use super::test_support::app;
     use super::{ApiError, invite_matches};
 
     #[test]
-    fn room_locked_error_text_matches_the_protocol() {
+    fn protocol_error_codes_match_api_errors() {
         assert_eq!(ApiError::RoomLocked.to_string(), ROOM_LOCKED_ERROR);
+        assert_eq!(
+            ApiError::AccountAlreadyClaimed.to_string(),
+            ACCOUNT_ALREADY_CLAIMED_ERROR
+        );
+        assert_eq!(
+            ApiError::AccountRequired.to_string(),
+            ACCOUNT_REQUIRED_ERROR
+        );
+        assert_eq!(
+            ApiError::InvalidDeviceSecret.to_string(),
+            INVALID_DEVICE_SECRET_ERROR
+        );
+        assert_eq!(
+            ApiError::InvalidRecoveryCode.to_string(),
+            INVALID_RECOVERY_CODE_ERROR
+        );
     }
 
     #[tokio::test]

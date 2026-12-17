@@ -1,5 +1,6 @@
 //! Main session loop and dispatch of commands and backend events.
 
+mod account;
 mod admin;
 mod audio;
 mod avatar;
@@ -58,6 +59,9 @@ struct Session {
     avatar_downloads: HashSet<(String, String)>,
     rooms_tx: UnboundedSender<Result<Vec<RoomSummary>, SessionError>>,
     room_parents: HashMap<String, String>,
+    accounts_unsupported: bool,
+    account_already_claimed: bool,
+    auto_admin_checked: bool,
 }
 
 pub(crate) async fn run(
@@ -95,6 +99,9 @@ pub(crate) async fn run(
         avatar_downloads: HashSet::new(),
         rooms_tx,
         room_parents: HashMap::new(),
+        accounts_unsupported: false,
+        account_already_claimed: false,
+        auto_admin_checked: false,
     };
     loop {
         tokio::select! {
@@ -105,7 +112,7 @@ pub(crate) async fn run(
             input = session.phase.wait() => session.on_input(input).await,
             Some(thumb) = thumbnail_rx.recv() => session.on_thumbnail(thumb),
             Some(avatar_event) = avatar_rx.recv() => session.on_avatar_task_event(avatar_event).await,
-            Some(rooms) = rooms_rx.recv() => session.on_rooms(rooms),
+            Some(rooms) = rooms_rx.recv() => session.on_rooms(rooms).await,
             _ = wait_optional(&mut session.rooms_refresh_sleep) => {
                 session.rooms_refresh_sleep = None;
                 session.refresh_rooms_or_queue();
@@ -167,6 +174,8 @@ impl Session {
             Command::AdminLogin { password } => self.admin_login(password).await,
             Command::AdminLogout => self.admin_logout(),
             Command::Admin(action) => self.run_admin_action(action).await,
+            Command::RecoverAccount { code } => self.recover_account(code).await,
+            Command::RotateRecoveryCode => self.rotate_recovery_code().await,
         }
     }
 

@@ -1,10 +1,15 @@
 use std::collections::BTreeMap;
 
 use reqwest::StatusCode;
-use zenha_protocol::{ROOM_KEYS_HEADER, ROOM_LOCKED_ERROR, TokenRequest};
+use zenha_protocol::{
+    ACCOUNT_ALREADY_CLAIMED_ERROR, ACCOUNT_REQUIRED_ERROR, DEVICE_SECRET_HEADER,
+    INVALID_DEVICE_SECRET_ERROR, INVALID_RECOVERY_CODE_ERROR, ROOM_KEYS_HEADER, ROOM_LOCKED_ERROR,
+    TokenRequest,
+};
 
 use super::errors::{
-    admin_login_error, admin_status_error, avatar_status_error, chat_status_error, status_error,
+    admin_login_error, admin_status_error, avatar_status_error, chat_status_error,
+    recover_account_error, register_account_error, rotate_recovery_code_error, status_error,
     token_status_error, unlock_status_error,
 };
 use super::{HttpTokenClient, INVITE_HEADER};
@@ -18,7 +23,7 @@ fn room_keys_go_in_the_rooms_header_and_the_token_body() {
         ("vip".to_owned(), "k2".to_owned()),
     ]);
     let rooms = client
-        .rooms_http_request("convite", &keys, Some("admin-jwt"))
+        .rooms_http_request("convite", &keys, Some("admin-jwt"), Some("dev-secret-1"))
         .build()
         .unwrap();
     assert_eq!(rooms.url().as_str(), "http://server.invalid/rooms");
@@ -28,12 +33,14 @@ fn room_keys_go_in_the_rooms_header_and_the_token_body() {
         rooms.headers()[reqwest::header::AUTHORIZATION],
         "Bearer admin-jwt"
     );
+    assert_eq!(rooms.headers()[DEVICE_SECRET_HEADER], "dev-secret-1");
     let plain = client
-        .rooms_http_request("convite", &BTreeMap::new(), None)
+        .rooms_http_request("convite", &BTreeMap::new(), None, None)
         .build()
         .unwrap();
     assert!(!plain.headers().contains_key(ROOM_KEYS_HEADER));
     assert!(!plain.headers().contains_key(reqwest::header::AUTHORIZATION));
+    assert!(!plain.headers().contains_key(DEVICE_SECRET_HEADER));
 
     let token = client
         .token_http_request(&TokenRequest {
@@ -42,6 +49,7 @@ fn room_keys_go_in_the_rooms_header_and_the_token_body() {
             room: "vip".to_owned(),
             invite_code: "convite".to_owned(),
             room_key: Some("k2".to_owned()),
+            device_secret: None,
         })
         .build()
         .unwrap();
@@ -61,16 +69,82 @@ fn room_lock_status_mapping() {
         SessionError::TokenServer(_)
     ));
     assert_eq!(
-        unlock_status_error(StatusCode::FORBIDDEN),
+        token_status_error(
+            StatusCode::UNAUTHORIZED,
+            Some(INVALID_DEVICE_SECRET_ERROR),
+            "vip"
+        ),
+        SessionError::DeviceSecretRejected
+    );
+    assert_eq!(
+        token_status_error(
+            StatusCode::UNAUTHORIZED,
+            Some(ACCOUNT_REQUIRED_ERROR),
+            "vip"
+        ),
+        SessionError::AccountRequired
+    );
+    assert_eq!(
+        unlock_status_error(StatusCode::FORBIDDEN, None),
         SessionError::RoomPasswordRejected
     );
     assert_eq!(
-        unlock_status_error(StatusCode::TOO_MANY_REQUESTS),
+        unlock_status_error(StatusCode::TOO_MANY_REQUESTS, None),
         SessionError::RoomUnlockRateLimited
     );
     assert_eq!(
-        unlock_status_error(StatusCode::UNAUTHORIZED),
+        unlock_status_error(StatusCode::UNAUTHORIZED, None),
         SessionError::InviteRejected
+    );
+    assert_eq!(
+        unlock_status_error(StatusCode::UNAUTHORIZED, Some(INVALID_DEVICE_SECRET_ERROR)),
+        SessionError::DeviceSecretRejected
+    );
+}
+
+#[test]
+fn account_status_mapping_distinguishes_errors() {
+    assert_eq!(
+        register_account_error(StatusCode::CONFLICT, Some(ACCOUNT_ALREADY_CLAIMED_ERROR)),
+        SessionError::AccountAlreadyClaimed
+    );
+    assert_eq!(
+        register_account_error(StatusCode::NOT_FOUND, None),
+        SessionError::AccountUnsupported
+    );
+    assert_eq!(
+        register_account_error(StatusCode::SERVICE_UNAVAILABLE, None),
+        SessionError::AccountUnsupported
+    );
+    assert_eq!(
+        register_account_error(StatusCode::UNAUTHORIZED, None),
+        SessionError::InviteRejected
+    );
+    assert_eq!(
+        register_account_error(StatusCode::TOO_MANY_REQUESTS, None),
+        SessionError::AccountRateLimited
+    );
+
+    assert_eq!(
+        recover_account_error(StatusCode::UNAUTHORIZED, Some(INVALID_RECOVERY_CODE_ERROR)),
+        SessionError::InvalidRecoveryCode
+    );
+    assert_eq!(
+        recover_account_error(StatusCode::UNAUTHORIZED, Some("invalid invite code")),
+        SessionError::InviteRejected
+    );
+    assert_eq!(
+        recover_account_error(StatusCode::NOT_FOUND, None),
+        SessionError::AccountUnsupported
+    );
+
+    assert_eq!(
+        rotate_recovery_code_error(StatusCode::UNAUTHORIZED, Some(INVALID_DEVICE_SECRET_ERROR)),
+        SessionError::DeviceSecretRejected
+    );
+    assert_eq!(
+        rotate_recovery_code_error(StatusCode::NOT_FOUND, None),
+        SessionError::AccountUnsupported
     );
 }
 
@@ -154,6 +228,18 @@ fn admin_login_status_mapping_distinguishes_errors() {
     assert_eq!(
         admin_login_error(StatusCode::UNAUTHORIZED, Some("invalid admin password")),
         SessionError::AdminInvalidPassword
+    );
+    assert_eq!(
+        admin_login_error(StatusCode::UNAUTHORIZED, Some(INVALID_DEVICE_SECRET_ERROR)),
+        SessionError::DeviceSecretRejected
+    );
+    assert_eq!(
+        admin_login_error(StatusCode::UNAUTHORIZED, Some(ACCOUNT_REQUIRED_ERROR)),
+        SessionError::AccountRequired
+    );
+    assert_eq!(
+        admin_login_error(StatusCode::FORBIDDEN, Some("admin privileges required")),
+        SessionError::AdminForbidden
     );
     assert_eq!(
         admin_login_error(StatusCode::NOT_FOUND, Some("not found")),

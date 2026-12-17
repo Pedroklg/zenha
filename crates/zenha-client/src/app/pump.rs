@@ -145,7 +145,7 @@ impl App {
             let is_invite = matches!(link, StartupLink::Invite(_));
             self.state.apply_startup_link(link);
             if is_invite && matches!(self.state.screen, Screen::Lobby) {
-                self.session.configure(self.state.credentials());
+                self.configure_session();
             }
             self.flush_state_effects(ctx);
         }

@@ -6,13 +6,13 @@ use eframe::egui::{
 
 use crate::chat_images::ChatImages;
 use crate::icons;
-use crate::state::{ConnectionStatus, RoomState, UserAction};
+use crate::state::{AccountState, ConnectionStatus, RoomState, UserAction};
 use crate::theme;
 use crate::views::chat::{self, ChatPlacement};
 use crate::views::room_watch::fullscreen_on_double_click;
 use crate::views::share::VideoRenderer;
 
-use super::banners::{collapsed_chat_notice_banner, share_error_banner};
+use super::banners::{account_recovery_banner, collapsed_chat_notice_banner, share_error_banner};
 use super::streams::stream_lines;
 
 const WARN_BG: Color32 = Color32::from_rgb(0x2B, 0x24, 0x12);
@@ -95,13 +95,18 @@ pub(super) struct Renderers<'a> {
     pub(super) images: &'a mut ChatImages,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "room renderers, account and chat controls share the center panel"
+)]
 pub(super) fn room_center(
     ui: &mut egui::Ui,
     state: &mut RoomState,
     renderers: Renderers<'_>,
     stream_volume: u8,
     side_chat_visible: bool,
-    is_admin: bool,
+    can_moderate: bool,
+    account: &mut AccountState,
     actions: &mut Vec<UserAction>,
 ) {
     ui.painter()
@@ -117,7 +122,7 @@ pub(super) fn room_center(
         actions,
     );
     let chat_visible = side_chat_visible || state.share.watching.is_none();
-    notices(ui, state, chat_visible, actions);
+    notices(ui, state, chat_visible, account, actions);
 
     ui.spacing_mut().item_spacing = item_spacing;
 
@@ -131,7 +136,7 @@ pub(super) fn room_center(
             &mut state.chat,
             &state.participants,
             &state.local_identity,
-            is_admin,
+            can_moderate,
             renderers.images,
             ChatPlacement::Center,
         ));
@@ -142,9 +147,11 @@ fn notices(
     ui: &mut egui::Ui,
     state: &RoomState,
     chat_visible: bool,
+    account: &mut AccountState,
     actions: &mut Vec<UserAction>,
 ) {
-    let any = state.status != ConnectionStatus::Connected
+    let any = account.recovery_prompt.is_some()
+        || state.status != ConnectionStatus::Connected
         || (state.missing_device_notice.is_some() && !state.missing_device_dismissed)
         || state.share.error.is_some()
         || (!chat_visible && state.chat.notice.is_some());
@@ -160,6 +167,7 @@ fn notices(
         })
         .show(ui, |ui| {
             connection_status_banner(ui, state.status);
+            account_recovery_banner(ui, account, actions);
             missing_device_banner(ui, state, actions);
             share_error_banner(ui, state.share.error.as_deref(), actions);
             collapsed_chat_notice_banner(ui, state, chat_visible, actions);

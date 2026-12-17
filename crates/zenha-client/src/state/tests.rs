@@ -230,6 +230,7 @@ fn settings_tab_is_remembered_and_confirmations_guard_destructive_actions() {
 
     // Admin rotate invite requires confirmation when valid.
     state.admin.active = true;
+    state.admin.is_global_admin = true;
     state.admin.new_invite_input = "nova-senha-123".to_owned();
     assert!(
         state

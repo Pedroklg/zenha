@@ -3,6 +3,7 @@ mod config;
 mod directory;
 mod room_access;
 mod routes;
+mod secrets;
 mod store;
 mod token;
 
@@ -15,8 +16,8 @@ use tokio::net::TcpListener;
 use crate::config::Config;
 use crate::directory::{LiveKitDirectory, OccupantsCache};
 use crate::routes::{
-    AdminLoginLimiter, AppState, AvatarRateLimiter, ChatRateLimiter, DEFAULT_ADMIN_FAILURE_DELAY,
-    InviteCache, RoomUnlockLimiter, router,
+    AccountRecoverLimiter, AccountRegisterLimiter, AdminLoginLimiter, AppState, AvatarRateLimiter,
+    ChatRateLimiter, DEFAULT_ADMIN_FAILURE_DELAY, InviteCache, RoomUnlockLimiter, router,
 };
 use crate::store::ChatStore;
 
@@ -93,6 +94,8 @@ async fn main() -> anyhow::Result<()> {
         avatar_limiter: Arc::new(AvatarRateLimiter::default()),
         admin_login_limiter: Arc::new(AdminLoginLimiter::default()),
         unlock_limiter: Arc::new(RoomUnlockLimiter::default()),
+        account_register_limiter: Arc::new(AccountRegisterLimiter::default()),
+        account_recover_limiter: Arc::new(AccountRecoverLimiter::default()),
         admin_failure_delay: DEFAULT_ADMIN_FAILURE_DELAY,
     };
 

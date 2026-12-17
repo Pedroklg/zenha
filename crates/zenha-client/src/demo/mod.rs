@@ -12,10 +12,11 @@ mod webhooks;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use zenha_protocol::{AdminWebhook, VoiceState};
+use zenha_core::{DeviceSecret, RecoveryCode};
+use zenha_protocol::{AdminUser, AdminWebhook, VoiceState};
 
 use crate::core_session::TestFeed;
-use crate::ui_model::{ParticipantView, SessionPort, UiCommand, UiEvent};
+use crate::ui_model::{Credentials, ParticipantView, SessionPort, UiCommand, UiEvent};
 
 pub use fixtures::demo_avatar_image;
 
@@ -25,6 +26,8 @@ pub const DEMO_SERVER_URL: &str = "https://demo.zenha.local";
 pub const DEMO_PASSWORD: &str = "demo";
 pub const DEMO_AVATAR_IDENTITY: &str = "demo-ana";
 pub const DEMO_AVATAR_VERSION: &str = "demo";
+pub const DEMO_RECOVERY_CODE: &str = "DEMO2-ZENHA-34567-89ABC";
+pub const DEMO_MOD_PASSWORD: &str = "mod";
 const FAILING_ROOM: &str = "falha";
 /// Password of the "VIP" room (and its child "Cantinho") in demo mode.
 pub const DEMO_ROOM_PASSWORD: &str = "demo";
@@ -126,7 +129,14 @@ pub struct DemoSession {
     rooms_list: Vec<DemoRoom>,
     unlocked: Vec<String>,
     room_counter: u64,
+    emit_initial_account: bool,
+    initial_account_sent: bool,
     admin_active: bool,
+    admin_is_global: bool,
+    admin_moderated_rooms: Vec<String>,
+    demo_users: Vec<AdminUser>,
+    ticket_counter: u64,
+    recovery_counter: u64,
     webhooks: Vec<AdminWebhook>,
     webhook_counter: u64,
     participants: Vec<ParticipantView>,
@@ -146,7 +156,12 @@ pub struct DemoSession {
 impl DemoSession {
     pub fn new() -> Self {
         chat::prepare_demo_image();
-        Self::with_delays(DemoDelays::default())
+        Self::with_delays(DemoDelays::default()).with_initial_account()
+    }
+
+    pub fn with_initial_account(mut self) -> Self {
+        self.emit_initial_account = true;
+        self
     }
 
     pub fn with_delays(delays: DemoDelays) -> Self {
@@ -202,7 +217,14 @@ impl DemoSession {
             ],
             unlocked: Vec::new(),
             room_counter: 0,
+            emit_initial_account: false,
+            initial_account_sent: false,
             admin_active: false,
+            admin_is_global: false,
+            admin_moderated_rooms: Vec::new(),
+            demo_users: Self::initial_demo_users(),
+            ticket_counter: 0,
+            recovery_counter: 0,
             webhooks: Self::demo_webhooks(),
             webhook_counter: 0,
             participants: Vec::new(),
@@ -239,6 +261,52 @@ impl DemoSession {
             avatar_version: None,
         }
     }
+
+    pub(super) fn can_moderate_room(&self, room: &str) -> bool {
+        self.admin_active
+            && (self.admin_is_global || self.admin_moderated_rooms.iter().any(|r| r == room))
+    }
+
+    fn initial_demo_users() -> Vec<AdminUser> {
+        vec![
+            AdminUser {
+                user_id: SELF_IDENTITY.to_owned(),
+                last_name: SELF_NAME.to_owned(),
+                is_admin: true,
+                moderated_rooms: Vec::new(),
+                member_rooms: Vec::new(),
+                device_count: 1,
+                last_used_unix_ms: Some(1_712_000_000_000),
+            },
+            AdminUser {
+                user_id: DEMO_AVATAR_IDENTITY.to_owned(),
+                last_name: "Ana".to_owned(),
+                is_admin: false,
+                moderated_rooms: vec!["geral".to_owned()],
+                member_rooms: vec!["vip".to_owned()],
+                device_count: 2,
+                last_used_unix_ms: Some(1_711_900_000_000),
+            },
+            AdminUser {
+                user_id: "demo-bruno".to_owned(),
+                last_name: "Bruno".to_owned(),
+                is_admin: false,
+                moderated_rooms: Vec::new(),
+                member_rooms: Vec::new(),
+                device_count: 1,
+                last_used_unix_ms: Some(1_711_500_000_000),
+            },
+            AdminUser {
+                user_id: "demo-carla".to_owned(),
+                last_name: "Carla".to_owned(),
+                is_admin: false,
+                moderated_rooms: Vec::new(),
+                member_rooms: vec!["vip".to_owned()],
+                device_count: 1,
+                last_used_unix_ms: None,
+            },
+        ]
+    }
 }
 
 impl Default for DemoSession {
@@ -248,6 +316,23 @@ impl Default for DemoSession {
 }
 
 impl SessionPort for DemoSession {
+    fn configure(&mut self, credentials: Credentials) {
+        if self.emit_initial_account
+            && !self.initial_account_sent
+            && credentials.device_secret.is_none()
+        {
+            self.initial_account_sent = true;
+            self.schedule(
+                Duration::ZERO,
+                UiEvent::AccountReady {
+                    user_id: SELF_IDENTITY.to_owned(),
+                    device_secret: DeviceSecret("demo-device-secret".to_owned()),
+                    recovery_code: RecoveryCode(DEMO_RECOVERY_CODE.to_owned()),
+                },
+            );
+        }
+    }
+
     fn send(&self, command: UiCommand) {
         if self.commands_tx.send(command).is_err() {
             tracing::warn!("demo session command channel closed");

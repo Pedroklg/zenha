@@ -8,7 +8,9 @@ use eframe::egui::{
 use zenha_protocol::{RoomSummary, VoiceState};
 
 use crate::icons;
-use crate::state::{LocalShare, ShareState, UserAction, participant_volume_for, sidebar_order};
+use crate::state::{
+    LocalShare, ModerationScope, ShareState, UserAction, participant_volume_for, sidebar_order,
+};
 use crate::theme;
 use crate::ui_model::ParticipantView;
 use crate::views::participant_menu::{
@@ -57,7 +59,7 @@ pub(super) struct RoomsListView<'a> {
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
     pub(super) rooms_error: Option<&'a str>,
-    pub(super) is_admin: bool,
+    pub(super) moderation: &'a ModerationScope,
 }
 
 pub(super) fn rooms_list(
@@ -112,7 +114,7 @@ pub(super) fn rooms_list(
                     };
                     actions.push(action);
                 }
-                if view.is_admin {
+                if view.moderation.can_manage_server() {
                     row_resp.context_menu(|ui| {
                         if ui.button("Editar").clicked() {
                             actions.push(UserAction::OpenEditRoom(summary.name.clone()));
@@ -424,12 +426,13 @@ fn occupant_menu<'a>(
     summary: &'a RoomSummary,
     view: &RoomsListView<'a>,
 ) -> Option<ParticipantMenuCtx<'a>> {
+    let can_moderate = view.moderation.can_moderate_room(&summary.name);
     let is_self = |id: &str| !view.local_identity.is_empty() && id == view.local_identity;
     let menu = |identity, current_volume, stream| ParticipantMenuCtx {
         identity,
         current_volume,
         stream,
-        is_admin: view.is_admin,
+        is_admin: can_moderate,
         current_room: &summary.name,
         rooms: view.rooms,
     };
@@ -448,7 +451,7 @@ fn occupant_menu<'a>(
         let volume = participant_volume_for(view.participant_volumes, id);
         return Some(menu(id, Some(volume), stream));
     }
-    if !view.is_admin || summary.identities.len() != summary.participants.len() {
+    if !can_moderate || summary.identities.len() != summary.participants.len() {
         return None;
     }
     summary
@@ -681,7 +684,7 @@ mod tests {
             participants: Vec<ParticipantView>,
             volumes: BTreeMap<String, u16>,
             rooms: Vec<RoomSummary>,
-            is_admin: bool,
+            moderation: ModerationScope,
             actions: Vec<UserAction>,
         }
 
@@ -733,7 +736,7 @@ mod tests {
                             participant_volumes: &state.volumes,
                             rooms: &state.rooms,
                             rooms_error: None,
-                            is_admin: state.is_admin,
+                            moderation: &state.moderation,
                         },
                         &mut state.actions,
                     );
@@ -747,7 +750,10 @@ mod tests {
                     ],
                     volumes: BTreeMap::new(),
                     rooms,
-                    is_admin: true,
+                    moderation: ModerationScope {
+                        is_global_admin: true,
+                        moderated_rooms: Vec::new(),
+                    },
                     actions: Vec::new(),
                 },
             );
@@ -828,14 +834,17 @@ mod tests {
         assert!(harness.query_by_label("Desligar microfone dele").is_some());
 
         // Non-admin does not open menu in another room.
-        harness.state_mut().is_admin = false;
+        harness.state_mut().moderation = ModerationScope::default();
         harness.run_steps(2);
         harness.get_by_label("Carla").click_secondary();
         harness.run_steps(4);
         assert!(!is_participant_menu_open(&harness.ctx, "id-carla"));
 
         // Admin in Lobby (no current room) can still open menu on Carla, and never on self.
-        harness.state_mut().is_admin = true;
+        harness.state_mut().moderation = ModerationScope {
+            is_global_admin: true,
+            moderated_rooms: Vec::new(),
+        };
         harness.state_mut().current_room = None;
         harness.state_mut().participants.clear();
         harness.run_steps(2);
@@ -845,5 +854,90 @@ mod tests {
         harness.get_by_label("Carla").click_secondary();
         harness.run_steps(4);
         assert!(is_participant_menu_open(&harness.ctx, "id-carla"));
+    }
+
+    #[test]
+    fn room_moderator_sees_moderation_menu_only_in_assigned_rooms_and_no_create_room_button() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        struct ModHarness {
+            rooms: Vec<RoomSummary>,
+            volumes: BTreeMap<String, u16>,
+            moderation: ModerationScope,
+            actions: Vec<UserAction>,
+        }
+
+        let rooms = vec![
+            RoomSummary {
+                name: "geral".to_owned(),
+                title: "Geral".to_owned(),
+                participants: vec!["Ana".to_owned()],
+                identities: vec!["id-ana".to_owned()],
+                participant_count: 1,
+                ..RoomSummary::default()
+            },
+            RoomSummary {
+                name: "jogos".to_owned(),
+                title: "Jogos".to_owned(),
+                participants: vec!["Carla".to_owned()],
+                identities: vec!["id-carla".to_owned()],
+                participant_count: 1,
+                ..RoomSummary::default()
+            },
+        ];
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 420.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut ModHarness| {
+                    rooms_list(
+                        ui,
+                        RoomsListView {
+                            current_room: None,
+                            local_identity: "id-self",
+                            participants: &[],
+                            share: None,
+                            stream_volume: 100,
+                            participant_volumes: &state.volumes,
+                            rooms: &state.rooms,
+                            rooms_error: None,
+                            moderation: &state.moderation,
+                        },
+                        &mut state.actions,
+                    );
+                },
+                ModHarness {
+                    rooms,
+                    volumes: BTreeMap::new(),
+                    moderation: ModerationScope {
+                        is_global_admin: false,
+                        moderated_rooms: vec!["geral".to_owned()],
+                    },
+                    actions: Vec::new(),
+                },
+            );
+        harness.run_steps(2);
+
+        // Room moderator does not see the "+" create room button or room CRUD context menu.
+        assert!(harness.query_by_label("+").is_none());
+        harness.get_by_label("Geral").click_secondary();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Editar").is_none());
+        assert!(harness.query_by_label("Apagar").is_none());
+
+        // Cannot moderate occupant in unassigned room "Jogos".
+        harness.get_by_label("Carla").click_secondary();
+        harness.run_steps(3);
+        assert!(!is_participant_menu_open(&harness.ctx, "id-carla"));
+
+        // Can moderate occupant in assigned room "Geral".
+        harness.get_by_label("Ana").click_secondary();
+        harness.run_steps(4);
+        assert!(is_participant_menu_open(&harness.ctx, "id-ana"));
+        assert!(harness.query_by_label("Desligar microfone dele").is_some());
+        assert!(harness.query_by_label("Remover da sala").is_some());
     }
 }

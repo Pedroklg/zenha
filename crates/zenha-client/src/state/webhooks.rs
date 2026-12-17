@@ -61,7 +61,7 @@ impl WebhooksState {
 
 impl AppState {
     pub(super) fn request_webhooks(&mut self) -> Option<UiCommand> {
-        if !self.admin.active || self.admin.webhooks.requested {
+        if !self.admin.is_global_admin() || self.admin.webhooks.requested {
             return None;
         }
         self.admin.webhooks.requested = true;
@@ -69,7 +69,7 @@ impl AppState {
     }
 
     pub(super) fn create_webhook(&mut self) -> Vec<UiCommand> {
-        if !self.admin.active || self.admin.webhooks.creating {
+        if !self.admin.is_global_admin() || self.admin.webhooks.creating {
             return Vec::new();
         }
         let name = self.admin.webhooks.new_name.trim().to_owned();
@@ -110,7 +110,7 @@ impl AppState {
     }
 
     pub(super) fn open_revoke_webhook(&mut self, id: String) {
-        if !self.admin.active {
+        if !self.admin.is_global_admin() {
             return;
         }
         let Some(webhook) = self.admin.webhooks.items.iter().find(|w| w.id == id) else {
@@ -123,14 +123,14 @@ impl AppState {
     }
 
     pub(super) fn on_webhooks_listed(&mut self, webhooks: Vec<AdminWebhook>) {
-        if self.admin.active {
+        if self.admin.is_global_admin() {
             self.admin.webhooks.items = webhooks;
         }
     }
 
     pub(super) fn on_webhook_created(&mut self, created: CreatedWebhook) {
         self.admin.webhooks.creating = false;
-        if !self.admin.active {
+        if !self.admin.is_global_admin() {
             return;
         }
         let CreatedWebhook { webhook, url } = created;
@@ -203,7 +203,11 @@ mod tests {
                 ..RoomSummary::default()
             },
         ]));
-        state.apply_event(UiEvent::AdminChanged { active: true });
+        state.apply_event(UiEvent::AdminChanged {
+            active: true,
+            is_admin: true,
+            moderated_rooms: Vec::new(),
+        });
         state
     }
 
@@ -246,7 +250,11 @@ mod tests {
         let mut state = state_with_code();
         state.handle_action(UserAction::SubmitOnboarding);
         state.handle_action(UserAction::OpenSettings);
-        state.apply_event(UiEvent::AdminChanged { active: true });
+        state.apply_event(UiEvent::AdminChanged {
+            active: true,
+            is_admin: true,
+            moderated_rooms: Vec::new(),
+        });
         assert!(state.take_pending_commands().contains(&list_command()));
     }
 
@@ -380,7 +388,11 @@ mod tests {
         assert_eq!(state.admin.webhooks.items.len(), 1);
 
         show(&mut state);
-        state.apply_event(UiEvent::AdminChanged { active: false });
+        state.apply_event(UiEvent::AdminChanged {
+            active: false,
+            is_admin: false,
+            moderated_rooms: Vec::new(),
+        });
         assert!(state.admin.webhooks.created.is_none());
         assert!(state.admin.webhooks.items.is_empty());
     }

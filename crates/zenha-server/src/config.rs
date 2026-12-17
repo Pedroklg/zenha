@@ -23,6 +23,7 @@ pub struct Config {
     pub token_ttl_secs: u64,
     pub rooms: Vec<String>,
     pub chat_db_path: PathBuf,
+    pub require_account: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -96,6 +97,10 @@ impl Config {
             token_ttl_secs: parse_token_ttl(lookup("ZENHA_TOKEN_TTL_SECS").as_deref())?,
             rooms: parse_room_list(lookup("ZENHA_ROOM_LIST").as_deref())?,
             chat_db_path: PathBuf::from(chat_db_path),
+            require_account: parse_bool_flag(
+                "ZENHA_REQUIRE_ACCOUNT",
+                lookup("ZENHA_REQUIRE_ACCOUNT").as_deref(),
+            )?,
         })
     }
 }
@@ -177,6 +182,28 @@ pub fn parse_room_list(value: Option<&str>) -> Result<Vec<String>, ConfigError> 
     Ok(rooms)
 }
 
+pub fn parse_bool_flag(name: &'static str, value: Option<&str>) -> Result<bool, ConfigError> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(false);
+    };
+    if value.eq_ignore_ascii_case("1")
+        || value.eq_ignore_ascii_case("true")
+        || value.eq_ignore_ascii_case("yes")
+    {
+        Ok(true)
+    } else if value.eq_ignore_ascii_case("0")
+        || value.eq_ignore_ascii_case("false")
+        || value.eq_ignore_ascii_case("no")
+    {
+        Ok(false)
+    } else {
+        Err(ConfigError::Invalid {
+            name,
+            reason: format!("expected true/false or 1/0, got {value:?}"),
+        })
+    }
+}
+
 // Secrets never reach the logs.
 impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -186,6 +213,7 @@ impl fmt::Debug for Config {
             .field("token_ttl_secs", &self.token_ttl_secs)
             .field("rooms", &self.rooms)
             .field("chat_db_path", &self.chat_db_path)
+            .field("require_account", &self.require_account)
             .finish_non_exhaustive()
     }
 }
@@ -261,6 +289,38 @@ mod tests {
         assert_eq!(config.rooms, vec!["geral", "jogos", "afk"]);
         assert_eq!(config.bind_addr.to_string(), "127.0.0.1:8787");
         assert_eq!(config.chat_db_path, std::path::Path::new("chat.db"));
+        assert!(!config.require_account);
+    }
+
+    #[test]
+    fn from_lookup_parses_require_account_flag() {
+        for truthy in ["1", "true", "TRUE", " yes "] {
+            let cfg = Config::from_lookup(|name| match name {
+                "ZENHA_REQUIRE_ACCOUNT" => Some(truthy.to_owned()),
+                _ => lookup(name),
+            })
+            .unwrap();
+            assert!(cfg.require_account, "{truthy:?}");
+        }
+        for falsy in ["", "   ", "0", "false", "NO"] {
+            let cfg = Config::from_lookup(|name| match name {
+                "ZENHA_REQUIRE_ACCOUNT" => Some(falsy.to_owned()),
+                _ => lookup(name),
+            })
+            .unwrap();
+            assert!(!cfg.require_account, "{falsy:?}");
+        }
+        let invalid = Config::from_lookup(|name| match name {
+            "ZENHA_REQUIRE_ACCOUNT" => Some("maybe".to_owned()),
+            _ => lookup(name),
+        });
+        assert!(matches!(
+            invalid,
+            Err(ConfigError::Invalid {
+                name: "ZENHA_REQUIRE_ACCOUNT",
+                ..
+            })
+        ));
     }
 
     #[test]

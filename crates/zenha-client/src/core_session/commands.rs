@@ -49,6 +49,8 @@ pub(super) fn to_core(command: UiCommand) -> Command {
         UiCommand::AdminLogin { password } => Command::AdminLogin { password },
         UiCommand::AdminLogout => Command::AdminLogout,
         UiCommand::Admin(action) => Command::Admin(action),
+        UiCommand::RecoverAccount { code } => Command::RecoverAccount { code },
+        UiCommand::RotateRecoveryCode => Command::RotateRecoveryCode,
     }
 }
 

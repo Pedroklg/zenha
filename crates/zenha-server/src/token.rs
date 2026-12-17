@@ -10,6 +10,8 @@ use crate::room_access::hmac_sha256;
 
 pub const ADMIN_TOKEN_KIND: &str = "zenha-admin";
 pub const ADMIN_ROLE_ATTR: &str = "zenha_role";
+pub const ADMIN_AUTH_ATTR: &str = "zenha_auth";
+pub const ADMIN_AUTH_ACCOUNT: &str = "account";
 
 const SERVER_TOKEN_TTL_SECS: u64 = 60;
 const NBF_LEEWAY_SECS: i64 = 5;
@@ -148,16 +150,39 @@ pub fn mint(config: &Config, identity: &str, name: &str, room: &str) -> Result<S
 }
 
 pub fn mint_admin(config: &Config, client_id: &str) -> Result<(String, u64), TokenError> {
+    mint_admin_with_attributes(
+        config,
+        client_id,
+        HashMap::from([(ADMIN_ROLE_ATTR.to_owned(), "admin".to_owned())]),
+    )
+}
+
+pub fn mint_account_admin(config: &Config, user_id: &str) -> Result<(String, u64), TokenError> {
+    mint_admin_with_attributes(
+        config,
+        user_id,
+        HashMap::from([
+            (ADMIN_ROLE_ATTR.to_owned(), "admin".to_owned()),
+            (ADMIN_AUTH_ATTR.to_owned(), ADMIN_AUTH_ACCOUNT.to_owned()),
+        ]),
+    )
+}
+
+fn mint_admin_with_attributes(
+    config: &Config,
+    subject: &str,
+    attributes: HashMap<String, String>,
+) -> Result<(String, u64), TokenError> {
     let now = now_unix_secs()?;
     let exp = expiry_from(now, config.token_ttl_secs);
     let claims = Claims {
         iss: config.livekit_api_key.clone(),
-        sub: client_id.to_owned(),
+        sub: subject.to_owned(),
         nbf: now,
         exp,
         name: String::new(),
         kind: ADMIN_TOKEN_KIND.to_owned(),
-        attributes: HashMap::from([(ADMIN_ROLE_ATTR.to_owned(), "admin".to_owned())]),
+        attributes,
         video: VideoGrants {
             room_join: false,
             room: String::new(),
@@ -283,6 +308,14 @@ pub fn is_admin_claims(claims: &Claims) -> bool {
         && !claims.video.room_list
 }
 
+pub fn is_account_admin_claims(claims: &Claims) -> bool {
+    is_admin_claims(claims)
+        && claims
+            .attributes
+            .get(ADMIN_AUTH_ATTR)
+            .is_some_and(|auth| auth == ADMIN_AUTH_ACCOUNT)
+}
+
 fn base64_encode(input: &[u8], table: &[u8; 64], pad: bool) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
@@ -306,7 +339,7 @@ fn base64_encode(input: &[u8], table: &[u8; 64], pad: bool) -> String {
     out
 }
 
-fn base64url_encode(input: &[u8]) -> String {
+pub(crate) fn base64url_encode(input: &[u8]) -> String {
     base64_encode(input, BASE64URL_TABLE, false)
 }
 
@@ -384,6 +417,7 @@ mod tests {
             token_ttl_secs: 600,
             rooms: vec!["geral".to_owned()],
             chat_db_path: PathBuf::from("chat.db"),
+            require_account: false,
         }
     }
 
@@ -395,6 +429,7 @@ mod tests {
         assert_eq!(claims.sub, "admin-client-1");
         assert_eq!(expires_at, u64::try_from(claims.exp).unwrap());
         assert!(is_admin_claims(&claims));
+        assert!(!is_account_admin_claims(&claims));
         assert!(!claims.video.room_join);
         assert!(claims.video.room.is_empty());
         assert!(!claims.video.room_admin);
@@ -404,6 +439,13 @@ mod tests {
         assert_eq!(claims.video.can_subscribe, Some(false));
         assert_eq!(claims.video.can_publish_data, Some(false));
         assert_eq!(claims.video.can_update_own_metadata, None);
+
+        let (acct_jwt, _) = mint_account_admin(&cfg, "user-mod-1").unwrap();
+        let acct_claims =
+            verify_token(&cfg.livekit_api_key, &cfg.livekit_api_secret, &acct_jwt).unwrap();
+        assert_eq!(acct_claims.sub, "user-mod-1");
+        assert!(is_admin_claims(&acct_claims));
+        assert!(is_account_admin_claims(&acct_claims));
     }
 
     #[test]

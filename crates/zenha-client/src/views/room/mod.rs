@@ -18,14 +18,18 @@ use super::room_watch::{clear_fullscreen_overlay_state, fullscreen_watch};
 use super::share::VideoRenderer;
 use super::sidebar::{SidebarArgs, SidebarUser, sidebar};
 use crate::chat_images::ChatImages;
-use crate::state::{LobbyVoiceState, RoomState, UpdateBanner, UserAction};
+use crate::state::{
+    AccountState, LobbyVoiceState, ModerationScope, RoomState, UpdateBanner, UserAction,
+};
 use crate::theme;
 use crate::ui_model::ParticipantView;
-use banners::dismissible_banner;
+use banners::{account_recovery_banner, dismissible_banner};
 use center::{Renderers, room_center};
 use lobby_rooms::occupied_rooms;
 
-pub use dialogs::{admin_dialog, room_password_dialog, update_confirm_dialog};
+pub use dialogs::{
+    admin_dialog, recovery_code_dialog, room_password_dialog, update_confirm_dialog,
+};
 
 pub(super) const HEADER_HEIGHT: f32 = 48.0;
 /// Shared by the sidebar and chat footers so their top borders line up.
@@ -83,7 +87,8 @@ pub fn show(
     participant_volumes: &BTreeMap<String, u16>,
     ptt_hint: Option<&str>,
     update_banner: Option<&UpdateBanner>,
-    is_admin: bool,
+    moderation: &ModerationScope,
+    account: &mut AccountState,
 ) -> Vec<UserAction> {
     let mut actions = Vec::new();
     if state.share.preview.is_none() {
@@ -140,11 +145,12 @@ pub fn show(
             rooms_error: None,
             server_host,
             update_banner,
-            is_admin,
+            moderation,
         },
         &mut actions,
     );
 
+    let can_moderate = moderation.can_moderate_room(&state.room);
     let avail = ui.available_rect_before_wrap();
     let chat_limit = if state.share.watching.is_some() && state.chat.open {
         chat_max_width_for_remaining(avail.width())
@@ -164,7 +170,7 @@ pub fn show(
             &mut state.chat,
             &state.participants,
             &state.local_identity,
-            is_admin,
+            can_moderate,
             images,
             ChatPlacement::Side,
         ));
@@ -192,7 +198,8 @@ pub fn show(
         },
         stream_volume,
         chat_visible,
-        is_admin,
+        can_moderate,
+        account,
         &mut actions,
     );
     ui.expand_to_include_rect(avail);
@@ -214,7 +221,8 @@ pub fn show_lobby(
     error: Option<&str>,
     notice: Option<&str>,
     update_banner: Option<&UpdateBanner>,
-    is_admin: bool,
+    moderation: &ModerationScope,
+    account: &mut AccountState,
 ) -> Vec<UserAction> {
     let mut actions = Vec::new();
     let user = SidebarUser {
@@ -241,7 +249,7 @@ pub fn show_lobby(
             rooms_error: error,
             server_host,
             update_banner,
-            is_admin,
+            moderation,
         },
         &mut actions,
     );
@@ -275,6 +283,7 @@ pub fn show_lobby(
                     &mut actions,
                 );
             }
+            account_recovery_banner(ui, account, &mut actions);
             if occupied_rooms(ui, rooms, &mut actions) {
                 return;
             }

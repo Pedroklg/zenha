@@ -310,12 +310,22 @@ To set or rotate the admin password:
 2. Set `ZENHA_ADMIN_CODE_HASH='$argon2id$...'` in `/opt/zenha/.env` (single quotes, so `$` is not expanded), or rerun `setup-server.sh` with `ADMIN_PASSWORD=...` or `ZENHA_ADMIN_CODE_HASH=...`.
 3. Restart: `cd /opt/zenha && docker compose up -d token-server`.
 
-`POST /admin/login` returns an admin JWT (lifetime `ZENHA_TOKEN_TTL_SECS`) with no LiveKit media grants. Failed logins are delayed and rate-limited per `client_id` and per client IP (`X-Forwarded-For` from Caddy). With `Authorization: Bearer <admin_token>` an admin can:
+`POST /admin/login` returns an admin/moderation JWT (lifetime `ZENHA_TOKEN_TTL_SECS`) with no LiveKit media grants. Failed password logins are delayed and rate-limited per caller and per client IP (`X-Forwarded-For` from Caddy). Authentication modes:
 
-- Create (up to 50), rename, reorder and delete rooms, and set a room's password or parent room: `POST /admin/rooms`, `PATCH` and `DELETE /admin/rooms/{id}`. The last room cannot be deleted; deleting a room removes its LiveKit room and saved chat. Clients get `rooms.changed`.
-- Moderate a participant: `POST /admin/rooms/{room}/participants/{identity}/` `mute`, `stop-share` (mutes the share and sends `admin.stop_share`), `kick` or `move` (sends `admin.move` to the client, since LiveKit's `MoveParticipant` is Cloud-only).
-- Delete any saved message: `DELETE /admin/rooms/{room}/chat/{id}` (broadcasts `admin.chat_delete`).
-- Rotate the invite code: `POST /admin/invite` (8 to 128 characters). The new Argon2 hash is stored in `chat.db` and overrides `ZENHA_INVITE_CODE_HASH`, also across restarts.
+- With `device_secret` and the admin password: promotes that account to global administrator in SQLite and returns an account-bound JWT (`sub = user_id`).
+- With `device_secret` and no password: returns an account-bound JWT if the user is a global administrator or moderator of at least one room (otherwise `403`).
+- With password and `client_id` only (no `device_secret`): legacy transition mode, accepted only while `ZENHA_REQUIRE_ACCOUNT` is unset/false; treated as global admin.
+
+Authorization for account-bound JWTs is checked against SQLite on every request, so role grants and revocations take effect immediately without a new login. Global administrators can:
+
+- Create (up to 50), rename, reorder and delete rooms, and set a room's password or parent room: `POST /admin/rooms`, `PATCH` and `DELETE /admin/rooms/{id}`. The last room cannot be deleted; deleting a room removes its LiveKit room, saved chat, webhooks, moderators and members. Clients get `rooms.changed`.
+- Moderate any participant or saved message: `POST /admin/rooms/{room}/participants/{identity}/` `mute`, `stop-share`, `kick` or `move`, and `DELETE /admin/rooms/{room}/chat/{id}`. Room moderators can run these same actions only in the rooms they moderate, and may only move a participant to a public room or a locked room where the target is already a member.
+- Manage users, roles, memberships and recovery: `GET /admin/users`, `GET`/`PUT`/`DELETE` `/admin/rooms/{room}/moderators` (and `/{user_id}`), `GET`/`PUT`/`DELETE` `/admin/rooms/{room}/members` (and `/{user_id}`), `POST /admin/users/{user_id}/recovery-ticket` (24-hour single-use code), and `DELETE /admin/users/{user_id}/devices`.
+- Manage incoming webhooks (`GET`/`POST /admin/webhooks`, `DELETE /admin/webhooks/{id}`) and rotate the invite code: `POST /admin/invite` (8 to 128 characters). The new Argon2 hash is stored in `chat.db` and overrides `ZENHA_INVITE_CODE_HASH`, also across restarts.
+
+### Accounts transition (`ZENHA_REQUIRE_ACCOUNT`)
+
+Clients register a device automatically via `POST /account/register` (returning a 32-byte base64url `device_secret` and a 100-bit Crockford Base32 `recovery_code`; only SHA-256 hashes are stored in `chat.db`) and recover on another device via `POST /account/recover` (using the recovery code or a 24-hour admin ticket). Set `ZENHA_REQUIRE_ACCOUNT=true` in `/opt/zenha/.env` once all clients send `device_secret` on `/token`, `/personal-hook` and `/admin/login`; leave it unset (`false`) during migration so older clients keep working with `client_id`.
 
 ## 9. Costs
 

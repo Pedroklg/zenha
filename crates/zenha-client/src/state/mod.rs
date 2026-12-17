@@ -1,5 +1,6 @@
 //! Interface state, user actions and client screen transitions.
 
+mod account;
 mod admin;
 mod audio;
 mod chat;
@@ -23,7 +24,11 @@ use std::time::Instant;
 
 use zenha_protocol::RoomSummary;
 
-pub use admin::{AdminDialog, AdminState, invite_code_error, parent_options};
+pub use account::{AccountState, RecoveryCodeDialog, recovery_prompt_message};
+pub use admin::{
+    AdminDialog, AdminState, AdminTab, CreatedTicketNotice, ModerationScope, invite_code_error,
+    parent_options,
+};
 pub use audio::{
     AudioState, DEFAULT_DEVICE_LABEL, DEFAULT_PARTICIPANT_VOLUME, FULL_VOLUME, HotkeyState,
     LobbyVoiceState, MAX_PARTICIPANT_VOLUME, MicLevelView, participant_volume_for,
@@ -99,6 +104,7 @@ impl SettingsTab {
 pub enum SettingsConfirm {
     ChangeServer,
     RotateInvite,
+    RotateRecoveryCode,
 }
 
 pub struct AppState {
@@ -121,6 +127,7 @@ pub struct AppState {
     pub chat_open: bool,
     pub picker: SharePicker,
     pub personal_hook: PersonalHookState,
+    pub account: AccountState,
     pub admin: AdminState,
     pub avatar_version: Option<String>,
     pub avatar_notice: Option<String>,
@@ -131,6 +138,7 @@ pub struct AppState {
     client_id: String,
     last_room: String,
     saved_credential: Option<(String, String)>,
+    device_secrets: std::collections::HashMap<String, String>,
     active_password: String,
     pending_password_save: Option<(String, String)>,
     pending_credential_ops: Vec<CredentialOp>,
@@ -196,6 +204,7 @@ impl AppState {
             chat_open: settings.chat_open,
             picker: SharePicker::with_preset(settings.share_preset),
             personal_hook: PersonalHookState::default(),
+            account: AccountState::default(),
             admin: AdminState::default(),
             avatar_version: settings.avatar_version.clone(),
             avatar_notice: None,
@@ -206,6 +215,7 @@ impl AppState {
             client_id: settings.client_id.clone(),
             last_room: settings.last_room.clone(),
             saved_credential,
+            device_secrets: Default::default(),
             active_password,
             pending_password_save: None,
             pending_credential_ops: Vec::new(),

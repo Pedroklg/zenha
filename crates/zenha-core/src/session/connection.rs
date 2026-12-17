@@ -5,9 +5,9 @@ use std::pin::Pin;
 
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Sleep;
-use zenha_protocol::TokenRequest;
+use zenha_protocol::{AccountResponse, RegisterAccountRequest, TokenRequest};
 
-use crate::api::{Event, SessionError};
+use crate::api::{AccountRecoveryReason, DeviceSecret, Event, RecoveryCode, SessionError};
 use crate::backend::{BackendEvent, ConnectedRoom};
 
 use super::Session;
@@ -17,8 +17,18 @@ pub(super) struct AttemptConnected {
     pub(super) room: ConnectedRoom,
 }
 
-pub(super) type Attempt =
-    Pin<Box<dyn Future<Output = Result<AttemptConnected, SessionError>> + Send>>;
+pub(super) enum RegisterStep {
+    Registered(AccountResponse),
+    AlreadyClaimed,
+    Unsupported,
+}
+
+pub(super) struct AttemptOutcome {
+    pub(super) register: Option<RegisterStep>,
+    pub(super) connect: Result<AttemptConnected, SessionError>,
+}
+
+pub(super) type Attempt = Pin<Box<dyn Future<Output = AttemptOutcome> + Send>>;
 
 pub(super) enum Phase {
     Idle,
@@ -43,7 +53,7 @@ pub(super) enum Phase {
 
 pub(super) enum Input {
     Backend(Option<BackendEvent>),
-    Attempt(Result<AttemptConnected, SessionError>),
+    Attempt(AttemptOutcome),
     BackoffElapsed,
 }
 
@@ -69,20 +79,52 @@ impl Session {
             room: room.to_owned(),
             invite_code: self.config.invite_code.clone(),
             room_key: self.room_key(room),
+            device_secret: self.config.device_secret.clone(),
         }
     }
 
     pub(super) fn start_attempt(&mut self, room: String, retry: Option<u32>) {
-        let request = self.token_request(&room);
+        let mut request = self.token_request(&room);
+        let should_register = self.config.device_secret.is_none()
+            && !self.accounts_unsupported
+            && !self.account_already_claimed;
         let tokens = self.tokens.clone();
         let backend = self.backend.clone();
         let attempt: Attempt = Box::pin(async move {
-            let token = tokens.fetch_token(request).await?;
-            let connected = backend.connect(&token.livekit_url, &token.token).await?;
-            Ok(AttemptConnected {
-                jwt: token.token,
-                room: connected,
-            })
+            let mut register = None;
+            if should_register {
+                let reg_req = RegisterAccountRequest {
+                    invite_code: request.invite_code.clone(),
+                    client_id: request.client_id.clone(),
+                    display_name: request.display_name.clone(),
+                };
+                match tokens.register_account(reg_req).await {
+                    Ok(account) => {
+                        request.device_secret = Some(account.device_secret.clone());
+                        request.client_id.clone_from(&account.user_id);
+                        register = Some(RegisterStep::Registered(account));
+                    }
+                    Err(SessionError::AccountAlreadyClaimed) => {
+                        register = Some(RegisterStep::AlreadyClaimed);
+                    }
+                    Err(SessionError::AccountUnsupported) => {
+                        register = Some(RegisterStep::Unsupported);
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "account registration failed; joining without an account");
+                    }
+                }
+            }
+            let connect = async {
+                let token = tokens.fetch_token(request).await?;
+                let connected = backend.connect(&token.livekit_url, &token.token).await?;
+                Ok(AttemptConnected {
+                    jwt: token.token,
+                    room: connected,
+                })
+            }
+            .await;
+            AttemptOutcome { register, connect }
         });
         self.phase = Phase::Connecting {
             room,
@@ -121,16 +163,49 @@ impl Session {
         }
     }
 
-    async fn on_attempt(&mut self, result: Result<AttemptConnected, SessionError>) {
+    async fn on_attempt(&mut self, outcome: AttemptOutcome) {
         let Phase::Connecting { room, retry, .. } = std::mem::replace(&mut self.phase, Phase::Idle)
         else {
             return;
         };
-        match result {
+        match outcome.register {
+            Some(RegisterStep::Registered(account)) => {
+                self.config.client_id.clone_from(&account.user_id);
+                self.config.device_secret = Some(account.device_secret.clone());
+                self.emit(Event::AccountReady {
+                    user_id: account.user_id,
+                    device_secret: DeviceSecret(account.device_secret),
+                    recovery_code: RecoveryCode(account.recovery_code),
+                });
+            }
+            Some(RegisterStep::AlreadyClaimed) => {
+                self.account_already_claimed = true;
+                self.emit(Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::AlreadyClaimed,
+                });
+            }
+            Some(RegisterStep::Unsupported) => {
+                self.accounts_unsupported = true;
+            }
+            None => {}
+        }
+        match outcome.connect {
             Ok(connected) => self.on_connected(room, retry, connected).await,
             Err(SessionError::RoomLocked(locked)) => {
                 self.forget_room_key(&locked);
                 self.emit(Event::Failed(SessionError::RoomLocked(locked)));
+            }
+            Err(SessionError::DeviceSecretRejected) => {
+                self.emit(Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::DeviceSecretRejected,
+                });
+                self.emit(Event::Failed(SessionError::DeviceSecretRejected));
+            }
+            Err(SessionError::AccountRequired) => {
+                self.emit(Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::AccountRequired,
+                });
+                self.emit(Event::Failed(SessionError::AccountRequired));
             }
             Err(err) => match retry {
                 Some(attempt)
@@ -219,6 +294,7 @@ impl Session {
             }
         }
         self.ensure_participant_avatars(&avatar_targets);
+        self.try_auto_admin_login().await;
     }
 
     fn schedule_retry(&mut self, room: String, attempt: u32) {

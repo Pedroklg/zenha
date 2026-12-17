@@ -22,8 +22,9 @@ pub mod win_platform;
 pub mod testing;
 
 pub use api::{
-    AdminAction, AudioDevice, AudioDevices, Command, Event, FileTransfer, NoiseSuppression,
-    Participant, RemovalReason, RoomKey, SessionConfig, SessionError, TransferState,
+    AccountRecoveryReason, AdminAction, AudioDevice, AudioDevices, Command, DeviceSecret, Event,
+    FileTransfer, NoiseSuppression, Participant, RecoveryCode, RemovalReason, RoomKey,
+    SessionConfig, SessionError, TransferState,
 };
 pub use audio::cue::{Cue, cue_samples};
 pub use audio::dpdfnet::{BudgetGuard, DpdfnetDenoiser, DpdfnetError, FallbackTrigger};

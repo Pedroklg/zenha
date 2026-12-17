@@ -129,7 +129,7 @@ impl App {
         #[cfg(windows)] instance: Option<Listener>,
     ) -> Self {
         theme::install(ctx);
-        let (mut session, banner): (Box<dyn SessionPort>, _) = if demo_flag {
+        let (session, banner): (Box<dyn SessionPort>, _) = if demo_flag {
             #[cfg(test)]
             let demo_session = DemoSession::with_delays(crate::demo::DemoDelays::instant());
             #[cfg(not(test))]
@@ -147,9 +147,6 @@ impl App {
             .map(|dir| dir.join("avatars"));
         state.set_avatar_cache_dir(avatar_cache_dir.clone());
         state.apply_startup_link(startup_link);
-        if matches!(state.screen, Screen::Lobby) {
-            session.configure(state.credentials());
-        }
         let (save_sender, save_results) = channel();
         let (open_sender, open_results) = channel();
         let (paste_sender, paste_results) = channel();
@@ -237,7 +234,18 @@ impl App {
             let identity = app.state.client_id().to_owned();
             app.avatars.register(ctx, &identity, version, path);
         }
+        if matches!(app.state.screen, Screen::Lobby) {
+            app.configure_session();
+        }
         app.flush_state_effects(ctx);
         app
+    }
+
+    fn configure_session(&mut self) {
+        if !self.is_demo {
+            self.state
+                .load_device_secret_with(crate::platform::credentials::load_device_secret);
+        }
+        self.session.configure(self.state.credentials());
     }
 }

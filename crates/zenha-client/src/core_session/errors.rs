@@ -5,6 +5,22 @@ use zenha_core::{CaptureEnd, SessionError};
 pub(super) fn describe(error: &SessionError) -> String {
     match error {
         SessionError::InviteRejected => "Senha recusada pelo servidor.".to_owned(),
+        SessionError::AccountAlreadyClaimed => {
+            "Esta conta já está vinculada a outro PC. Use seu código de recuperação.".to_owned()
+        }
+        SessionError::AccountRequired => {
+            "Este servidor exige uma conta vinculada. Use seu código de recuperação.".to_owned()
+        }
+        SessionError::DeviceSecretRejected => {
+            "Este PC foi desvinculado da sua conta. Use seu código de recuperação.".to_owned()
+        }
+        SessionError::InvalidRecoveryCode => {
+            "Código de recuperação inválido ou expirado.".to_owned()
+        }
+        SessionError::AccountRateLimited => {
+            "Muitas tentativas de conta. Espere um pouco e tente novamente.".to_owned()
+        }
+        SessionError::AccountUnsupported => "Este servidor não suporta contas.".to_owned(),
         SessionError::RoomLocked(_) => "Esta sala tem senha.".to_owned(),
         SessionError::RoomPasswordRejected => "Senha da sala incorreta.".to_owned(),
         SessionError::RoomUnlockRateLimited => {
