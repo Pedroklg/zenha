@@ -154,10 +154,10 @@ fn watch_controls(
     }
     if with_slider {
         ui.allocate_ui_with_layout(
-            Vec2::new(176.0, 32.0),
+            Vec2::new(146.0, 32.0),
             Layout::left_to_right(Align::Center),
             |ui| {
-                ui.spacing_mut().slider_width = 110.0;
+                ui.spacing_mut().slider_width = 80.0;
                 stream_volume_slider(ui, stream_volume, actions);
             },
         );

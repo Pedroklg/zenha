@@ -124,6 +124,7 @@ const SCROLL_TO_BOTTOM_THRESHOLD: f32 = 24.0;
 const MAX_DROPPED_FILES_HINT: usize = 5;
 const CENTER_COLUMN_WIDTH: f32 = 760.0;
 const CENTER_MIN_MARGIN: f32 = 24.0;
+const LIST_PADDING: f32 = 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatPlacement {
@@ -183,11 +184,7 @@ pub fn show(
             });
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(fill)
-                    .inner_margin(Margin::symmetric(0, 16)),
-            )
+            .frame(egui::Frame::new().fill(fill))
             .show(ui, |ui| {
                 messages(
                     ui,
@@ -416,6 +413,7 @@ fn messages(
         .auto_shrink([false, false]);
 
     let list = |ui: &mut egui::Ui| {
+        ui.add_space(LIST_PADDING);
         if chat.has_more {
             if chat.history_loading {
                 ui.horizontal(|ui| {
@@ -458,6 +456,7 @@ fn messages(
                 }
             }
         }
+        ui.add_space(LIST_PADDING - 10.0);
         // An infinite offset breaks egui's rubber-band spring, so scroll to the end explicitly.
         if jump_to_bottom {
             ui.scroll_to_cursor_animation(
