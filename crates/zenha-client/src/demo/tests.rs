@@ -628,3 +628,136 @@ fn webhook_admin_rejects_unknown_room_and_unknown_id() {
             .all(|e| matches!(e, UiEvent::AdminFailed { .. }))
     );
 }
+
+#[test]
+fn demo_admin_can_moderate_other_rooms_from_lobby_and_from_a_room() {
+    let mut session = DemoSession::with_delays(DemoDelays::instant());
+    session.send(UiCommand::RefreshRooms);
+    let initial = drain(&mut session)
+        .into_iter()
+        .find_map(|e| match e {
+            UiEvent::RoomsUpdated(rooms) => Some(rooms),
+            _ => None,
+        })
+        .unwrap();
+    assert!(initial.iter().all(|r| r.identities.is_empty()));
+    let vip = initial.iter().find(|r| r.name == "vip").unwrap();
+    assert!(vip.participants.is_empty());
+
+    // Log in as admin while in Lobby: identities and locked rooms become visible.
+    session.send(UiCommand::AdminLogin {
+        password: "admin".to_owned(),
+    });
+    drain(&mut session);
+    session.send(UiCommand::RefreshRooms);
+    let admin_rooms = drain(&mut session)
+        .into_iter()
+        .find_map(|e| match e {
+            UiEvent::RoomsUpdated(rooms) => Some(rooms),
+            _ => None,
+        })
+        .unwrap();
+    let geral = admin_rooms.iter().find(|r| r.name == "geral").unwrap();
+    assert_eq!(geral.participants, vec!["Ana", "Bruno"]);
+    assert_eq!(geral.identities, vec!["demo-ana", "demo-bruno"]);
+    let vip = admin_rooms.iter().find(|r| r.name == "vip").unwrap();
+    assert_eq!(vip.participants, vec!["Duda"]);
+    assert_eq!(vip.identities, vec!["demo-duda"]);
+
+    // Mute Bruno in "geral" from Lobby -> visible in RoomsUpdated.
+    session.send(UiCommand::Admin(AdminAction::MuteParticipant {
+        room: "geral".to_owned(),
+        identity: "demo-bruno".to_owned(),
+    }));
+    let rooms = drain(&mut session)
+        .into_iter()
+        .find_map(|e| match e {
+            UiEvent::RoomsUpdated(rooms) => Some(rooms),
+            _ => None,
+        })
+        .unwrap();
+    let geral = rooms.iter().find(|r| r.name == "geral").unwrap();
+    assert!(geral.voice_of(1).muted);
+
+    // Move Duda from locked "vip" to "musica" from Lobby -> visible in both rooms.
+    session.send(UiCommand::Admin(AdminAction::MoveParticipant {
+        room: "vip".to_owned(),
+        identity: "demo-duda".to_owned(),
+        to_room: "musica".to_owned(),
+    }));
+    let rooms = drain(&mut session)
+        .into_iter()
+        .find_map(|e| match e {
+            UiEvent::RoomsUpdated(rooms) => Some(rooms),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        rooms
+            .iter()
+            .find(|r| r.name == "vip")
+            .unwrap()
+            .participants
+            .is_empty()
+    );
+    let musica = rooms.iter().find(|r| r.name == "musica").unwrap();
+    assert_eq!(musica.participants, vec!["Duda"]);
+    assert_eq!(musica.identities, vec!["demo-duda"]);
+
+    // Kick Duda from "musica" from Lobby -> removed from RoomsUpdated.
+    session.send(UiCommand::Admin(AdminAction::KickParticipant {
+        room: "musica".to_owned(),
+        identity: "demo-duda".to_owned(),
+    }));
+    let rooms = drain(&mut session)
+        .into_iter()
+        .find_map(|e| match e {
+            UiEvent::RoomsUpdated(rooms) => Some(rooms),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        rooms
+            .iter()
+            .find(|r| r.name == "musica")
+            .unwrap()
+            .participants
+            .is_empty()
+    );
+
+    // Join "geral" and pull Carla from "jogos" into the current room ("geral").
+    joined(&mut session);
+    session.send(UiCommand::Admin(AdminAction::MoveParticipant {
+        room: "jogos".to_owned(),
+        identity: "demo-carla".to_owned(),
+        to_room: "geral".to_owned(),
+    }));
+    let events = drain(&mut session);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        UiEvent::ParticipantJoined(p) if p.identity == "demo-carla" && p.muted && p.deafened
+    )));
+    let rooms = events
+        .into_iter()
+        .find_map(|e| match e {
+            UiEvent::RoomsUpdated(rooms) => Some(rooms),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        rooms
+            .iter()
+            .find(|r| r.name == "jogos")
+            .unwrap()
+            .participants
+            .is_empty()
+    );
+    assert!(
+        rooms
+            .iter()
+            .find(|r| r.name == "geral")
+            .unwrap()
+            .identities
+            .contains(&"demo-carla".to_owned())
+    );
+}

@@ -405,7 +405,8 @@ impl AppState {
                 };
                 let is_sharing = matches!(
                     &self.screen,
-                    Screen::InRoom(state) if state.share.is_sharing_remote(&identity)
+                    Screen::InRoom(state)
+                        if state.room == room && state.share.is_sharing_remote(&identity)
                 );
                 if is_sharing {
                     vec![UiCommand::Admin(AdminAction::StopShareParticipant {

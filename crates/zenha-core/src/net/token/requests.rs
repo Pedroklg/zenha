@@ -25,17 +25,21 @@ impl HttpTokenClient {
         &self,
         invite_code: &str,
         room_keys: &BTreeMap<String, String>,
+        admin_jwt: Option<&str>,
     ) -> reqwest::RequestBuilder {
-        let request = self
+        let mut request = self
             .http
             .get(self.url("/rooms"))
             .header(INVITE_HEADER, invite_code)
             .header(header::ACCEPT, "application/json");
-        if room_keys.is_empty() {
-            return request;
+        if let Some(jwt) = admin_jwt {
+            request = request.bearer_auth(jwt);
         }
-        let keys = encode_room_keys(room_keys.iter().map(|(r, k)| (r.as_str(), k.as_str())));
-        request.header(ROOM_KEYS_HEADER, keys)
+        if !room_keys.is_empty() {
+            let keys = encode_room_keys(room_keys.iter().map(|(r, k)| (r.as_str(), k.as_str())));
+            request = request.header(ROOM_KEYS_HEADER, keys);
+        }
+        request
     }
 
     pub(super) fn chat_url(&self, room: &str) -> Result<String, SessionError> {

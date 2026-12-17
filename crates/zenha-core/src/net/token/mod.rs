@@ -38,6 +38,7 @@ pub trait TokenClient: Send + Sync + 'static {
         &self,
         invite_code: &str,
         room_keys: &BTreeMap<String, String>,
+        admin_jwt: Option<&str>,
     ) -> Result<Vec<RoomSummary>, SessionError>;
     async fn unlock_room(
         &self,
@@ -172,9 +173,10 @@ impl TokenClient for HttpTokenClient {
         &self,
         invite_code: &str,
         room_keys: &BTreeMap<String, String>,
+        admin_jwt: Option<&str>,
     ) -> Result<Vec<RoomSummary>, SessionError> {
         let response = self
-            .rooms_http_request(invite_code, room_keys)
+            .rooms_http_request(invite_code, room_keys, admin_jwt)
             .send()
             .await
             .map_err(|err| transport_error(&err))?;

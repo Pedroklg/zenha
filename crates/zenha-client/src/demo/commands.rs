@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use zenha_core::{AdminAction, RemovalReason};
-use zenha_protocol::AdminRoom;
+use zenha_protocol::{AdminRoom, VoiceState};
 
 use crate::ui_model::{UiCommand, UiEvent};
 
 use super::fixtures::demo_targets;
-use super::{DemoRoom, DemoSession};
+use super::{DEMO_AVATAR_IDENTITY, DEMO_AVATAR_VERSION, DemoOccupant, DemoRoom, DemoSession};
 
 impl DemoSession {
     pub(super) fn handle(&mut self, command: UiCommand) {
@@ -250,66 +250,21 @@ impl DemoSession {
                 let rooms = self.rooms();
                 self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
             }
-            AdminAction::MuteParticipant { identity, .. } => {
-                if let Some(participant) = self
-                    .participants
-                    .iter_mut()
-                    .find(|p| p.identity == identity)
-                {
-                    participant.muted = true;
-                    let updated = participant.clone();
-                    self.schedule(Duration::ZERO, UiEvent::ParticipantUpdated(updated));
-                }
+            AdminAction::MuteParticipant { room, identity } => {
+                self.demo_mute_participant(&room, &identity);
             }
             AdminAction::StopShareParticipant { identity, .. } => {
-                if identity == "demo-ana" && self.ana_sharing {
-                    self.ana_sharing = false;
-                    if self.watch.take().is_some() {
-                        self.schedule(Duration::ZERO, UiEvent::WatchingStopped);
-                    }
-                    self.schedule(
-                        Duration::ZERO,
-                        UiEvent::RemoteScreenShareStopped { identity },
-                    );
-                }
+                self.stop_remote_demo_share(&identity);
             }
-            AdminAction::KickParticipant { identity, .. } => {
-                let before = self.participants.len();
-                self.participants.retain(|p| p.identity != identity);
-                if self.participants.len() != before {
-                    if identity == "demo-ana" && self.ana_sharing {
-                        self.ana_sharing = false;
-                        if self.watch.take().is_some() {
-                            self.schedule(Duration::ZERO, UiEvent::WatchingStopped);
-                        }
-                        self.schedule(
-                            Duration::ZERO,
-                            UiEvent::RemoteScreenShareStopped {
-                                identity: identity.clone(),
-                            },
-                        );
-                    }
-                    self.schedule(Duration::ZERO, UiEvent::ParticipantLeft { identity });
-                    let rooms = self.rooms();
-                    self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
-                }
+            AdminAction::KickParticipant { room, identity } => {
+                self.demo_kick_participant(&room, identity);
             }
             AdminAction::MoveParticipant {
-                identity, to_room, ..
+                room,
+                identity,
+                to_room,
             } => {
-                if let Some(pos) = self
-                    .participants
-                    .iter()
-                    .position(|p| p.identity == identity)
-                {
-                    let removed = self.participants.remove(pos);
-                    if let Some(dest) = self.rooms_list.iter_mut().find(|r| r.id == to_room) {
-                        dest.idle_occupants.push(removed.name);
-                    }
-                    self.schedule(Duration::ZERO, UiEvent::ParticipantLeft { identity });
-                    let rooms = self.rooms();
-                    self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
-                }
+                self.demo_move_participant(&room, identity, &to_room);
             }
             AdminAction::DeleteChat { id, .. } => {
                 self.schedule(
@@ -327,5 +282,156 @@ impl DemoSession {
             AdminAction::CreateWebhook { room, name } => self.create_webhook(room, name),
             AdminAction::DeleteWebhook { id } => self.delete_webhook(id),
         }
+    }
+
+    fn emit_admin_not_found(&mut self) {
+        self.schedule(
+            Duration::ZERO,
+            UiEvent::AdminFailed {
+                message: "Sala, participante ou mensagem não encontrado no servidor.".to_owned(),
+            },
+        );
+    }
+
+    fn stop_remote_demo_share(&mut self, identity: &str) {
+        if identity == DEMO_AVATAR_IDENTITY && self.ana_sharing {
+            self.ana_sharing = false;
+            if self.watch.take().is_some() {
+                self.schedule(Duration::ZERO, UiEvent::WatchingStopped);
+            }
+            self.schedule(
+                Duration::ZERO,
+                UiEvent::RemoteScreenShareStopped {
+                    identity: identity.to_owned(),
+                },
+            );
+        }
+    }
+
+    fn demo_mute_participant(&mut self, room: &str, identity: &str) {
+        if self.room.as_deref() == Some(room) {
+            let Some(participant) = self
+                .participants
+                .iter_mut()
+                .find(|p| p.identity == identity)
+            else {
+                self.emit_admin_not_found();
+                return;
+            };
+            participant.muted = true;
+            let updated = participant.clone();
+            self.schedule(Duration::ZERO, UiEvent::ParticipantUpdated(updated));
+            let rooms = self.rooms();
+            self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
+            return;
+        }
+        let Some(target_room) = self.rooms_list.iter_mut().find(|r| r.id == room) else {
+            self.emit_admin_not_found();
+            return;
+        };
+        let Some(occupant) = target_room
+            .idle_occupants
+            .iter_mut()
+            .find(|o| o.identity == identity)
+        else {
+            self.emit_admin_not_found();
+            return;
+        };
+        occupant.voice.muted = true;
+        let rooms = self.rooms();
+        self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
+    }
+
+    fn demo_kick_participant(&mut self, room: &str, identity: String) {
+        if self.room.as_deref() == Some(room) {
+            let before = self.participants.len();
+            self.participants.retain(|p| p.identity != identity);
+            if self.participants.len() == before {
+                self.emit_admin_not_found();
+                return;
+            }
+            self.stop_remote_demo_share(&identity);
+            self.schedule(Duration::ZERO, UiEvent::ParticipantLeft { identity });
+            let rooms = self.rooms();
+            self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
+            return;
+        }
+        let Some(target_room) = self.rooms_list.iter_mut().find(|r| r.id == room) else {
+            self.emit_admin_not_found();
+            return;
+        };
+        let Some(pos) = target_room
+            .idle_occupants
+            .iter()
+            .position(|o| o.identity == identity)
+        else {
+            self.emit_admin_not_found();
+            return;
+        };
+        target_room.idle_occupants.remove(pos);
+        let rooms = self.rooms();
+        self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
+    }
+
+    fn demo_move_participant(&mut self, room: &str, identity: String, to_room: &str) {
+        if room == to_room || !self.rooms_list.iter().any(|r| r.id == to_room) {
+            self.emit_admin_not_found();
+            return;
+        }
+        let occupant = if self.room.as_deref() == Some(room) {
+            let Some(pos) = self
+                .participants
+                .iter()
+                .position(|p| p.identity == identity)
+            else {
+                self.emit_admin_not_found();
+                return;
+            };
+            let removed = self.participants.remove(pos);
+            self.stop_remote_demo_share(&identity);
+            self.schedule(
+                Duration::ZERO,
+                UiEvent::ParticipantLeft {
+                    identity: identity.clone(),
+                },
+            );
+            DemoOccupant {
+                identity: removed.identity,
+                name: removed.name,
+                voice: VoiceState {
+                    muted: removed.muted,
+                    deafened: removed.deafened,
+                },
+            }
+        } else {
+            let Some(source) = self.rooms_list.iter_mut().find(|r| r.id == room) else {
+                self.emit_admin_not_found();
+                return;
+            };
+            let Some(pos) = source
+                .idle_occupants
+                .iter()
+                .position(|o| o.identity == identity)
+            else {
+                self.emit_admin_not_found();
+                return;
+            };
+            source.idle_occupants.remove(pos)
+        };
+
+        if self.room.as_deref() == Some(to_room) {
+            let mut participant = Self::participant(&occupant.identity, &occupant.name);
+            participant.muted = occupant.voice.muted;
+            participant.deafened = occupant.voice.deafened;
+            if occupant.identity == DEMO_AVATAR_IDENTITY {
+                participant.avatar_version = Some(DEMO_AVATAR_VERSION.to_owned());
+            }
+            self.participants.push(participant.clone());
+            self.schedule(Duration::ZERO, UiEvent::ParticipantJoined(participant));
+        } else if let Some(dest) = self.rooms_list.iter_mut().find(|r| r.id == to_room) {
+            dest.idle_occupants.push(occupant);
+        }
+        let rooms = self.rooms();
+        self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
     }
 }

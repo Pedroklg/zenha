@@ -10,8 +10,8 @@ use crate::state::{ShareState, UserAction, participant_volume_for, sidebar_order
 use crate::theme;
 use crate::ui_model::ParticipantView;
 use crate::views::participant_menu::{
-    ParticipantMenuCtx, VOLUME_MENU_TOOLTIP, VolumeMenuScope, is_volume_menu_open,
-    menu_trigger_button, participant_volume_badge, participant_volume_menu,
+    ADMIN_MENU_TOOLTIP, ParticipantMenuCtx, VOLUME_MENU_TOOLTIP, VolumeMenuScope,
+    is_volume_menu_open, menu_trigger_button, participant_volume_badge, participant_volume_menu,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,30 +153,12 @@ pub(super) fn rooms_list(
                         occupants.iter().map(|(name, _)| name.as_str()).collect();
                     for (idx, (name, voice)) in occupants.iter().enumerate() {
                         let speaking = is_occupant_speaking(is_current, name, view.participants);
-                        let volume_target = occupant_volume_target(
-                            is_current,
-                            name,
-                            &names,
-                            view.participants,
-                            view.local_identity,
-                        )
-                        .map(|participant| {
-                            (
-                                participant,
-                                participant_volume_for(
-                                    view.participant_volumes,
-                                    &participant.identity,
-                                ),
-                            )
-                        });
-                        let row_id = volume_target.map_or_else(
+                        let target =
+                            occupant_menu_target(is_current, idx, name, &names, summary, &view);
+                        let row_id = target.map_or_else(
                             || egui::IdSalt::new(("occupant_row_anon", &summary.name, idx, name)),
-                            |(p, _)| {
-                                egui::IdSalt::new((
-                                    "occupant_row",
-                                    &summary.name,
-                                    p.identity.as_str(),
-                                ))
+                            |target| {
+                                egui::IdSalt::new(("occupant_row", &summary.name, target.identity))
                             },
                         );
                         ui.push_id(row_id, |ui| {
@@ -186,7 +168,7 @@ pub(super) fn rooms_list(
                                 *voice,
                                 speaking,
                                 depth,
-                                volume_target,
+                                target,
                                 OccupantAdminCtx {
                                     is_admin: view.is_admin,
                                     share: view.share,
@@ -284,6 +266,12 @@ fn room_row(
     response
 }
 
+#[derive(Clone, Copy)]
+struct OccupantMenuTarget<'a> {
+    identity: &'a str,
+    volume: Option<u16>,
+}
+
 struct OccupantAdminCtx<'a> {
     is_admin: bool,
     share: Option<&'a ShareState>,
@@ -303,11 +291,11 @@ fn occupant_row(
     voice: VoiceState,
     speaking: bool,
     depth: u8,
-    volume_target: Option<(&ParticipantView, u16)>,
+    target: Option<OccupantMenuTarget<'_>>,
     admin: OccupantAdminCtx<'_>,
     actions: &mut Vec<UserAction>,
 ) {
-    let interactive = volume_target.is_some();
+    let interactive = target.is_some();
     let sense = if interactive {
         Sense::click()
     } else {
@@ -317,8 +305,8 @@ fn occupant_row(
         ui.cursor().min,
         Vec2::new(ui.available_width(), ui.spacing().interact_size.y),
     );
-    let menu_open = volume_target.is_some_and(|(participant, _)| {
-        is_volume_menu_open(ui.ctx(), VolumeMenuScope::Sidebar, &participant.identity)
+    let menu_open = target.is_some_and(|target| {
+        is_volume_menu_open(ui.ctx(), VolumeMenuScope::Sidebar, target.identity)
     });
     let highlight_rect = row_rect.with_min_x(row_rect.left() + f32::from(depth) * CHILD_INDENT);
     let row_hovered = interactive
@@ -329,6 +317,12 @@ fn occupant_row(
             .rect_filled(highlight_rect, CornerRadius::same(6), theme::CONTROL);
     }
 
+    let has_volume = target.is_some_and(|target| target.volume.is_some());
+    let trigger_label = if has_volume {
+        "Ajustar volume"
+    } else {
+        "Moderar participante"
+    };
     let mut trigger_resp = None;
     let row_response = ui
         .scope_builder(
@@ -352,8 +346,9 @@ fn occupant_row(
                 } else {
                     theme::TEXT_WEAK
                 };
-                let volume_badge =
-                    volume_target.and_then(|(_, volume)| participant_volume_badge(volume, false));
+                let volume_badge = target
+                    .and_then(|target| target.volume)
+                    .and_then(|volume| participant_volume_badge(volume, false));
                 let icon_count = u8::from(voice.muted) + u8::from(voice.deafened);
                 let icons_width = f32::from(icon_count) * (VOICE_ICON_SIZE + 4.0);
                 let badge_width = if volume_badge.is_some() { 44.0 } else { 0.0 };
@@ -392,6 +387,7 @@ fn occupant_row(
                             Vec2::new(20.0, 22.0),
                             menu_open,
                             true,
+                            trigger_label,
                         ));
                     });
                 }
@@ -399,16 +395,17 @@ fn occupant_row(
         )
         .response;
 
-    if let Some((participant, volume)) = volume_target {
-        let is_sharing = admin
-            .share
-            .is_some_and(|share| share.is_sharing_remote(&participant.identity));
+    if let Some(target) = target {
+        let is_sharing = has_volume
+            && admin
+                .share
+                .is_some_and(|share| share.is_sharing_remote(target.identity));
         participant_volume_menu(
             &row_response,
             ParticipantMenuCtx {
                 scope: VolumeMenuScope::Sidebar,
-                identity: &participant.identity,
-                current_volume: volume,
+                identity: target.identity,
+                current_volume: target.volume,
                 is_admin: admin.is_admin,
                 is_sharing,
                 current_room: admin.current_room,
@@ -417,8 +414,49 @@ fn occupant_row(
             },
             actions,
         );
-        row_response.on_hover_text(VOLUME_MENU_TOOLTIP);
+        let tooltip = if has_volume {
+            VOLUME_MENU_TOOLTIP
+        } else {
+            ADMIN_MENU_TOOLTIP
+        };
+        row_response.on_hover_text(tooltip);
     }
+}
+
+fn occupant_menu_target<'a>(
+    is_current: bool,
+    idx: usize,
+    name: &str,
+    names: &[&str],
+    summary: &'a RoomSummary,
+    view: &RoomsListView<'a>,
+) -> Option<OccupantMenuTarget<'a>> {
+    if is_current {
+        return occupant_volume_target(
+            is_current,
+            name,
+            names,
+            view.participants,
+            view.local_identity,
+        )
+        .map(|participant| OccupantMenuTarget {
+            identity: &participant.identity,
+            volume: Some(participant_volume_for(
+                view.participant_volumes,
+                &participant.identity,
+            )),
+        });
+    }
+    if !view.is_admin || summary.identities.len() != summary.participants.len() {
+        return None;
+    }
+    summary
+        .identity_of(idx)
+        .filter(|id| view.local_identity.is_empty() || *id != view.local_identity)
+        .map(|identity| OccupantMenuTarget {
+            identity,
+            volume: None,
+        })
 }
 
 fn occupant_volume_target<'a>(
@@ -669,5 +707,201 @@ mod tests {
             rooms_empty_state(true, Some("sem conexão")),
             Some(RoomsEmptyState::Error)
         );
+    }
+
+    #[test]
+    fn remote_room_occupant_menu_shows_admin_actions_without_volume_and_omits_target_room() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        struct SidebarHarness {
+            current_room: Option<String>,
+            local_identity: String,
+            participants: Vec<ParticipantView>,
+            volumes: BTreeMap<String, u16>,
+            rooms: Vec<RoomSummary>,
+            is_admin: bool,
+            actions: Vec<UserAction>,
+        }
+
+        let rooms = vec![
+            RoomSummary {
+                name: "geral".to_owned(),
+                title: "Geral".to_owned(),
+                participants: vec!["Lucas".to_owned(), "Ana".to_owned()],
+                identities: vec!["id-self".to_owned(), "id-ana".to_owned()],
+                participant_count: 2,
+                ..RoomSummary::default()
+            },
+            RoomSummary {
+                name: "jogos".to_owned(),
+                title: "Jogos".to_owned(),
+                participants: vec!["Carla".to_owned()],
+                identities: vec!["id-carla".to_owned()],
+                participant_count: 1,
+                ..RoomSummary::default()
+            },
+            RoomSummary {
+                name: "afk".to_owned(),
+                title: "AFK".to_owned(),
+                ..RoomSummary::default()
+            },
+            RoomSummary {
+                name: "legado".to_owned(),
+                title: "Legado".to_owned(),
+                participants: vec!["Duda".to_owned()],
+                participant_count: 1,
+                ..RoomSummary::default()
+            },
+        ];
+
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(320.0, 500.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut SidebarHarness| {
+                    rooms_list(
+                        ui,
+                        RoomsListView {
+                            current_room: state.current_room.as_deref(),
+                            local_identity: &state.local_identity,
+                            participants: &state.participants,
+                            share: None,
+                            participant_volumes: &state.volumes,
+                            rooms: &state.rooms,
+                            rooms_error: None,
+                            is_admin: state.is_admin,
+                        },
+                        &mut state.actions,
+                    );
+                },
+                SidebarHarness {
+                    current_room: Some("geral".to_owned()),
+                    local_identity: "id-self".to_owned(),
+                    participants: vec![
+                        participant("id-self", "Lucas"),
+                        participant("id-ana", "Ana"),
+                    ],
+                    volumes: BTreeMap::new(),
+                    rooms,
+                    is_admin: true,
+                    actions: Vec::new(),
+                },
+            );
+        harness.run_steps(2);
+
+        // Missing identity (old server) never opens a menu even for active admin.
+        harness.get_by_label("Duda").hover();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Moderar participante").is_none());
+
+        // Remote occupant with known identity ("Carla" in "Jogos") opens admin-only menu.
+        harness.get_by_label("Carla").hover();
+        harness.run_steps(2);
+        harness.get_by_label("Moderar participante").click();
+        harness.run_steps(4);
+
+        assert!(is_volume_menu_open(
+            &harness.ctx,
+            VolumeMenuScope::Sidebar,
+            "id-carla"
+        ));
+        assert!(harness.query_by_label("Volume").is_none());
+        assert!(harness.query_by_label("Restaurar 100%").is_none());
+        assert!(harness.query_by_label("Parar transmissão").is_none());
+        assert!(harness.query_by_label("Desligar microfone dele").is_some());
+        assert!(harness.query_by_label("Remover da sala").is_some());
+
+        // "Mover para…" lists rooms except Carla's room ("Jogos").
+        harness.get_by_label("Mover para…").click();
+        harness.run_steps(4);
+        assert_eq!(harness.query_all_by_label("Jogos").count(), 1);
+        assert_eq!(harness.query_all_by_label("Geral").count(), 2);
+        assert_eq!(harness.query_all_by_label("AFK").count(), 2);
+
+        // Click "Geral" in the submenu (the second "Geral" label; first is the sidebar room row).
+        let move_geral = harness
+            .query_all_by_label("Geral")
+            .last()
+            .expect("Geral option in move submenu");
+        move_geral.click();
+        harness.run_steps(4);
+        assert!(
+            harness
+                .state()
+                .actions
+                .contains(&UserAction::AdminMoveParticipant {
+                    identity: "id-carla".to_owned(),
+                    to_room: "geral".to_owned(),
+                })
+        );
+
+        // Reopen on Carla and test mute + kick actions.
+        harness.state_mut().actions.clear();
+        harness.get_by_label("Carla").click_secondary();
+        harness.run_steps(4);
+        harness.get_by_label("Desligar microfone dele").click();
+        harness.run_steps(4);
+        assert!(
+            harness
+                .state()
+                .actions
+                .contains(&UserAction::AdminMuteParticipant {
+                    identity: "id-carla".to_owned(),
+                })
+        );
+
+        harness.state_mut().actions.clear();
+        harness.get_by_label("Carla").click_secondary();
+        harness.run_steps(4);
+        harness.get_by_label("Remover da sala").click();
+        harness.run_steps(4);
+        assert!(
+            harness
+                .state()
+                .actions
+                .contains(&UserAction::OpenKickParticipant {
+                    identity: "id-carla".to_owned(),
+                })
+        );
+
+        // Current room occupant ("Ana") still keeps volume controls + admin actions.
+        harness.get_by_label("Ana").click_secondary();
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Volume").is_some());
+        assert!(harness.query_by_label("Restaurar 100%").is_some());
+        assert!(harness.query_by_label("Desligar microfone dele").is_some());
+
+        // Non-admin does not open menu in another room.
+        harness.state_mut().is_admin = false;
+        harness.run_steps(2);
+        harness.get_by_label("Carla").click_secondary();
+        harness.run_steps(4);
+        assert!(!is_volume_menu_open(
+            &harness.ctx,
+            VolumeMenuScope::Sidebar,
+            "id-carla"
+        ));
+
+        // Admin in Lobby (no current room) can still open menu on Carla, and never on self.
+        harness.state_mut().is_admin = true;
+        harness.state_mut().current_room = None;
+        harness.state_mut().participants.clear();
+        harness.run_steps(2);
+        harness.get_by_label("Lucas").click_secondary();
+        harness.run_steps(4);
+        assert!(!is_volume_menu_open(
+            &harness.ctx,
+            VolumeMenuScope::Sidebar,
+            "id-self"
+        ));
+        harness.get_by_label("Carla").click_secondary();
+        harness.run_steps(4);
+        assert!(is_volume_menu_open(
+            &harness.ctx,
+            VolumeMenuScope::Sidebar,
+            "id-carla"
+        ));
     }
 }

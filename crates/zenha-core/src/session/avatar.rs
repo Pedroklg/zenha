@@ -89,7 +89,7 @@ impl AvatarAuth {
             }
             Self::Lobby { config } => {
                 let rooms = match tokens
-                    .fetch_rooms(&config.invite_code, &config.room_keys)
+                    .fetch_rooms(&config.invite_code, &config.room_keys, None)
                     .await
                 {
                     Ok(rooms) => rooms,

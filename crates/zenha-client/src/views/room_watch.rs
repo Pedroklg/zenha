@@ -623,6 +623,7 @@ fn compact_participants_strip(
                             Vec2::new(18.0, 20.0),
                             menu_open,
                             false,
+                            "Ajustar volume",
                         ));
                     }
                 });
@@ -644,7 +645,7 @@ fn compact_participants_strip(
                     ParticipantMenuCtx {
                         scope: VolumeMenuScope::Strip,
                         identity: &participant.identity,
-                        current_volume: volume,
+                        current_volume: Some(volume),
                         is_admin,
                         is_sharing: state.share.is_sharing_remote(&participant.identity),
                         current_room: &state.room,

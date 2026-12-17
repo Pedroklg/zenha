@@ -263,13 +263,9 @@ impl AppState {
                 vec![UiCommand::Admin(AdminAction::DeleteWebhook { id })]
             }
             AdminDialog::KickParticipant { room, identity, .. } => {
-                let valid = matches!(
-                    &self.screen,
-                    Screen::InRoom(state)
-                        if state.room == room
-                            && !state.local_identity.is_empty()
-                            && identity != state.local_identity
-                );
+                let valid = self
+                    .remote_target_room(&identity)
+                    .is_some_and(|(target_room, _)| target_room == room);
                 if valid {
                     vec![UiCommand::Admin(AdminAction::KickParticipant {
                         room,
@@ -282,24 +278,68 @@ impl AppState {
         }
     }
 
+    fn is_self_identity(&self, identity: &str) -> bool {
+        if identity.is_empty() {
+            return true;
+        }
+        if !self.client_id.is_empty() && identity == self.client_id {
+            return true;
+        }
+        matches!(
+            &self.screen,
+            Screen::InRoom(room)
+                if !room.local_identity.is_empty() && identity == room.local_identity
+        )
+    }
+
     pub(super) fn remote_target_room(&self, identity: &str) -> Option<(String, String)> {
-        if !self.admin.active {
+        if !self.admin.active || self.is_self_identity(identity) {
             return None;
         }
-        let Screen::InRoom(room) = &self.screen else {
-            return None;
+        let current_room = if let Screen::InRoom(room) = &self.screen {
+            if !room.local_identity.is_empty()
+                && let Some(target) = room.participants.iter().find(|p| p.identity == identity)
+            {
+                return Some((room.room.clone(), target.name.clone()));
+            }
+            Some(room.room.as_str())
+        } else {
+            None
         };
-        if room.local_identity.is_empty() || identity == room.local_identity {
-            return None;
+        for summary in &self.rooms {
+            if current_room == Some(summary.name.as_str())
+                || summary.identities.len() != summary.participants.len()
+            {
+                continue;
+            }
+            if let Some(idx) = summary.identities.iter().position(|id| id == identity)
+                && let Some(name) = summary.participants.get(idx)
+            {
+                return Some((summary.name.clone(), name.clone()));
+            }
         }
-        let target = room.participants.iter().find(|p| p.identity == identity)?;
-        Some((room.room.clone(), target.name.clone()))
+        None
     }
 
     pub(super) fn prune_admin_dialog_for_rooms(&mut self) {
+        let current_room = match &self.screen {
+            Screen::InRoom(room) => Some(room.room.as_str()),
+            _ => None,
+        };
         let missing = match &self.admin.dialog {
             Some(AdminDialog::EditRoom { id, .. } | AdminDialog::DeleteRoom { id, .. }) => {
                 !self.rooms.iter().any(|r| &r.name == id)
+            }
+            Some(AdminDialog::KickParticipant { room, identity, .. }) => {
+                if current_room == Some(room.as_str()) {
+                    false
+                } else {
+                    !self.rooms.iter().any(|r| {
+                        &r.name == room
+                            && r.identities.len() == r.participants.len()
+                            && r.identities.iter().any(|id| id == identity)
+                    })
+                }
             }
             _ => false,
         };
@@ -937,5 +977,165 @@ mod tests {
         let geral = state.rooms.iter().find(|r| r.name == "geral").unwrap();
         assert!(geral.locked);
         assert_eq!(geral.parent.as_deref(), Some("vip"));
+    }
+
+    #[test]
+    fn remote_moderation_resolves_targets_in_other_rooms_and_outside_any_room() {
+        let mut state = state_with_code();
+        state.handle_action(UserAction::SubmitOnboarding);
+        let self_id = state.client_id().to_owned();
+        state.apply_event(UiEvent::AdminChanged { active: true });
+        state.apply_event(UiEvent::RoomsUpdated(vec![
+            RoomSummary {
+                name: "geral".to_owned(),
+                title: "Geral".to_owned(),
+                participants: vec!["Você".to_owned(), "Ana".to_owned()],
+                identities: vec![self_id.clone(), "id-ana".to_owned()],
+                ..RoomSummary::default()
+            },
+            RoomSummary {
+                name: "jogos".to_owned(),
+                title: "Jogos".to_owned(),
+                participants: vec!["Carla".to_owned(), "Bruno".to_owned()],
+                identities: vec!["id-carla".to_owned(), "id-bruno".to_owned()],
+                ..RoomSummary::default()
+            },
+            RoomSummary {
+                name: "legado".to_owned(),
+                title: "Legado".to_owned(),
+                participants: vec!["Duda".to_owned()],
+                identities: Vec::new(),
+                ..RoomSummary::default()
+            },
+        ]));
+
+        // 1. Admin outside any room (Lobby): moderates someone in "jogos".
+        assert!(matches!(state.screen, Screen::Lobby));
+        assert_eq!(
+            state.handle_action(UserAction::AdminMuteParticipant {
+                identity: "id-carla".to_owned(),
+            }),
+            vec![UiCommand::Admin(AdminAction::MuteParticipant {
+                room: "jogos".to_owned(),
+                identity: "id-carla".to_owned(),
+            })]
+        );
+        // Moving to target's current room ("jogos") is ignored; moving to "geral" works.
+        assert!(
+            state
+                .handle_action(UserAction::AdminMoveParticipant {
+                    identity: "id-carla".to_owned(),
+                    to_room: "jogos".to_owned(),
+                })
+                .is_empty()
+        );
+        assert_eq!(
+            state.handle_action(UserAction::AdminMoveParticipant {
+                identity: "id-carla".to_owned(),
+                to_room: "geral".to_owned(),
+            }),
+            vec![UiCommand::Admin(AdminAction::MoveParticipant {
+                room: "jogos".to_owned(),
+                identity: "id-carla".to_owned(),
+                to_room: "geral".to_owned(),
+            })]
+        );
+        // Stop-share is only supported in the current room.
+        assert!(
+            state
+                .handle_action(UserAction::AdminStopShareParticipant {
+                    identity: "id-carla".to_owned(),
+                })
+                .is_empty()
+        );
+        // Kick opens confirmation with room + name from RoomSummary, then confirms.
+        state.handle_action(UserAction::OpenKickParticipant {
+            identity: "id-carla".to_owned(),
+        });
+        assert_eq!(
+            state.admin.dialog,
+            Some(AdminDialog::KickParticipant {
+                room: "jogos".to_owned(),
+                identity: "id-carla".to_owned(),
+                name: "Carla".to_owned(),
+            })
+        );
+        assert_eq!(
+            state.handle_action(UserAction::ConfirmAdminDialog),
+            vec![UiCommand::Admin(AdminAction::KickParticipant {
+                room: "jogos".to_owned(),
+                identity: "id-carla".to_owned(),
+            })]
+        );
+
+        // 2. Old server (missing identities): no action for "Duda" in "legado".
+        assert!(
+            state
+                .handle_action(UserAction::AdminMuteParticipant {
+                    identity: "Duda".to_owned(),
+                })
+                .is_empty()
+        );
+        assert!(
+            state
+                .handle_action(UserAction::AdminMoveParticipant {
+                    identity: "Duda".to_owned(),
+                    to_room: "geral".to_owned(),
+                })
+                .is_empty()
+        );
+        state.handle_action(UserAction::OpenKickParticipant {
+            identity: "Duda".to_owned(),
+        });
+        assert!(state.admin.dialog.is_none());
+
+        // 3. Self user is never targeted, even in Lobby if client_id appears in RoomSummary.
+        assert!(
+            state
+                .handle_action(UserAction::AdminMuteParticipant {
+                    identity: self_id.clone(),
+                })
+                .is_empty()
+        );
+        assert!(
+            state
+                .handle_action(UserAction::AdminMoveParticipant {
+                    identity: self_id.clone(),
+                    to_room: "jogos".to_owned(),
+                })
+                .is_empty()
+        );
+        state.handle_action(UserAction::OpenKickParticipant { identity: self_id });
+        assert!(state.admin.dialog.is_none());
+
+        // 4. Admin inside "geral": can still moderate "id-carla" in "jogos" (including pulling her into "geral").
+        state.handle_action(UserAction::JoinRoom("geral".to_owned()));
+        state.apply_event(UiEvent::Joined {
+            room: "geral".to_owned(),
+            local_identity: "pedro".to_owned(),
+            participants: vec![person("pedro"), person("id-ana")],
+        });
+        assert_eq!(
+            state.handle_action(UserAction::AdminMoveParticipant {
+                identity: "id-carla".to_owned(),
+                to_room: "geral".to_owned(),
+            }),
+            vec![UiCommand::Admin(AdminAction::MoveParticipant {
+                room: "jogos".to_owned(),
+                identity: "id-carla".to_owned(),
+                to_room: "geral".to_owned(),
+            })]
+        );
+        // If "id-carla" leaves "jogos" while kick dialog is open, RoomsUpdated prunes the dialog.
+        state.handle_action(UserAction::OpenKickParticipant {
+            identity: "id-carla".to_owned(),
+        });
+        assert!(state.admin.dialog.is_some());
+        state.apply_event(UiEvent::RoomsUpdated(vec![RoomSummary {
+            name: "jogos".to_owned(),
+            title: "Jogos".to_owned(),
+            ..RoomSummary::default()
+        }]));
+        assert!(state.admin.dialog.is_none());
     }
 }

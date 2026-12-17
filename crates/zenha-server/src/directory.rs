@@ -588,6 +588,7 @@ mod fake {
     #[derive(Default)]
     pub struct FakeDirectory {
         rooms: Mutex<HashMap<String, Vec<String>>>,
+        display_names: Mutex<HashMap<(String, String), String>>,
         tracks: Mutex<HashMap<(String, String), Vec<FakeTrack>>>,
         voices: Mutex<HashMap<(String, String), VoiceState>>,
         failing: HashSet<String>,
@@ -608,6 +609,22 @@ mod fake {
                 room.to_owned(),
                 names.iter().map(|n| (*n).to_owned()).collect(),
             );
+        }
+
+        pub fn with_named_participants(self, room: &str, people: &[(&str, &str)]) -> Self {
+            let mut ids = Vec::with_capacity(people.len());
+            {
+                let mut names = self.display_names.lock().unwrap();
+                for (identity, name) in people {
+                    ids.push((*identity).to_owned());
+                    names.insert(
+                        (room.to_owned(), (*identity).to_owned()),
+                        (*name).to_owned(),
+                    );
+                }
+            }
+            self.rooms.lock().unwrap().insert(room.to_owned(), ids);
+            self
         }
 
         pub fn with_voice(self, room: &str, name: &str, voice: VoiceState) -> Self {
@@ -718,15 +735,22 @@ mod fake {
                 .cloned()
                 .unwrap_or_default();
             let voices = self.voices.lock().unwrap();
+            let display_names = self.display_names.lock().unwrap();
             Ok(names
                 .into_iter()
-                .map(|name| Occupant {
-                    voice: voices
-                        .get(&(room.to_owned(), name.clone()))
-                        .copied()
-                        .unwrap_or_default(),
-                    identity: name.clone(),
-                    name,
+                .map(|identity| {
+                    let name = display_names
+                        .get(&(room.to_owned(), identity.clone()))
+                        .cloned()
+                        .unwrap_or_else(|| identity.clone());
+                    Occupant {
+                        voice: voices
+                            .get(&(room.to_owned(), identity.clone()))
+                            .copied()
+                            .unwrap_or_default(),
+                        identity,
+                        name,
+                    }
                 })
                 .collect())
         }

@@ -809,6 +809,8 @@ mod tests {
 
     #[test]
     fn rooms_updated_sorts_occupants_by_name() {
+        use zenha_protocol::VoiceState;
+
         let mut state = state_with_code();
         state.handle_action(UserAction::SubmitOnboarding);
         let room = |people: &[&str]| RoomSummary {
@@ -821,6 +823,35 @@ mod tests {
         assert_eq!(state.rooms, vec![room(&["bel", "KNC", "Pedro"])]);
         state.apply_event(UiEvent::RoomsUpdated(vec![room(&["KNC", "Pedro", "bel"])]));
         assert_eq!(state.rooms, vec![room(&["bel", "KNC", "Pedro"])]);
+
+        let muted = VoiceState {
+            muted: true,
+            deafened: false,
+        };
+        let deafened = VoiceState {
+            muted: true,
+            deafened: true,
+        };
+        state.apply_event(UiEvent::RoomsUpdated(vec![RoomSummary {
+            name: "geral".to_owned(),
+            participants: vec!["Pedro".to_owned(), "bel".to_owned(), "KNC".to_owned()],
+            voice: vec![muted, VoiceState::default(), deafened],
+            identities: vec![
+                "id-pedro".to_owned(),
+                "id-bel".to_owned(),
+                "id-knc".to_owned(),
+            ],
+            ..RoomSummary::default()
+        }]));
+        assert_eq!(state.rooms[0].participants, vec!["bel", "KNC", "Pedro"]);
+        assert_eq!(
+            state.rooms[0].voice,
+            vec![VoiceState::default(), deafened, muted]
+        );
+        assert_eq!(
+            state.rooms[0].identities,
+            vec!["id-bel", "id-knc", "id-pedro"]
+        );
     }
 
     #[test]

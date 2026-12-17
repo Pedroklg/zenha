@@ -116,8 +116,13 @@ impl Session {
         let rooms_tx = self.rooms_tx.clone();
         let invite_code = self.config.invite_code.clone();
         let room_keys = self.config.room_keys.clone();
+        let admin_jwt = self.active_admin_token();
         tokio::spawn(async move {
-            let _ = rooms_tx.send(tokens.fetch_rooms(&invite_code, &room_keys).await);
+            let _ = rooms_tx.send(
+                tokens
+                    .fetch_rooms(&invite_code, &room_keys, admin_jwt.as_deref())
+                    .await,
+            );
         });
     }
 
@@ -434,11 +439,14 @@ mod tests {
                 &self,
                 invite_code: &str,
                 room_keys: &BTreeMap<String, String>,
+                admin_jwt: Option<&str>,
             ) -> Result<Vec<RoomSummary>, SessionError> {
                 self.in_flight_calls.fetch_add(1, Ordering::SeqCst);
                 self.started.notify_one();
                 self.release.notified().await;
-                self.inner.fetch_rooms(invite_code, room_keys).await
+                self.inner
+                    .fetch_rooms(invite_code, room_keys, admin_jwt)
+                    .await
             }
 
             async fn unlock_room(
@@ -681,5 +689,41 @@ mod tests {
             Event::RoomsUpdated(_)
         ));
         assert_eq!(inner.rooms_calls(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refresh_rooms_sends_admin_token_only_when_session_is_active_and_unexpired() {
+        let mut h = harness();
+        h.send(Command::RefreshRooms);
+        assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+
+        h.send(Command::AdminLogin {
+            password: "admin".to_owned(),
+        });
+        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        h.send(Command::RefreshRooms);
+        assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+
+        h.send(Command::AdminLogout);
+        assert_eq!(h.next().await, Event::AdminChanged { active: false });
+        h.send(Command::RefreshRooms);
+        assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+
+        h.tokens
+            .push_admin_login_result(Ok(zenha_protocol::AdminLoginResponse {
+                token: "expired-jwt".to_owned(),
+                expires_at: 1,
+            }));
+        h.send(Command::AdminLogin {
+            password: "admin".to_owned(),
+        });
+        assert_eq!(h.next().await, Event::AdminChanged { active: true });
+        h.send(Command::RefreshRooms);
+        assert!(matches!(h.next().await, Event::RoomsUpdated(_)));
+
+        assert_eq!(
+            h.tokens.rooms_admin_tokens(),
+            vec![None, Some("admin-jwt-1".to_owned()), None, None]
+        );
     }
 }

@@ -7,9 +7,6 @@ use zenha_protocol::{RoomSummary, VoiceState};
 
 use crate::ui_model::{ParticipantView, UiEvent};
 
-/// Idle occupant shown with the microphone and headphones off.
-const DEMO_DEAFENED_OCCUPANT: &str = "Carla";
-
 use super::{
     DEMO_AVATAR_IDENTITY, DEMO_AVATAR_VERSION, DemoMicMeter, DemoRoom, DemoSession, FAILING_ROOM,
     SELF_IDENTITY, SELF_NAME,
@@ -189,41 +186,45 @@ impl DemoSession {
         self.rooms_list
             .iter()
             .map(|room| {
-                let (participants, voice): (Vec<String>, Vec<VoiceState>) =
-                    if self.room.as_deref() == Some(room.id.as_str()) {
-                        self.participants
-                            .iter()
-                            .map(|p| {
-                                let voice = VoiceState {
-                                    muted: p.muted,
-                                    deafened: p.deafened,
-                                };
-                                (p.name.clone(), voice)
-                            })
-                            .unzip()
-                    } else {
-                        room.idle_occupants
-                            .iter()
-                            .map(|name| {
-                                let off = name == DEMO_DEAFENED_OCCUPANT;
-                                let voice = VoiceState {
-                                    muted: off,
-                                    deafened: off,
-                                };
-                                (name.clone(), voice)
-                            })
-                            .unzip()
-                    };
+                let mut participants = Vec::new();
+                let mut voice = Vec::new();
+                let mut identities = Vec::new();
+                if self.room.as_deref() == Some(room.id.as_str()) {
+                    for p in &self.participants {
+                        participants.push(p.name.clone());
+                        voice.push(VoiceState {
+                            muted: p.muted,
+                            deafened: p.deafened,
+                        });
+                        identities.push(p.identity.clone());
+                    }
+                } else {
+                    for occ in &room.idle_occupants {
+                        participants.push(occ.name.clone());
+                        voice.push(occ.voice);
+                        identities.push(occ.identity.clone());
+                    }
+                }
                 let locked = !self.lock_owners(&room.id).is_empty();
-                let hidden = self.needs_password(&room.id);
+                let needs_password = self.needs_password(&room.id);
+                let hide_occupants = needs_password && !self.admin_active;
                 RoomSummary {
                     name: room.id.clone(),
                     title: room.title.clone(),
                     participant_count: participants.len(),
-                    participants: if hidden { Vec::new() } else { participants },
-                    voice: if hidden { Vec::new() } else { voice },
+                    participants: if hide_occupants {
+                        Vec::new()
+                    } else {
+                        participants
+                    },
+                    voice: if hide_occupants { Vec::new() } else { voice },
+                    identities: if self.admin_active && !hide_occupants {
+                        identities
+                    } else {
+                        Vec::new()
+                    },
                     locked,
-                    unlocked: locked && !hidden,
+                    unlocked: locked && !needs_password,
                     parent: room.parent.clone(),
                 }
             })
