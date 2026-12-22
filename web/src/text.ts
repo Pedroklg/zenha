@@ -1,0 +1,106 @@
+export type Segment = { text: string; url?: string };
+
+export type Connect = { command: string; url: string };
+
+export type WebhookPost = {
+  id: string;
+  name: string;
+  sent_at_unix_ms: number;
+  content?: string;
+  embeds?: {
+    title?: string;
+    url?: string;
+    description?: string;
+    fields?: { name: string; value: string }[];
+  }[];
+};
+
+export type Summary =
+  | { kind: "lobby"; nick?: string; url: string }
+  | { kind: "match"; teams: [string, string]; map?: string; connect: Connect };
+
+const LINK =
+  /\[([^[\]\n]+)\]\(((?:https:\/\/|steam:\/\/connect\/)[^\s)]+)\)|(?<![\p{L}\p{N}])(?:https:\/\/|steam:\/\/connect\/)\S+/gu;
+
+export function segments(text: string): Segment[] {
+  const out: Segment[] = [];
+  let start = 0;
+  for (const match of text.matchAll(LINK)) {
+    const label = match[1];
+    const url = match[2] ?? match[0].replace(/[.,;:!?)\]'"]+$/, "");
+    if (/^(https:\/\/|steam:\/\/connect\/)$/.test(url)) continue;
+    if (match.index > start) out.push({ text: text.slice(start, match.index) });
+    out.push({ text: label ?? url, url });
+    start = match.index + (label ? match[0].length : url.length);
+  }
+  if (start < text.length) out.push({ text: text.slice(start) });
+  return out;
+}
+
+export function connectCommand(text: string): Connect | undefined {
+  const match = /(?<![\p{L}\p{N}])connect\s+([\w.:[\]-]+);\s*password (\S+)/u.exec(text);
+  if (!match) return undefined;
+  const [, host, password] = match;
+  return {
+    command: `connect ${host};password ${password}`,
+    url: `steam://connect/${host}/${password}`,
+  };
+}
+
+const fieldNamed = (name: string, expected: string) =>
+  name.trim().replace(/:$/, "").trim().toLowerCase() === expected;
+
+export function summary(post: WebhookPost): Summary | undefined {
+  const embeds = post.embeds ?? [];
+  for (const { fields = [] } of embeds) {
+    const teams = fields.filter((f) => f.name.startsWith("Time ")).map((f) => f.name);
+    const connect = fields.map((f) => connectCommand(f.value)).find(Boolean);
+    const [first, second] = teams;
+    if (first && second && teams.length === 2 && connect) {
+      const map = fields.find((f) => fieldNamed(f.name, "mapa"))?.value.trim();
+      return { kind: "match", teams: [first, second], map: map || undefined, connect };
+    }
+  }
+  for (const { url, title, fields = [] } of embeds) {
+    if (!url || !URL.canParse(url)) continue;
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.hostname !== "gamersclub.com.br") continue;
+    const admin = fields.find((f) => fieldNamed(f.name, "admin da sala"));
+    if (admin || title?.toLowerCase().includes("lobby")) {
+      return { kind: "lobby", nick: admin?.value.split(" | ")[0]?.trim() || undefined, url };
+    }
+  }
+  return undefined;
+}
+
+export type Entry = { invite?: string; link?: string };
+
+export function parseEntry(raw: string): Entry {
+  const text = raw.trim();
+  const query = text.startsWith("zenha://entrar?")
+    ? text.slice("zenha://entrar?".length)
+    : text.slice(text.indexOf("#") + 1);
+  const params = new URLSearchParams(query.replaceAll("+", "%2B"));
+  return {
+    invite: params.get("senha") || undefined,
+    link: params.get("vincular") || undefined,
+  };
+}
+
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+};
+
+export function safeMime(name: string): string {
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  return IMAGE_TYPES[extension] ?? "application/octet-stream";
+}
+
+export function formatSize(bytes: number): string {
+  const [value, unit] = bytes >= 1024 * 1024 ? [bytes / 1024 / 1024, "MB"] : [bytes / 1024, "KB"];
+  return `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} ${unit}`;
+}
