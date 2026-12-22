@@ -134,6 +134,8 @@ pub fn router(state: AppState) -> Router {
             post(account::rotate_recovery_code),
         )
         .route("/account/devices", post(account::devices))
+        .route("/account/device-link", post(account::create_device_link))
+        .route("/account/link", post(account::link_device))
         .route("/token", post(token::issue_token))
         .route("/personal-hook", post(hooks::issue_personal_hook))
         .route("/rooms", get(rooms::list_rooms))

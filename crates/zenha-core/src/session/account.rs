@@ -79,6 +79,21 @@ impl Session {
         }
     }
 
+    pub(super) async fn create_device_link(&mut self) {
+        let Some(device_secret) = self.config.device_secret.clone() else {
+            self.emit(Event::CommandFailed(SessionError::AccountRequired));
+            return;
+        };
+        let request = zenha_protocol::DeviceLinkRequest { device_secret };
+        match self.tokens.create_device_link(request).await {
+            Ok(link) => self.emit(Event::DeviceLinkCreated {
+                code: RecoveryCode(link.code),
+                expires_at_unix_ms: link.expires_at_unix_ms,
+            }),
+            Err(err) => self.emit_device_error(err),
+        }
+    }
+
     fn emit_device_error(&mut self, err: SessionError) {
         if matches!(err, SessionError::DeviceSecretRejected) {
             self.emit(Event::AccountRecoveryRequired {
@@ -569,6 +584,15 @@ mod tests {
         assert_eq!(
             h.tokens.rotate_recovery_calls()[0].device_secret,
             "new-dev-secret"
+        );
+
+        h.send(Command::CreateDeviceLink);
+        assert_eq!(
+            h.next().await,
+            Event::DeviceLinkCreated {
+                code: RecoveryCode("LINK-new-dev-secret".to_owned()),
+                expires_at_unix_ms: 600_000,
+            }
         );
     }
 

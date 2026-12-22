@@ -394,6 +394,7 @@ impl BotEvent {
             | Event::AvatarCached { .. }
             | Event::RoomUnlocked { .. }
             | Event::AccountReady { .. }
+            | Event::DeviceLinkCreated { .. }
             | Event::DevicesUpdated { .. }
             | Event::RecoveryCodeRotated { .. }
             | Event::AccountRecoveryRequired { .. }

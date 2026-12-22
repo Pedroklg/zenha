@@ -49,6 +49,7 @@ pub(super) fn to_core(command: UiCommand) -> Command {
         UiCommand::PlayCue(cue) => Command::PlayCue(cue),
         UiCommand::Admin(action) => Command::Admin(action),
         UiCommand::RecoverAccount { code } => Command::RecoverAccount { code },
+        UiCommand::CreateDeviceLink => Command::CreateDeviceLink,
         UiCommand::ManageDevices { cached, unlink } => Command::ManageDevices { cached, unlink },
         UiCommand::RotateRecoveryCode => Command::RotateRecoveryCode,
     }

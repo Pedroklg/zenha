@@ -24,6 +24,8 @@ use std::time::Instant;
 
 use zenha_protocol::RoomSummary;
 
+#[cfg(test)]
+pub use account::DeviceLink;
 pub use account::{AccountState, RecoveryCodeDialog, recovery_prompt_message};
 pub use admin::{
     AdminDialog, AdminState, AdminTab, CreatedTicketNotice, invite_code_error, parent_options,

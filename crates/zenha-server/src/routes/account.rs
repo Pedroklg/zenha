@@ -6,7 +6,8 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use uuid::Uuid;
 use zenha_protocol::{
-    AccountResponse, RecoverAccountRequest, RecoveryCodeResponse, RegisterAccountRequest,
+    AccountResponse, DEVICE_LINK_TTL_MS, DeviceLinkRequest, LinkDeviceRequest, LinkDeviceResponse,
+    RecoverAccountRequest, RecoveryCodeResponse, RecoveryTicketResponse, RegisterAccountRequest,
     RotateRecoveryCodeRequest, validate_client_id, validate_device_secret, validate_display_name,
 };
 
@@ -40,6 +41,15 @@ fn generate_credentials() -> Result<(String, String, String, String, String), Ap
         recovery_code,
         recovery_hash,
     ))
+}
+
+async fn reject_code(state: &AppState, limit_keys: &[String]) -> ApiError {
+    state.account_recover_limiter.record(limit_keys);
+    tracing::warn!("account recovery failed");
+    if !state.admin_failure_delay.is_zero() {
+        tokio::time::sleep(state.admin_failure_delay).await;
+    }
+    ApiError::InvalidRecoveryCode
 }
 
 pub(super) async fn register_account(
@@ -122,12 +132,7 @@ pub(super) async fn recover_account(
     }
 
     let Some(code_hash) = hash_recovery_code(&request.code) else {
-        state.account_recover_limiter.record(&limit_keys);
-        tracing::warn!("account recovery failed");
-        if !state.admin_failure_delay.is_zero() {
-            tokio::time::sleep(state.admin_failure_delay).await;
-        }
-        return Err(ApiError::InvalidRecoveryCode);
+        return Err(reject_code(&state, &limit_keys).await);
     };
 
     let (device_id, device_secret, secret_hash, recovery_code, recovery_hash) =
@@ -148,12 +153,7 @@ pub(super) async fn recover_account(
         })?;
 
     let Some(user_id) = recovered else {
-        state.account_recover_limiter.record(&limit_keys);
-        tracing::warn!("account recovery failed");
-        if !state.admin_failure_delay.is_zero() {
-            tokio::time::sleep(state.admin_failure_delay).await;
-        }
-        return Err(ApiError::InvalidRecoveryCode);
+        return Err(reject_code(&state, &limit_keys).await);
     };
 
     tracing::info!(%user_id, "account recovered");
@@ -206,6 +206,92 @@ pub(super) async fn rotate_recovery_code(
 
     tracing::info!(%user_id, "recovery code rotated");
     Ok(Json(RecoveryCodeResponse { recovery_code }))
+}
+
+pub(super) async fn create_device_link(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<RecoveryTicketResponse>, ApiError> {
+    if !state
+        .account_register_limiter
+        .check(&ip_rate_limit_key(peer_ip, &headers))
+    {
+        return Err(ApiError::RateLimited);
+    }
+    let request: DeviceLinkRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
+    validate_device_secret(&request.device_secret).map_err(|_| ApiError::InvalidDeviceSecret)?;
+    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+
+    let code = generate_recovery_code().map_err(|_| ApiError::SecretGenerationFailure)?;
+    let code_hash = hash_recovery_code(&code).ok_or(ApiError::SecretGenerationFailure)?;
+    let now = now_unix_ms();
+    let expires_at_unix_ms = now.saturating_add(DEVICE_LINK_TTL_MS);
+    let user_id = chat
+        .create_device_link(
+            hash_device_secret(&request.device_secret),
+            code_hash,
+            expires_at_unix_ms,
+            now,
+        )
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "creating device link failed");
+            ApiError::ChatStoreFailure
+        })?
+        .ok_or(ApiError::InvalidDeviceSecret)?;
+
+    tracing::info!(%user_id, "device link created");
+    Ok(Json(RecoveryTicketResponse {
+        code,
+        expires_at_unix_ms,
+    }))
+}
+
+pub(super) async fn link_device(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<LinkDeviceResponse>, ApiError> {
+    let request: LinkDeviceRequest =
+        serde_json::from_slice(&body).map_err(|_| ApiError::MalformedBody)?;
+    let limit_key = ip_rate_limit_key(peer_ip, &headers);
+    verify_invite(&state, &limit_key, &request.invite_code).await?;
+    let chat = state.chat.as_ref().ok_or(ApiError::ChatUnavailable)?;
+    let limit_keys = vec![limit_key];
+    if !state.account_recover_limiter.is_allowed(&limit_keys) {
+        tracing::warn!("device link rate limited");
+        return Err(ApiError::RateLimited);
+    }
+    let Some(code_hash) = hash_recovery_code(&request.code) else {
+        return Err(reject_code(&state, &limit_keys).await);
+    };
+    let device_secret = generate_device_secret().map_err(|_| ApiError::SecretGenerationFailure)?;
+    let linked = chat
+        .link_device(
+            code_hash,
+            Uuid::new_v4().simple().to_string(),
+            hash_device_secret(&device_secret),
+            now_unix_ms(),
+        )
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "linking device failed");
+            ApiError::ChatStoreFailure
+        })?;
+    let Some((user_id, display_name)) = linked else {
+        return Err(reject_code(&state, &limit_keys).await);
+    };
+
+    tracing::info!(%user_id, "device linked");
+    Ok(Json(LinkDeviceResponse {
+        user_id,
+        device_secret,
+        display_name,
+    }))
 }
 
 pub(super) async fn devices(

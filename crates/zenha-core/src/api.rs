@@ -437,6 +437,8 @@ pub enum Command {
     RecoverAccount {
         code: String,
     },
+    /// Creates a single-use code that links a browser or another device to this account.
+    CreateDeviceLink,
     /// Generates a new recovery code for this account (invalidates the previous one).
     ManageDevices {
         cached: Option<RecoveryCode>,
@@ -523,6 +525,7 @@ impl fmt::Debug for Command {
                 .debug_struct("RecoverAccount")
                 .field("code", &"<redacted>")
                 .finish(),
+            Self::CreateDeviceLink => f.write_str("CreateDeviceLink"),
             Self::ManageDevices { .. } => f.write_str("ManageDevices"),
             Self::RotateRecoveryCode => f.write_str("RotateRecoveryCode"),
         }
@@ -639,6 +642,11 @@ pub enum Event {
         user_id: String,
         device_secret: DeviceSecret,
         recovery_code: RecoveryCode,
+    },
+    /// Single-use code for linking another device; shown once.
+    DeviceLinkCreated {
+        code: RecoveryCode,
+        expires_at_unix_ms: u64,
     },
     /// Recovery code rotated on user request; shown once.
     DevicesUpdated {

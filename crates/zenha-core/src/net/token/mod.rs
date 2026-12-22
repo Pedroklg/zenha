@@ -51,6 +51,12 @@ pub trait TokenClient: Send + Sync + 'static {
     ) -> Result<zenha_protocol::DevicesResponse, SessionError> {
         Err(SessionError::AccountUnsupported)
     }
+    async fn create_device_link(
+        &self,
+        _request: zenha_protocol::DeviceLinkRequest,
+    ) -> Result<zenha_protocol::RecoveryTicketResponse, SessionError> {
+        Err(SessionError::AccountUnsupported)
+    }
     async fn rotate_recovery_code(
         &self,
         request: RotateRecoveryCodeRequest,
@@ -247,6 +253,19 @@ impl TokenClient for HttpTokenClient {
     ) -> Result<zenha_protocol::DevicesResponse, SessionError> {
         errors::send_account_request(
             self.http.post(self.url("/account/devices")).json(&request),
+            rotate_recovery_code_error,
+        )
+        .await
+    }
+
+    async fn create_device_link(
+        &self,
+        request: zenha_protocol::DeviceLinkRequest,
+    ) -> Result<zenha_protocol::RecoveryTicketResponse, SessionError> {
+        errors::send_account_request(
+            self.http
+                .post(self.url("/account/device-link"))
+                .json(&request),
             rotate_recovery_code_error,
         )
         .await

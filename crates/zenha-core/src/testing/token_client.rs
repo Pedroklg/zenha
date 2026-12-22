@@ -65,6 +65,19 @@ impl TokenClient for FakeTokenClient {
         })
     }
 
+    async fn create_device_link(
+        &self,
+        request: zenha_protocol::DeviceLinkRequest,
+    ) -> Result<zenha_protocol::RecoveryTicketResponse, SessionError> {
+        if lock(&self.state).reject_device_secret {
+            return Err(SessionError::DeviceSecretRejected);
+        }
+        Ok(zenha_protocol::RecoveryTicketResponse {
+            code: format!("LINK-{}", request.device_secret),
+            expires_at_unix_ms: 600_000,
+        })
+    }
+
     async fn rotate_recovery_code(
         &self,
         request: RotateRecoveryCodeRequest,

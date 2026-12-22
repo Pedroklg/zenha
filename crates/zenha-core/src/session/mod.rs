@@ -186,6 +186,7 @@ impl Session {
             Command::AdminLogout => self.admin_logout(),
             Command::Admin(action) => self.run_admin_action(action).await,
             Command::RecoverAccount { code } => self.recover_account(code).await,
+            Command::CreateDeviceLink => self.create_device_link().await,
             Command::ManageDevices { cached, unlink } => self.manage_devices(cached, unlink).await,
             Command::RotateRecoveryCode => self.rotate_recovery_code().await,
         }

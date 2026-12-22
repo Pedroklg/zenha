@@ -29,6 +29,17 @@ pub fn format(server: &str, password: &str) -> String {
     )
 }
 
+/// Link that opens the server's web app and adds that browser to the account.
+/// Both secrets go in the fragment, which browsers never send to the server.
+pub fn format_device_link(server: &str, password: &str, code: &str) -> String {
+    format!(
+        "{}/#senha={}&vincular={}",
+        server.trim().trim_end_matches('/'),
+        percent_encode(password),
+        percent_encode(code),
+    )
+}
+
 /// Parses a `zenha://entrar?...` link, accepting surrounding whitespace and
 /// parameters in any order. Rejects an empty server or one without `http://`/`https://`.
 pub fn parse(text: &str) -> Option<Invite> {

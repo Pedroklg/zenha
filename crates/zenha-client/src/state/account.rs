@@ -18,6 +18,13 @@ pub struct RecoveryCodeDialog {
     pub rotated: bool,
 }
 
+/// Link for adding a browser or phone to the account, valid until `expires_at_unix_ms`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceLink {
+    pub url: SecretText,
+    pub expires_at_unix_ms: u64,
+}
+
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct AccountState {
     pub user_id: Option<String>,
@@ -31,6 +38,7 @@ pub struct AccountState {
     pub revealed: bool,
     pub reveal_pending: bool,
     pub confirm_unlink: Option<String>,
+    pub device_link: Option<DeviceLink>,
     pub pending_save_code: bool,
     pub code_dialog: Option<RecoveryCodeDialog>,
 }
@@ -156,6 +164,37 @@ impl AppState {
                 .map(|c| zenha_core::RecoveryCode(c.0.clone())),
             unlink,
         }]
+    }
+
+    pub(super) fn create_device_link(&mut self) -> Vec<UiCommand> {
+        if self.account.busy
+            || !self.has_device_secret()
+            || matches!(self.screen, Screen::Onboarding)
+        {
+            return Vec::new();
+        }
+        self.account.busy = true;
+        self.account.error = None;
+        self.account.notice = None;
+        self.account.device_link = None;
+        vec![UiCommand::CreateDeviceLink]
+    }
+
+    pub(super) fn on_device_link_created(&mut self, code: &str, expires_at_unix_ms: u64) {
+        if matches!(self.screen, Screen::Onboarding) {
+            return;
+        }
+        self.account.busy = false;
+        if self.audio.open {
+            self.account.device_link = Some(DeviceLink {
+                url: SecretText(crate::invite::format_device_link(
+                    &self.form.server_url,
+                    &self.current_password(),
+                    code,
+                )),
+                expires_at_unix_ms,
+            });
+        }
     }
 
     pub(super) fn devices_updated(
@@ -505,6 +544,33 @@ mod tests {
         assert!(!state.account.revealed);
         assert!(state.account.cached_code.is_none());
         assert!(state.account.notice.is_some());
+    }
+
+    #[test]
+    fn device_link_opens_the_server_page_and_is_dropped_with_settings() {
+        let mut state = linked_state();
+        assert_eq!(
+            state.handle_action(UserAction::CreateDeviceLink),
+            vec![UiCommand::CreateDeviceLink]
+        );
+        assert!(state.handle_action(UserAction::CreateDeviceLink).is_empty());
+        let created = UiEvent::DeviceLinkCreated {
+            code: RecoveryCode("ABCD2-EFGH3-JKMN4-PQRST".into()),
+            expires_at_unix_ms: 600_000,
+        };
+        state.apply_event(created.clone());
+        assert!(!state.account.busy);
+        let link = state.account.device_link.as_ref().expect("link");
+        assert_eq!(
+            link.url.0,
+            "https://voz.exemplo/#senha=convite-123&vincular=ABCD2-EFGH3-JKMN4-PQRST"
+        );
+        assert!(!format!("{:?}", state.account).contains("ABCD2"));
+
+        state.handle_action(UserAction::CloseSettings);
+        assert!(state.account.device_link.is_none());
+        state.apply_event(created);
+        assert!(state.account.device_link.is_none());
     }
 
     #[test]
