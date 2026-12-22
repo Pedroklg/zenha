@@ -157,6 +157,8 @@ pub enum RemovalReason {
     Kicked,
     /// The room they were in was deleted.
     RoomDeleted,
+    /// The same account joined the room on another device.
+    JoinedElsewhere,
 }
 
 /// Administrative actions run on the token server.
