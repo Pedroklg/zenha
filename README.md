@@ -61,7 +61,7 @@ The installer uses `%LOCALAPPDATA%\Programs\Zenha`. Settings in `%APPDATA%\zenha
 
 ## Self-hosting
 
-Run [LiveKit](https://github.com/livekit/livekit) and `zenha-server` behind Caddy with Docker Compose. Admins can manage rooms, move participants, stop shares and rotate the invite code. See the [deployment guide](docs/deploy.md).
+One script installs [LiveKit](https://github.com/livekit/livekit), `zenha-server`, the web app and Caddy on a Linux server with a domain. Friends can join from the Windows app or the browser. Admins can manage rooms, move participants, stop shares and rotate the invite code. See the [quick start](docs/deploy.md#quick-start-any-linux-server).
 
 ## Building from source
 

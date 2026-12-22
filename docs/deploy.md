@@ -1,8 +1,26 @@
 # Deploying the server
 
+## Quick start: any Linux server
+
+You need a Debian or Ubuntu server with a public IP and a domain.
+
+1. Create a DNS `A` record, such as `voice.example.com`, that points to the server. On Cloudflare keep it **DNS only (grey cloud)**.
+2. Open these ports in the provider's firewall: `80/TCP`, `443/TCP`, `7881/TCP` and `7882/UDP`.
+3. On the server, run:
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/Pedroklg/zenha/main/deploy/setup-server.sh
+   sudo bash setup-server.sh
+   ```
+
+The script asks for the domain and the invite and admin passwords. Press Enter to let it create the passwords. It installs Docker if needed, creates the keys and prints the invite link. The link opens the web app; the same invite works in the Windows app.
+
+To update, run the script again. It keeps the keys, passwords and data.
+
+## Full guide: Azure
+
 This guide runs `livekit-server`, `zenha-server` and Caddy on one Azure Linux VM, provisioned with OpenTofu, with DNS on Cloudflare and updates through GitHub Actions. A Hetzner Cloud stack is in [`deploy/infra/hetzner/`](../deploy/infra/hetzner/).
 
-Commands are bash (Git Bash or WSL on Windows) unless marked PowerShell. In Git Bash, set `MSYS_NO_PATHCONV=1` so Azure resource IDs such as `/subscriptions/...` are not rewritten as Windows paths. Replace `voice.example.com`, `rtc.voice.example.com`, `<owner>` and `<public-ip>` with your values.
+Commands are bash (Git Bash or WSL on Windows) unless marked PowerShell. In Git Bash, set `MSYS_NO_PATHCONV=1` so Azure resource IDs such as `/subscriptions/...` are not rewritten as Windows paths. Replace `voice.example.com`, `<owner>` and `<public-ip>` with your values.
 
 ## Overview
 
@@ -39,7 +57,7 @@ flowchart LR
 ```
 
 - **VM**: `Standard_B2ats_v2` (2 vCPU, 1 GiB), Ubuntu 24.04 LTS, 30 GiB Standard SSD, static Standard public IPv4, region `chilecentral` by default.
-- **Containers** ([`deploy/docker-compose.yml`](../deploy/docker-compose.yml), host networking): `livekit/livekit-server:v1.14.0`, `ghcr.io/<owner>/zenha-token-server:<tag>`, `caddy:2.11.9-alpine`. Caddy serves `TOKEN_DOMAIN` from `127.0.0.1:8787` and `RTC_DOMAIN` from `127.0.0.1:7880`.
+- **Containers** ([`deploy/docker-compose.yml`](../deploy/docker-compose.yml), host networking): `livekit/livekit-server:v1.14.0`, `ghcr.io/<owner>/zenha-token-server:<tag>`, `caddy:2.11.9-alpine`. Caddy sends `/rtc` and `/twirp` to LiveKit on `127.0.0.1:7880` and everything else, including the web app, to `127.0.0.1:8787`. Installs made with a separate `RTC_DOMAIN` keep working.
 - **Secrets**: the LiveKit key and secret and the Argon2 hashes (`ZENHA_INVITE_CODE_HASH`, optional `ZENHA_ADMIN_CODE_HASH`) exist only on the VM, in `/opt/zenha/.env` and `/opt/zenha/livekit.yaml` (mode `0600`). CI only changes `ZENHA_IMAGE` and restarts the stack.
 - **Inbound ports** (NSG):
 
@@ -97,18 +115,12 @@ The stack lives in [`deploy/infra/azure`](../deploy/infra/azure/README.md). It a
 
 ## 3. DNS
 
-In Cloudflare, create two `A` records pointing to `public_ip_address`, both **DNS only (grey cloud)**, TTL Auto:
-
-| Name | Example |
-| --- | --- |
-| Token server | `voice` |
-| LiveKit | `rtc.voice` |
+In Cloudflare, create an `A` record such as `voice` pointing to `public_ip_address`, **DNS only (grey cloud)**, TTL Auto.
 
 The Cloudflare proxy must stay off: it does not forward `7881/TCP` and `7882/UDP`, and Caddy needs ports 80 and 443 for Let's Encrypt. Check propagation before the next step so Caddy gets certificates right away:
 
 ```bash
 nslookup voice.example.com 1.1.1.1
-nslookup rtc.voice.example.com 1.1.1.1
 ```
 
 ## 4. Bootstrap the server
@@ -129,7 +141,6 @@ echo "your-admin-password"  | cargo run --quiet -p zenha-server -- hash-password
 {
   echo '#!/usr/bin/env bash'
   echo "export TOKEN_DOMAIN='voice.example.com'"
-  echo "export RTC_DOMAIN='rtc.voice.example.com'"
   echo "export ZENHA_IMAGE='ghcr.io/<owner>/zenha-token-server:v0.1.0'"
   echo 'export ZENHA_INVITE_CODE_HASH='\''$argon2id$v=19$m=19456,t=2,p=1$...'\'
   # Optional: enable /admin/*
@@ -150,12 +161,12 @@ By default `livekit.yaml` gets `use_external_ip: true`, so LiveKit finds the pub
 **Over SSH** (needs `ssh_allowed_cidr`):
 
 ```bash
-scp -i ~/.ssh/zenha_azure deploy/setup-server.sh deploy/docker-compose.yml deploy/Caddyfile azureuser@<public-ip>:/tmp/
+scp -i ~/.ssh/zenha_azure deploy/setup-server.sh azureuser@<public-ip>:/tmp/
 ssh -i ~/.ssh/zenha_azure azureuser@<public-ip> \
-  "sudo TOKEN_DOMAIN=voice.example.com RTC_DOMAIN=rtc.voice.example.com ZENHA_IMAGE=ghcr.io/<owner>/zenha-token-server:v0.1.0 bash /tmp/setup-server.sh"
+  "sudo TOKEN_DOMAIN=voice.example.com ZENHA_IMAGE=ghcr.io/<owner>/zenha-token-server:v0.1.0 bash /tmp/setup-server.sh"
 ```
 
-Run in a terminal without `ZENHA_INVITE_CODE_HASH`, the script asks silently for the hash or the plaintext invite password.
+Run in a terminal without `ZENHA_INVITE_CODE_HASH`, the script asks for the invite password, or creates one if you press Enter.
 
 ## 5. GitHub Actions deploy (OIDC)
 
@@ -269,8 +280,8 @@ curl -sS -o /dev/null -w "dns=%{time_namelookup}s tcp=%{time_connect}s tls=%{tim
 `tcp - dns` is the round-trip time to the VM. Azure drops inbound ICMP by default, so use TCP timing instead of `ping`. In PowerShell:
 
 ```powershell
-Test-NetConnection -ComputerName rtc.voice.example.com -Port 443
-Test-NetConnection -ComputerName rtc.voice.example.com -Port 7881
+Test-NetConnection -ComputerName voice.example.com -Port 443
+Test-NetConnection -ComputerName voice.example.com -Port 7881
 ```
 
 ### Logs
@@ -333,7 +344,7 @@ Authorization for account-bound JWTs is checked against SQLite on every request,
 
 ### Accounts transition (`ZENHA_REQUIRE_ACCOUNT`)
 
-Clients register a device automatically via `POST /account/register` (returning a 32-byte base64url `device_secret` and a 100-bit Crockford Base32 `recovery_code`; only SHA-256 hashes are stored in `chat.db`) and recover on another device via `POST /account/recover` (using the recovery code or a 24-hour admin ticket). Set `ZENHA_REQUIRE_ACCOUNT=true` in `/opt/zenha/.env` once all clients send `device_secret` on `/token`, `/personal-hook` and `/admin/login`; leave it unset (`false`) during migration so older clients keep working with `client_id`.
+Clients register a device automatically via `POST /account/register` (returning a 32-byte base64url `device_secret` and a 100-bit Crockford Base32 `recovery_code`; only SHA-256 hashes are stored in `chat.db`) and recover on another device via `POST /account/recover` (using the recovery code or a 24-hour admin ticket). In the Windows app, **Configurações → Conta → Vincular navegador ou celular** adds a device without the recovery code: `POST /account/device-link` creates a single-use code valid for 10 minutes and `POST /account/link` exchanges it for a new `device_secret`. Set `ZENHA_REQUIRE_ACCOUNT=true` in `/opt/zenha/.env` once all clients send `device_secret` on `/token`, `/personal-hook` and `/admin/login`; leave it unset (`false`) during migration so older clients keep working with `client_id`.
 
 ## 9. Costs
 
