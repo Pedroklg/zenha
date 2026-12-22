@@ -25,6 +25,7 @@ pub struct Config {
     pub rooms: Vec<String>,
     pub chat_db_path: PathBuf,
     pub require_account: bool,
+    pub web_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,6 +104,9 @@ impl Config {
                 "ZENHA_REQUIRE_ACCOUNT",
                 lookup("ZENHA_REQUIRE_ACCOUNT").as_deref(),
             )?,
+            web_dir: lookup("ZENHA_WEB_DIR")
+                .filter(|value| !value.trim().is_empty())
+                .map(PathBuf::from),
         })
     }
 }
@@ -217,6 +221,7 @@ impl fmt::Debug for Config {
             .field("rooms", &self.rooms)
             .field("chat_db_path", &self.chat_db_path)
             .field("require_account", &self.require_account)
+            .field("web_dir", &self.web_dir)
             .finish_non_exhaustive()
     }
 }
@@ -294,6 +299,7 @@ mod tests {
         assert_eq!(config.chat_db_path, std::path::Path::new("chat.db"));
         assert!(!config.require_account);
         assert!(config.livekit_api_url.is_none());
+        assert!(config.web_dir.is_none());
     }
 
     #[test]

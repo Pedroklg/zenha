@@ -426,6 +426,7 @@ mod tests {
             rooms: vec!["geral".to_owned()],
             chat_db_path: PathBuf::from("chat.db"),
             require_account: false,
+            web_dir: None,
         }
     }
 
