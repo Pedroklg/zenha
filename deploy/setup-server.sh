@@ -93,17 +93,14 @@ ZENHA_TOKEN_TTL_SECS="${ZENHA_TOKEN_TTL_SECS:-3600}"
 NODE_IP="${NODE_IP:-}"
 
 if [[ -z "${TOKEN_DOMAIN}" ]] && [[ -t 0 ]]; then
-  read -r -p "Token server domain (e.g. voice.example.com): " TOKEN_DOMAIN
-fi
-if [[ -z "${RTC_DOMAIN}" ]] && [[ -t 0 ]]; then
-  read -r -p "LiveKit RTC domain (e.g. rtc.voice.example.com): " RTC_DOMAIN
+  read -r -p "Server domain (e.g. voice.example.com): " TOKEN_DOMAIN
 fi
 if [[ -z "${ZENHA_IMAGE}" ]] && [[ -t 0 ]]; then
   read -r -p "Token server GHCR image (e.g. ghcr.io/owner/zenha-token-server:v0.1.0): " ZENHA_IMAGE
 fi
 
-if [[ -z "${TOKEN_DOMAIN}" || -z "${RTC_DOMAIN}" || -z "${ZENHA_IMAGE}" ]]; then
-  echo "error: TOKEN_DOMAIN, RTC_DOMAIN, and ZENHA_IMAGE are required" >&2
+if [[ -z "${TOKEN_DOMAIN}" || -z "${ZENHA_IMAGE}" ]]; then
+  echo "error: TOKEN_DOMAIN and ZENHA_IMAGE are required" >&2
   exit 1
 fi
 
@@ -209,14 +206,14 @@ if [[ -f "${SCRIPT_DIR}/Caddyfile" && "${SCRIPT_DIR}/Caddyfile" != "${CADDY_FILE
   install -m 0644 -o root -g root "${SCRIPT_DIR}/Caddyfile" "${CADDY_FILE}"
 else
   cat <<'EOF' >"${CADDY_FILE}"
-{$TOKEN_DOMAIN} {
+{$TOKEN_DOMAIN} {$RTC_DOMAIN} {
 	@internal path /internal/*
 	respond @internal 404
-	reverse_proxy 127.0.0.1:8787
-}
 
-{$RTC_DOMAIN} {
-	reverse_proxy 127.0.0.1:7880
+	@livekit path /rtc /rtc/* /twirp/*
+	reverse_proxy @livekit 127.0.0.1:7880
+
+	reverse_proxy 127.0.0.1:8787
 }
 EOF
   chmod 0644 "${CADDY_FILE}"
@@ -260,7 +257,8 @@ TOKEN_DOMAIN=${TOKEN_DOMAIN}
 RTC_DOMAIN=${RTC_DOMAIN}
 ZENHA_BIND_ADDR=127.0.0.1:8787
 ZENHA_INVITE_CODE_HASH='${ZENHA_INVITE_CODE_HASH}'
-LIVEKIT_URL=wss://${RTC_DOMAIN}
+LIVEKIT_URL=wss://${RTC_DOMAIN:-${TOKEN_DOMAIN}}
+LIVEKIT_API_URL=http://127.0.0.1:7880
 LIVEKIT_API_KEY=${LIVEKIT_API_KEY}
 LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET}
 ZENHA_TOKEN_TTL_SECS=${ZENHA_TOKEN_TTL_SECS}

@@ -419,6 +419,7 @@ mod tests {
             invite_code_hash: None,
             admin_code_hash: None,
             livekit_url: "ws://livekit.test:7880".to_owned(),
+            livekit_api_url: None,
             livekit_api_key: "key".to_owned(),
             livekit_api_secret: "secret-with-enough-length-0123456789".to_owned(),
             token_ttl_secs: 600,
