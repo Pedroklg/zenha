@@ -40,10 +40,17 @@ pub fn format_device_link(server: &str, password: &str, code: &str) -> String {
     )
 }
 
-/// Parses a `zenha://entrar?...` link, accepting surrounding whitespace and
-/// parameters in any order. Rejects an empty server or one without `http://`/`https://`.
+/// Parses a `zenha://entrar?...` link or the web app's `https://server/#senha=...`,
+/// accepting surrounding whitespace and parameters in any order. Rejects an empty
+/// server or one without `http://`/`https://`.
 pub fn parse(text: &str) -> Option<Invite> {
-    let query = text.trim().strip_prefix(PREFIX)?;
+    let text = text.trim();
+    let (web_server, query) = match text.strip_prefix(PREFIX) {
+        Some(query) => (None, query),
+        None => text
+            .split_once("/#")
+            .map(|(server, fragment)| (Some(server.to_owned()), fragment))?,
+    };
     let mut server: Option<String> = None;
     let mut password: Option<String> = None;
 
@@ -59,7 +66,9 @@ pub fn parse(text: &str) -> Option<Invite> {
         }
     }
 
-    let server = server.filter(|url| has_http_authority(url))?;
+    let server = web_server
+        .or(server)
+        .filter(|url| has_http_authority(url))?;
     Some(Invite {
         server,
         password: password.unwrap_or_default(),
@@ -127,6 +136,24 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_the_web_app_link() {
+        assert_eq!(
+            parse(" https://voz.example/#senha=a%2Bb%20c "),
+            Some(Invite {
+                server: "https://voz.example".to_owned(),
+                password: "a+b c".to_owned(),
+            })
+        );
+        for bad in [
+            "https://voz.example/",
+            "/#senha=x",
+            "ftp://voz.example/#senha=x",
+        ] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn round_trip_with_special_chars_and_accents() {

@@ -7,6 +7,7 @@ LIVEKIT_FILE="${ZENHA_DIR}/livekit.yaml"
 COMPOSE_FILE="${ZENHA_DIR}/docker-compose.yml"
 CADDY_FILE="${ZENHA_DIR}/Caddyfile"
 LIVEKIT_IMAGE="livekit/livekit-server:v1.14.0"
+DEFAULT_ZENHA_IMAGE="ghcr.io/pedroklg/zenha-token-server:latest"
 
 for arg in "$@"; do
   case "${arg}" in
@@ -41,12 +42,21 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
+if command -v cloud-init >/dev/null 2>&1; then
+  cloud-init status --wait >/dev/null 2>&1 || true
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Installing Docker from get.docker.com..."
+  curl -fsSL https://get.docker.com | sh
+fi
+
 for i in $(seq 1 60); do
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     break
   fi
   if [[ "${i}" -eq 60 ]]; then
-    echo "error: docker daemon is not ready (check cloud-init status)" >&2
+    echo "error: docker daemon is not ready" >&2
     exit 1
   fi
   sleep 5
@@ -59,6 +69,11 @@ EOF
 sysctl -q -p /etc/sysctl.d/60-livekit-udp.conf
 
 install -d -m 0750 -o root -g root "${ZENHA_DIR}"
+
+FIRST_RUN=false
+if [[ ! -f "${ENV_FILE}" ]]; then
+  FIRST_RUN=true
+fi
 
 read_existing_env() {
   local key="$1"
@@ -76,9 +91,29 @@ read_existing_env() {
   fi
 }
 
+new_password() {
+  od -An -N8 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+hash_password() {
+  printf '%s\n' "$1" | docker run --rm -i "${ZENHA_IMAGE}" hash-password
+}
+
+url_encode() {
+  local LC_ALL=C text="$1" char i
+  for ((i = 0; i < ${#text}; i++)); do
+    char="${text:i:1}"
+    case "${char}" in
+      [a-zA-Z0-9.~_-]) printf '%s' "${char}" ;;
+      *) printf '%%%02X' "$(($(printf '%d' "'${char}") & 255))" ;;
+    esac
+  done
+}
+
 TOKEN_DOMAIN="${TOKEN_DOMAIN:-$(read_existing_env TOKEN_DOMAIN)}"
 RTC_DOMAIN="${RTC_DOMAIN:-$(read_existing_env RTC_DOMAIN)}"
 ZENHA_IMAGE="${ZENHA_IMAGE:-$(read_existing_env ZENHA_IMAGE)}"
+ZENHA_IMAGE="${ZENHA_IMAGE:-${DEFAULT_ZENHA_IMAGE}}"
 ZENHA_INVITE_CODE_HASH="${ZENHA_INVITE_CODE_HASH:-$(read_existing_env ZENHA_INVITE_CODE_HASH)}"
 if [[ -z "${ZENHA_ADMIN_CODE_HASH:-}" && -z "${ADMIN_PASSWORD:-}" ]]; then
   ZENHA_ADMIN_CODE_HASH="$(read_existing_env ZENHA_ADMIN_CODE_HASH)"
@@ -90,50 +125,51 @@ ZENHA_ROOM_LIST="${ZENHA_ROOM_LIST:-$(read_existing_env ZENHA_ROOM_LIST)}"
 ZENHA_ROOM_LIST="${ZENHA_ROOM_LIST:-geral,jogos,afk}"
 ZENHA_TOKEN_TTL_SECS="${ZENHA_TOKEN_TTL_SECS:-$(read_existing_env ZENHA_TOKEN_TTL_SECS)}"
 ZENHA_TOKEN_TTL_SECS="${ZENHA_TOKEN_TTL_SECS:-3600}"
+ZENHA_REQUIRE_ACCOUNT="${ZENHA_REQUIRE_ACCOUNT:-$(read_existing_env ZENHA_REQUIRE_ACCOUNT)}"
+ZENHA_REQUIRE_ACCOUNT="${ZENHA_REQUIRE_ACCOUNT:-${FIRST_RUN}}"
 NODE_IP="${NODE_IP:-}"
 
 if [[ -z "${TOKEN_DOMAIN}" ]] && [[ -t 0 ]]; then
   read -r -p "Server domain (e.g. voice.example.com): " TOKEN_DOMAIN
 fi
-if [[ -z "${ZENHA_IMAGE}" ]] && [[ -t 0 ]]; then
-  read -r -p "Token server GHCR image (e.g. ghcr.io/owner/zenha-token-server:v0.1.0): " ZENHA_IMAGE
-fi
 
-if [[ -z "${TOKEN_DOMAIN}" || -z "${ZENHA_IMAGE}" ]]; then
-  echo "error: TOKEN_DOMAIN and ZENHA_IMAGE are required" >&2
+if [[ -z "${TOKEN_DOMAIN}" ]]; then
+  echo "error: TOKEN_DOMAIN is required" >&2
   exit 1
 fi
+if ! getent ahostsv4 "${TOKEN_DOMAIN}" >/dev/null; then
+  echo "warning: ${TOKEN_DOMAIN} does not resolve yet; create a DNS A record that points to this machine" >&2
+fi
+
+SHOWN_INVITE=""
+SHOWN_ADMIN=""
 
 if [[ -z "${ZENHA_INVITE_CODE_HASH}" ]]; then
-  if [[ -n "${INVITE_PASSWORD:-}" ]]; then
-    ZENHA_INVITE_CODE_HASH="$(printf '%s\n' "${INVITE_PASSWORD}" | docker run --rm -i "${ZENHA_IMAGE}" hash-password)"
-  elif [[ -t 0 ]]; then
-    read -r -s -p "Enter Argon2 PHC hash (\$argon2id\$...) or plaintext invite password: " USER_SECRET
+  if [[ -z "${INVITE_PASSWORD:-}" && -t 0 ]]; then
+    read -r -s -p "Invite password (Enter creates one): " INVITE_PASSWORD
     echo >&2
-    if [[ "${USER_SECRET}" == \$argon2* ]]; then
-      ZENHA_INVITE_CODE_HASH="${USER_SECRET}"
-    elif [[ -n "${USER_SECRET}" ]]; then
-      ZENHA_INVITE_CODE_HASH="$(printf '%s\n' "${USER_SECRET}" | docker run --rm -i "${ZENHA_IMAGE}" hash-password)"
-    fi
+    INVITE_PASSWORD="${INVITE_PASSWORD:-$(new_password)}"
+    SHOWN_INVITE="${INVITE_PASSWORD}"
+  fi
+  if [[ -n "${INVITE_PASSWORD:-}" ]]; then
+    ZENHA_INVITE_CODE_HASH="$(hash_password "${INVITE_PASSWORD}")"
   fi
 fi
 
-if [[ -z "${ZENHA_INVITE_CODE_HASH}" || "${ZENHA_INVITE_CODE_HASH}" != \$argon2* ]]; then
+if [[ "${ZENHA_INVITE_CODE_HASH}" != \$argon2* ]]; then
   echo "error: valid ZENHA_INVITE_CODE_HASH (\$argon2id\$...) or INVITE_PASSWORD is required" >&2
   exit 1
 fi
 
 if [[ -z "${ZENHA_ADMIN_CODE_HASH}" ]]; then
-  if [[ -n "${ADMIN_PASSWORD:-}" ]]; then
-    ZENHA_ADMIN_CODE_HASH="$(printf '%s\n' "${ADMIN_PASSWORD}" | docker run --rm -i "${ZENHA_IMAGE}" hash-password)"
-  elif [[ -t 0 ]]; then
-    read -r -s -p "Optional admin Argon2 PHC hash or plaintext password (Enter to skip): " ADMIN_SECRET
+  if [[ -z "${ADMIN_PASSWORD:-}" && -t 0 && "${FIRST_RUN}" == true ]]; then
+    read -r -s -p "Admin password (Enter creates one): " ADMIN_PASSWORD
     echo >&2
-    if [[ "${ADMIN_SECRET}" == \$argon2* ]]; then
-      ZENHA_ADMIN_CODE_HASH="${ADMIN_SECRET}"
-    elif [[ -n "${ADMIN_SECRET}" ]]; then
-      ZENHA_ADMIN_CODE_HASH="$(printf '%s\n' "${ADMIN_SECRET}" | docker run --rm -i "${ZENHA_IMAGE}" hash-password)"
-    fi
+    ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(new_password)}"
+    SHOWN_ADMIN="${ADMIN_PASSWORD}"
+  fi
+  if [[ -n "${ADMIN_PASSWORD:-}" ]]; then
+    ZENHA_ADMIN_CODE_HASH="$(hash_password "${ADMIN_PASSWORD}")"
   fi
 fi
 
@@ -152,12 +188,7 @@ if [[ -z "${LIVEKIT_API_KEY}" || -z "${LIVEKIT_API_SECRET}" ]]; then
   fi
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-if [[ -f "${SCRIPT_DIR}/docker-compose.yml" && "${SCRIPT_DIR}/docker-compose.yml" != "${COMPOSE_FILE}" ]]; then
-  install -m 0644 -o root -g root "${SCRIPT_DIR}/docker-compose.yml" "${COMPOSE_FILE}"
-else
-  cat <<'EOF' >"${COMPOSE_FILE}"
+cat <<'EOF' >"${COMPOSE_FILE}"
 services:
   livekit:
     image: livekit/livekit-server:v1.14.0
@@ -199,13 +230,9 @@ volumes:
   caddy_config:
   zenha_data:
 EOF
-  chmod 0644 "${COMPOSE_FILE}"
-fi
+chmod 0644 "${COMPOSE_FILE}"
 
-if [[ -f "${SCRIPT_DIR}/Caddyfile" && "${SCRIPT_DIR}/Caddyfile" != "${CADDY_FILE}" ]]; then
-  install -m 0644 -o root -g root "${SCRIPT_DIR}/Caddyfile" "${CADDY_FILE}"
-else
-  cat <<'EOF' >"${CADDY_FILE}"
+cat <<'EOF' >"${CADDY_FILE}"
 {$TOKEN_DOMAIN} {$RTC_DOMAIN} {
 	@internal path /internal/*
 	respond @internal 404
@@ -216,8 +243,7 @@ else
 	reverse_proxy 127.0.0.1:8787
 }
 EOF
-  chmod 0644 "${CADDY_FILE}"
-fi
+chmod 0644 "${CADDY_FILE}"
 
 umask 077
 
@@ -263,6 +289,7 @@ LIVEKIT_API_KEY=${LIVEKIT_API_KEY}
 LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET}
 ZENHA_TOKEN_TTL_SECS=${ZENHA_TOKEN_TTL_SECS}
 ZENHA_ROOM_LIST=${ZENHA_ROOM_LIST}
+ZENHA_REQUIRE_ACCOUNT=${ZENHA_REQUIRE_ACCOUNT}
 RUST_LOG=info
 EOF
 if [[ -n "${ZENHA_ADMIN_CODE_HASH}" ]]; then
@@ -271,6 +298,13 @@ fi
 chmod 0600 "${ENV_FILE}"
 chown root:root "${ENV_FILE}"
 
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+  for port in 80/tcp 443/tcp 7881/tcp 7882/udp; do
+    ufw allow "${port}" >/dev/null
+  done
+  echo "Opened 80/tcp, 443/tcp, 7881/tcp and 7882/udp in ufw"
+fi
+
 cd "${ZENHA_DIR}"
 docker compose pull
 docker compose up -d --remove-orphans
@@ -278,6 +312,14 @@ docker compose up -d --remove-orphans
 for i in $(seq 1 15); do
   if curl -fsS http://127.0.0.1:8787/health >/dev/null 2>&1; then
     echo "zenha stack is up and token-server health check passed"
+    echo
+    echo "Open these ports in your provider's firewall: 80/tcp, 443/tcp, 7881/tcp, 7882/udp"
+    if [[ -n "${SHOWN_INVITE}" ]]; then
+      echo "Invite link: https://${TOKEN_DOMAIN}/#senha=$(url_encode "${SHOWN_INVITE}")"
+    fi
+    if [[ -n "${SHOWN_ADMIN}" ]]; then
+      echo "Admin password: ${SHOWN_ADMIN}"
+    fi
     exit 0
   fi
   sleep 2
