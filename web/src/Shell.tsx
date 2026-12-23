@@ -23,7 +23,7 @@ import type { Session } from "./session.ts";
 import { chordLabel, useShortcuts } from "./shortcuts.ts";
 import { Streams } from "./Streams.tsx";
 import { useStore } from "./store.ts";
-import { foldedRooms, parseEntry } from "./text.ts";
+import { type ListedRoom, parseEntry, peopleIn, roomList } from "./text.ts";
 import { Avatar, Dialog } from "./ui.tsx";
 
 const LOBBY_REFRESH_MS = 3_000;
@@ -76,8 +76,7 @@ export function Shell({
 
   if (session.rejected && !inRoom) return <Rejected session={session} onForget={onForget} />;
 
-  const hiddenIn = (parent: string) =>
-    foldedRooms(session.rooms, parent, session.preferences.collapsedRooms, session.roomName);
+  const rooms = roomList(session.rooms, session.preferences.expandedRooms, session.roomName);
   const enter = (room: RoomSummary) => {
     setPeople(false);
     if (session.roomName === room.name && inRoom) return;
@@ -100,17 +99,14 @@ export function Shell({
           </button>
         </p>
         <nav>
-          {session.rooms
-            .filter((room) => !room.parent || !hiddenIn(room.parent).includes(room))
-            .map((room) => (
-              <RailRoom
-                key={room.name}
-                session={session}
-                room={room}
-                hidden={hiddenIn(room.name)}
-                onEnter={() => enter(room)}
-              />
-            ))}
+          {rooms.map((listed) => (
+            <RailRoom
+              key={listed.room.name}
+              session={session}
+              listed={listed}
+              onEnter={() => enter(listed.room)}
+            />
+          ))}
         </nav>
       </aside>
       {people && <div className="shade" onClick={() => setPeople(false)} aria-hidden="true" />}
@@ -158,7 +154,7 @@ export function Shell({
             <Chat key={session.roomName} session={session} />
           </>
         ) : (
-          <Lobby session={session} onEnter={enter} />
+          <Lobby session={session} rooms={rooms} onEnter={enter} />
         )}
       </main>
       <Controls session={session} inRoom={inRoom} onSettings={() => setSettings(true)} />
@@ -182,13 +178,22 @@ export function Shell({
 
 const names = new Intl.ListFormat("pt-BR", { type: "conjunction" });
 
+const headcount = (count: number) => (count === 1 ? "1 pessoa" : `${count} pessoas`);
+
 function occupancy(room: RoomSummary): string {
   if (room.participants.length) return names.format(room.participants);
-  const count = room.participant_count;
-  return count === 0 ? "Ninguém aqui" : count === 1 ? "1 pessoa" : `${count} pessoas`;
+  return room.participant_count === 0 ? "Ninguém aqui" : headcount(room.participant_count);
 }
 
-function Lobby({ session, onEnter }: { session: Session; onEnter: (room: RoomSummary) => void }) {
+function Lobby({
+  session,
+  rooms,
+  onEnter,
+}: {
+  session: Session;
+  rooms: ListedRoom[];
+  onEnter: (room: RoomSummary) => void;
+}) {
   return (
     <section className="lobby">
       <h1>Quem está nas salas</h1>
@@ -197,8 +202,8 @@ function Lobby({ session, onEnter }: { session: Session; onEnter: (room: RoomSum
         <p>Este servidor ainda não tem salas.</p>
       )}
       <ul>
-        {session.rooms.map((room) => (
-          <li key={room.name}>
+        {rooms.map(({ room, nested, children, hidden }) => (
+          <li key={room.name} className={nested ? "nested" : undefined}>
             <div>
               <strong>{room.title || room.name}</strong>
               <span>{occupancy(room)}</span>
@@ -208,6 +213,23 @@ function Lobby({ session, onEnter }: { session: Session; onEnter: (room: RoomSum
                 <Avatar key={`${name}-${index}`} name={name} id={name} />
               ))}
             </span>
+            {children > 0 && (
+              <button
+                type="button"
+                className="inside"
+                aria-expanded={session.preferences.expandedRooms.includes(room.name)}
+                onClick={() => session.toggleRoomExpanded(room.name)}
+              >
+                {(children === 1 ? "1 sala" : `${children} salas`) +
+                  (peopleIn(hidden) > 0 ? ` · ${headcount(peopleIn(hidden))}` : "")}
+                <span className="hidden"> em {room.title || room.name}</span>
+                {session.preferences.expandedRooms.includes(room.name) ? (
+                  <ChevronDown />
+                ) : (
+                  <ChevronRight />
+                )}
+              </button>
+            )}
             {room.locked && <Lock role="img" aria-label="Sala com senha" />}
             <button
               type="button"
@@ -225,27 +247,24 @@ function Lobby({ session, onEnter }: { session: Session; onEnter: (room: RoomSum
 
 function RailRoom({
   session,
-  room,
-  hidden,
+  listed: { room, nested, children, hidden },
   onEnter,
 }: {
   session: Session;
-  room: RoomSummary;
-  hidden: RoomSummary[];
+  listed: ListedRoom;
   onEnter: () => void;
 }) {
   const title = room.title || room.name;
-  const isParent = session.rooms.some(({ parent }) => parent === room.name);
-  const collapsed = session.preferences.collapsedRooms.includes(room.name);
+  const expanded = session.preferences.expandedRooms.includes(room.name);
   const live = session.room && session.roomName === room.name ? session.room : undefined;
   const people = live
     ? [live.localParticipant, ...live.remoteParticipants.values()]
     : undefined;
   const unseen =
     (live || room.participants.length > 0 ? 0 : room.participant_count) +
-    hidden.reduce((sum, { participant_count }) => sum + participant_count, 0);
+    peopleIn(hidden);
   return (
-    <section className={room.parent ? "nested" : undefined}>
+    <section className={nested ? "nested" : undefined}>
       <div className="room-row">
         <button
           type="button"
@@ -257,16 +276,16 @@ function RailRoom({
           {room.locked && <Lock role="img" aria-label="Sala com senha" />}
           {unseen > 0 && <small>{unseen}</small>}
         </button>
-        {isParent && (
+        {children > 0 && (
           <button
             type="button"
             className="icon"
-            aria-expanded={!collapsed}
+            aria-expanded={expanded}
             aria-label={`Salas de ${title}`}
-            title={collapsed ? "Mostrar salas" : "Recolher salas"}
-            onClick={() => session.toggleRoomCollapsed(room.name)}
+            title={expanded ? "Recolher salas" : "Mostrar salas"}
+            onClick={() => session.toggleRoomExpanded(room.name)}
           >
-            {collapsed ? <ChevronRight /> : <ChevronDown />}
+            {expanded ? <ChevronDown /> : <ChevronRight />}
           </button>
         )}
       </div>

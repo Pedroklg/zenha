@@ -606,12 +606,12 @@ export class Session extends Store {
     this.changed();
   }
 
-  toggleRoomCollapsed(name: string) {
-    const { collapsedRooms } = this.preferences;
+  toggleRoomExpanded(name: string) {
+    const { expandedRooms } = this.preferences;
     this.updatePreferences({
-      collapsedRooms: collapsedRooms.includes(name)
-        ? collapsedRooms.filter((room) => room !== name)
-        : [...collapsedRooms, name],
+      expandedRooms: expandedRooms.includes(name)
+        ? expandedRooms.filter((room) => room !== name)
+        : [...expandedRooms, name],
     });
   }
 

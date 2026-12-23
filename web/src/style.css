@@ -528,6 +528,11 @@ summary::-webkit-details-marker {
   color: var(--weak);
   font-size: 0.875rem;
 }
+.inside {
+  background: none;
+  color: var(--weak);
+  font-weight: 400;
+}
 .lobby li > svg {
   color: var(--weak);
 }
@@ -1045,6 +1050,15 @@ dialog > label:not(.switch) {
   }
   .lobby .faces {
     display: none;
+  }
+  .lobby li {
+    flex-wrap: wrap;
+  }
+  .inside {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: space-between;
+    padding: 0;
   }
   .room-head,
   .streams li {
