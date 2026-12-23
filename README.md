@@ -29,6 +29,10 @@ Want to explore on your own? Run `zenha.exe --demo` to try simulated rooms, mess
 - **Screen sharing** — Share a window or monitor at up to 1080p60 with app or system audio. Zenha uses GPU H.264 encoding and tries a direct connection to the first viewer, with server fallback.
 - **Chat** — Save messages, send files up to 50 MB and open [images in the built-in viewer](docs/images/image-viewer.png). Collapse chat while watching a stream and check the unread badge later.
 
+## Light on the PC
+
+A voice call with four friends uses about 2% of the CPU, 67 MB of memory and no measurable GPU time on a Ryzen 7 5700X3D with a Radeon RX 9060 XT. The [benchmark](docs/benchmark.md) has the other scenarios, the limits of the test and the script to repeat it.
+
 ## Gamers Club
 
 Get lobby links and match details in whichever room you're in. Select **Copiar** to copy the connect command or **Conectar** to join through Steam.
