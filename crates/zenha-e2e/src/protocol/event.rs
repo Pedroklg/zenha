@@ -383,6 +383,7 @@ impl BotEvent {
                 reason: match reason {
                     RemovalReason::Kicked => "kicked".to_owned(),
                     RemovalReason::RoomDeleted => "room_deleted".to_owned(),
+                    RemovalReason::JoinedElsewhere => "joined_elsewhere".to_owned(),
                 },
             },
             Event::ChatHistory { .. }

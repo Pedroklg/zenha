@@ -1054,6 +1054,14 @@ mod tests {
         });
         assert!(matches!(state.screen, Screen::Lobby));
         assert_eq!(state.lobby_notice.as_deref(), Some("A sala foi apagada"));
+
+        state.apply_event(UiEvent::RemovedFromRoom {
+            reason: RemovalReason::JoinedElsewhere,
+        });
+        assert_eq!(
+            state.lobby_notice.as_deref(),
+            Some("Você entrou nesta sala por outro dispositivo")
+        );
     }
 
     #[test]

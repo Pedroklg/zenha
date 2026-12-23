@@ -242,6 +242,9 @@ impl AppState {
             let message = match reason {
                 RemovalReason::Kicked => "Você foi removido da sala".to_owned(),
                 RemovalReason::RoomDeleted => "A sala foi apagada".to_owned(),
+                RemovalReason::JoinedElsewhere => {
+                    "Você entrou nesta sala por outro dispositivo".to_owned()
+                }
             };
             self.lobby_notice = Some(message);
         }

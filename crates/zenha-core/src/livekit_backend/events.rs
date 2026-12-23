@@ -103,6 +103,9 @@ fn disconnect_event(reason: DisconnectReason) -> BackendEvent {
         DisconnectReason::RoomDeleted => BackendEvent::RemovedFromRoom {
             reason: RemovalReason::RoomDeleted,
         },
+        DisconnectReason::DuplicateIdentity => BackendEvent::RemovedFromRoom {
+            reason: RemovalReason::JoinedElsewhere,
+        },
         other => BackendEvent::Disconnected {
             reason: format!("{other:?}"),
         },
@@ -445,7 +448,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disconnect_reason_maps_removed_and_room_deleted() {
+    fn terminal_disconnect_reasons_map_to_removal() {
         assert_eq!(
             disconnect_event(DisconnectReason::ParticipantRemoved),
             BackendEvent::RemovedFromRoom {
@@ -456,6 +459,12 @@ mod tests {
             disconnect_event(DisconnectReason::RoomDeleted),
             BackendEvent::RemovedFromRoom {
                 reason: RemovalReason::RoomDeleted
+            }
+        );
+        assert_eq!(
+            disconnect_event(DisconnectReason::DuplicateIdentity),
+            BackendEvent::RemovedFromRoom {
+                reason: RemovalReason::JoinedElsewhere
             }
         );
         assert_eq!(
