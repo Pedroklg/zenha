@@ -31,7 +31,7 @@ Want to explore on your own? Run `zenha.exe --demo` to try simulated rooms, mess
 
 ## Light on the PC
 
-A voice call with four friends uses about 2% of the CPU, 67 MB of memory and no measurable GPU time on a Ryzen 7 5700X3D with a Radeon RX 9060 XT. The [benchmark](docs/benchmark.md) has the other scenarios, the limits of the test and the script to repeat it.
+A voice call with four friends uses about 2% of the CPU, 66 MB of memory and no measurable GPU time on a Ryzen 7 5700X3D with a Radeon RX 9060 XT. The [benchmark](docs/benchmark.md) has the other scenarios, the limits of the test and the script to repeat it.
 
 ## Gamers Club
 

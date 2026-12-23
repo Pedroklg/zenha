@@ -4,11 +4,11 @@ What the Windows app costs on a gaming PC, measured on 2026-12-23 with the v0.4 
 
 | Scenario | CPU, whole PC | CPU, one core | Memory | Committed memory | GPU |
 | --- | --- | --- | --- | --- | --- |
-| Lobby, window open | 0.01% | 0.1% | 41 MB | 113 MB | 0% |
-| Voice call, 4 friends talking | 2.2% | 35% | 67 MB | 139 MB | 0% |
-| Same call, app in the tray | 2.3% | 37% | 25 MB | 199 MB | 0% |
-| Watching a 1080p stream, 59 fps received | 5.2% | 83% | 118 MB | 224 MB | 2% |
-| Sharing a 1080p window, 42 fps delivered | 2.1% | 34% | 75 MB | 278 MB | 10% |
+| Lobby, window open | 0% | 0% | 41 MB | 112 MB | 0% |
+| Voice call, 4 friends talking | 1.5% | 24% | 66 MB | 138 MB | 0% |
+| Same call, app in the tray | 1.4% | 23% | 27 MB | 197 MB | 0% |
+| Watching a 1080p stream, 60 fps received | 5.1% | 82% | 118 MB | 222 MB | 2% |
+| Sharing a 1080p window, 59 fps delivered | 3.3% | 53% | 76 MB | 276 MB | 13% |
 | Idle in the tray | 0% | 0% | 1 MB | 111 MB | 0% |
 
 `zenha.exe` is 89 MB. The v0.3.3 installer is 34 MB.
@@ -27,9 +27,9 @@ AMD Ryzen 7 5700X3D (8 cores, 16 threads), AMD Radeon RX 9060 XT, 32 GB of RAM, 
 
 ## Limits
 
-- This is one PC, in normal use during the test, and one 12 second sample for each row. Earlier runs put the voice call between 1.8% and 2.2%.
+- This is one PC, in normal use during the test, and one 12 second sample for each row. Earlier runs put the voice call at up to 2.2% of the CPU.
 - The friends are bots on the same PC, sending a tone. The network is local. The CPU time of the bots and of the server is not counted.
-- The shared window asked for 60 fps and got 42. The source is a dense test pattern. The AMD encoder does not change its bitrate while it runs and went over the 6.2 Mbps that the connection allowed, so Zenha skipped frames to stay inside it. Delivering 60 fps would cost more than this row shows.
+- The shared window shows a dense test pattern, measured 25 seconds after the start. In the first seconds, while the connection estimate climbs, the frame rate is lower.
 
 ## Repeat it
 
