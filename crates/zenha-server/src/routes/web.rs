@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use axum::Router;
-use axum::http::{HeaderValue, Uri, header};
-use axum::response::Response;
+use axum::extract::Request;
+use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::response::{IntoResponse as _, Response};
 use tower_http::services::ServeDir;
 
 use crate::directory::livekit_http_base;
@@ -27,11 +28,16 @@ pub(super) fn files(dir: &Path, livekit_url: &str) -> Router {
     Router::new()
         .fallback_service(ServeDir::new(dir))
         .layer(axum::middleware::from_fn(
-            move |uri: Uri, request, next: axum::middleware::Next| {
+            move |method: Method, uri: Uri, request: Request, next: axum::middleware::Next| {
                 let policy = policy.clone();
                 async move {
+                    // A newer app reads 404 on an unknown API route as "not supported here".
+                    if method != Method::GET && method != Method::HEAD {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
                     let mut response: Response = next.run(request).await;
-                    if !response.status().is_success() {
+                    let status = response.status();
+                    if !status.is_success() && status != StatusCode::NOT_MODIFIED {
                         return response;
                     }
                     let cache = if uri.path().starts_with(HASHED_FILES) {
@@ -62,7 +68,6 @@ mod tests {
     use std::time::Duration;
 
     use axum::body::Body;
-    use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt as _;
     use tower::ServiceExt as _;
 
@@ -89,12 +94,16 @@ mod tests {
     }
 
     async fn get(web_dir: Option<&WebDir>, uri: &str) -> Response {
+        send(web_dir, Request::get(uri).body(Body::empty()).unwrap()).await
+    }
+
+    async fn send(web_dir: Option<&WebDir>, request: Request) -> Response {
         let mut config = test_config();
         config.livekit_url = "wss://voice.example.com/".to_owned();
         config.web_dir = web_dir.map(|dir| dir.0.clone());
         let chat = Some(seeded_store(&config.rooms));
         router(state_with(config, default_fake_dir(), chat, Duration::ZERO))
-            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .oneshot(request)
             .await
             .unwrap()
     }
@@ -135,6 +144,36 @@ mod tests {
         let missing = get(Some(&dir), "/assets/old.js").await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
         assert_eq!(header_of(&missing, header::CACHE_CONTROL), "no-store");
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_page_keeps_its_cache_rule() {
+        let dir = WebDir::new();
+        let page = get(Some(&dir), "/").await;
+        let request = Request::get("/")
+            .header(
+                header::IF_MODIFIED_SINCE,
+                header_of(&page, header::LAST_MODIFIED),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let unchanged = send(Some(&dir), request).await;
+        assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(header_of(&unchanged, header::CACHE_CONTROL), "no-cache");
+    }
+
+    #[tokio::test]
+    async fn unknown_api_routes_are_not_found() {
+        let dir = WebDir::new();
+        for method in [Method::POST, Method::PUT, Method::DELETE] {
+            let request = Request::builder()
+                .method(method.clone())
+                .uri("/account/not-yet")
+                .body(Body::empty())
+                .unwrap();
+            let response = send(Some(&dir), request).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method}");
+        }
     }
 
     #[tokio::test]
