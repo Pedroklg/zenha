@@ -1,0 +1,16 @@
+# deploy/Dockerfile copies the whole repository to build zenha-server.
+.git
+**/.env*
+**/*.pem
+**/*.key
+**/*.tfvars*
+**/*.tfstate*
+**/.terraform
+deploy/livekit.prod.yaml
+target*
+**/node_modules
+web/dist
+backups
+dev-logs
+dist
+tools

@@ -12,7 +12,9 @@ You need a Debian or Ubuntu server with a public IP and a domain.
    sudo bash setup-server.sh
    ```
 
-The script asks for the domain and the invite and admin passwords. Press Enter to let it create the passwords. It installs Docker if needed, creates the keys and prints the invite link. The link opens the web app; the same invite works in the Windows app.
+The script asks for the domain and the invite password. Press Enter to let it create the password. It installs Docker if needed, creates the keys and prints the invite link. The link opens the web app; the same invite works in the Windows app.
+
+To make your account an admin, open Zenha on your server once and follow [Admin](#admin).
 
 To update, run the script again. It keeps the keys, passwords and data.
 
