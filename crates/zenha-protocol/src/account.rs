@@ -28,6 +28,11 @@ pub const RECOVERY_TICKET_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 /// Lifetime of the single-use code that links a browser or another device (10 minutes).
 pub const DEVICE_LINK_TTL_MS: u64 = 10 * 60 * 1000;
 
+/// Error text when every room of a room invite expired or changed its password.
+pub const INVALID_ROOM_INVITE_ERROR: &str = "invalid room invite";
+/// Lifetime of the rooms included in an invite link (7 days).
+pub const ROOM_INVITE_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
 const CROCKFORD_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +125,58 @@ impl fmt::Debug for DeviceLinkRequest {
             .field("device_secret", &"<redacted>")
             .finish()
     }
+}
+
+/// Body of `POST /room-invites`: private rooms, of which the account is a member, to add to an invite.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomInviteRequest {
+    pub device_secret: String,
+    pub rooms: Vec<String>,
+}
+
+impl fmt::Debug for RoomInviteRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoomInviteRequest")
+            .field("device_secret", &"<redacted>")
+            .field("rooms", &self.rooms)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomInviteResponse {
+    pub code: String,
+}
+
+impl fmt::Debug for RoomInviteResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoomInviteResponse")
+            .field("code", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Body of `POST /room-invites/accept`: makes the account a member of the rooms in `code`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptRoomInviteRequest {
+    pub invite_code: String,
+    pub device_secret: String,
+    pub code: String,
+}
+
+impl fmt::Debug for AcceptRoomInviteRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AcceptRoomInviteRequest")
+            .field("invite_code", &"<redacted>")
+            .field("device_secret", &"<redacted>")
+            .field("code", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptRoomInviteResponse {
+    pub rooms: Vec<String>,
 }
 
 /// Body of `POST /account/link`, sent by the device being linked.
@@ -416,6 +473,47 @@ mod tests {
             serde_json::from_str::<RoomUsersResponse>(&json).unwrap(),
             room_users
         );
+    }
+
+    #[test]
+    fn room_invite_types_round_trip_and_hide_secrets() {
+        let create = RoomInviteRequest {
+            device_secret: "segredo-disp".to_owned(),
+            rooms: vec!["vip".to_owned()],
+        };
+        let json = serde_json::to_string(&create).unwrap();
+        assert_eq!(
+            serde_json::from_str::<RoomInviteRequest>(&json).unwrap(),
+            create
+        );
+        let created = RoomInviteResponse {
+            code: "codigo-secreto".to_owned(),
+        };
+        let json = serde_json::to_string(&created).unwrap();
+        assert_eq!(
+            serde_json::from_str::<RoomInviteResponse>(&json).unwrap(),
+            created
+        );
+        let accept = AcceptRoomInviteRequest {
+            invite_code: "convite-secreto".to_owned(),
+            device_secret: "segredo-disp".to_owned(),
+            code: "codigo-secreto".to_owned(),
+        };
+        let json = serde_json::to_string(&accept).unwrap();
+        assert_eq!(
+            serde_json::from_str::<AcceptRoomInviteRequest>(&json).unwrap(),
+            accept
+        );
+        let accepted = AcceptRoomInviteResponse {
+            rooms: vec!["vip".to_owned()],
+        };
+        let json = serde_json::to_string(&accepted).unwrap();
+        assert_eq!(
+            serde_json::from_str::<AcceptRoomInviteResponse>(&json).unwrap(),
+            accepted
+        );
+        let dbg = format!("{create:?}{created:?}{accept:?}");
+        assert!(!dbg.contains("secreto") && !dbg.contains("segredo"));
     }
 
     #[test]

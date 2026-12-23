@@ -10,6 +10,8 @@ pub(super) const AVATAR_RATE_LIMIT: usize = 10;
 const AVATAR_RATE_WINDOW: Duration = Duration::from_secs(60);
 pub(super) const ACCOUNT_REGISTER_RATE_LIMIT: usize = 10;
 const ACCOUNT_REGISTER_WINDOW: Duration = Duration::from_secs(60);
+pub(super) const ROOM_INVITE_RATE_LIMIT: usize = 30;
+const ROOM_INVITE_WINDOW: Duration = Duration::from_secs(60);
 const ADMIN_LOGIN_RATE_LIMIT: usize = 5;
 const ADMIN_LOGIN_WINDOW: Duration = Duration::from_secs(60);
 pub(super) const INVITE_FAILURE_RATE_LIMIT: usize = 20;
@@ -146,6 +148,23 @@ impl AccountRegisterLimiter {
 
     fn check_at(&self, key: &str, now: Instant) -> bool {
         self.0.check_and_record_at(key, now)
+    }
+}
+
+pub struct RoomInviteLimiter(SlidingWindowLimiter);
+
+impl Default for RoomInviteLimiter {
+    fn default() -> Self {
+        Self(SlidingWindowLimiter::new(
+            ROOM_INVITE_RATE_LIMIT,
+            ROOM_INVITE_WINDOW,
+        ))
+    }
+}
+
+impl RoomInviteLimiter {
+    pub fn check(&self, key: &str) -> bool {
+        self.0.check_and_record_at(key, Instant::now())
     }
 }
 

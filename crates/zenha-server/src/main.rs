@@ -17,8 +17,8 @@ use crate::config::Config;
 use crate::directory::{LiveKitDirectory, OccupantsCache};
 use crate::routes::{
     AccountRecoverLimiter, AccountRegisterLimiter, AdminLoginLimiter, AppState, AvatarRateLimiter,
-    ChatRateLimiter, DEFAULT_ADMIN_FAILURE_DELAY, InviteCache, InviteLimiter, RoomUnlockLimiter,
-    router,
+    ChatRateLimiter, DEFAULT_ADMIN_FAILURE_DELAY, InviteCache, InviteLimiter, RoomInviteLimiter,
+    RoomUnlockLimiter, router,
 };
 use crate::store::ChatStore;
 
@@ -93,6 +93,7 @@ async fn main() -> anyhow::Result<()> {
         unlock_limiter: Arc::new(RoomUnlockLimiter::default()),
         invite_limiter: Arc::new(InviteLimiter::default()),
         account_register_limiter: Arc::new(AccountRegisterLimiter::default()),
+        room_invite_limiter: Arc::new(RoomInviteLimiter::default()),
         account_recover_limiter: Arc::new(AccountRecoverLimiter::default()),
         admin_failure_delay: DEFAULT_ADMIN_FAILURE_DELAY,
     };
