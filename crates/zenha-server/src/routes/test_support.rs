@@ -50,6 +50,7 @@ pub(super) fn test_config() -> Config {
         rooms: vec!["geral".to_owned(), "jogos".to_owned(), "afk".to_owned()],
         chat_db_path: PathBuf::from("chat.db"),
         require_account: false,
+        web_dir: None,
     }
 }
 

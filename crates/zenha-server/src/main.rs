@@ -48,6 +48,13 @@ async fn main() -> anyhow::Result<()> {
         return grant_admin(&store, std::env::args().nth(2)).await;
     }
     tracing::info!(?config, "starting");
+    if let Some(dir) = &config.web_dir {
+        anyhow::ensure!(
+            dir.join("index.html").is_file(),
+            "ZENHA_WEB_DIR has no index.html: {}",
+            dir.display()
+        );
+    }
 
     let db_path = config.chat_db_path.clone();
     let seed_rooms = config.rooms.clone();

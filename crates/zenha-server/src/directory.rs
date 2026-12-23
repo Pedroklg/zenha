@@ -267,7 +267,7 @@ where
     deserializer.deserialize_any(TrackSourceVisitor)
 }
 
-fn livekit_http_base(url: &str) -> String {
+pub(crate) fn livekit_http_base(url: &str) -> String {
     let trimmed = url.trim().trim_end_matches('/');
     if trimmed
         .as_bytes()

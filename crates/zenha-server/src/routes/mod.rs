@@ -12,6 +12,7 @@ mod rooms;
 #[cfg(test)]
 mod test_support;
 mod token;
+mod web;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -125,7 +126,12 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let web = state
+        .config
+        .web_dir
+        .as_ref()
+        .map(|dir| web::files(dir, &state.config.livekit_url));
+    let routes = Router::new()
         .route("/health", get(health))
         .route("/account/register", post(account::register_account))
         .route("/account/recover", post(account::recover_account))
@@ -236,17 +242,21 @@ pub fn router(state: AppState) -> Router {
             "/internal/livekit-webhook",
             post(livekit_webhook::handle_livekit_webhook)
                 .layer(DefaultBodyLimit::max(MAX_LIVEKIT_WEBHOOK_BODY_BYTES)),
-        )
-        .layer(axum::middleware::map_response(
-            |mut response: axum::response::Response| async move {
-                response
-                    .headers_mut()
-                    .entry(header::CACHE_CONTROL)
-                    .or_insert(axum::http::HeaderValue::from_static("no-store"));
-                response
-            },
-        ))
-        .with_state(state)
+        );
+    match web {
+        Some(web) => routes.fallback_service(web),
+        None => routes,
+    }
+    .layer(axum::middleware::map_response(
+        |mut response: axum::response::Response| async move {
+            response
+                .headers_mut()
+                .entry(header::CACHE_CONTROL)
+                .or_insert(axum::http::HeaderValue::from_static("no-store"));
+            response
+        },
+    ))
+    .with_state(state)
 }
 
 #[derive(Debug, thiserror::Error)]
