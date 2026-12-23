@@ -1,6 +1,7 @@
 //! Account state: per-server device secret, one-time recovery code dialog and recovery prompts.
 
 use std::fmt;
+use std::time::Instant;
 
 use zenha_core::AccountRecoveryReason;
 use zenha_protocol::normalize_recovery_code;
@@ -18,11 +19,12 @@ pub struct RecoveryCodeDialog {
     pub rotated: bool,
 }
 
-/// Link for adding a browser or phone to the account, valid until `expires_at_unix_ms`.
+/// Link for adding a browser or phone to the account. Its age is counted on this PC, whose
+/// clock may differ from the server's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceLink {
     pub url: SecretText,
-    pub expires_at_unix_ms: u64,
+    pub received_at: Instant,
 }
 
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -180,7 +182,7 @@ impl AppState {
         vec![UiCommand::CreateDeviceLink]
     }
 
-    pub(super) fn on_device_link_created(&mut self, code: &str, expires_at_unix_ms: u64) {
+    pub(super) fn on_device_link_created(&mut self, code: &str) {
         if matches!(self.screen, Screen::Onboarding) {
             return;
         }
@@ -192,7 +194,7 @@ impl AppState {
                     &self.current_password(),
                     code,
                 )),
-                expires_at_unix_ms,
+                received_at: Instant::now(),
             });
         }
     }
@@ -228,6 +230,8 @@ impl AppState {
             return;
         }
         self.account.revealed = false;
+        // The server cancels a pending link whenever the recovery code changes.
+        self.account.device_link = None;
         self.account.cached_code = Some(SecretText(recovery_code.clone()));
         self.account.pending_save_code = true;
         self.account.busy = false;
@@ -556,7 +560,6 @@ mod tests {
         assert!(state.handle_action(UserAction::CreateDeviceLink).is_empty());
         let created = UiEvent::DeviceLinkCreated {
             code: RecoveryCode("ABCD2-EFGH3-JKMN4-PQRST".into()),
-            expires_at_unix_ms: 600_000,
         };
         state.apply_event(created.clone());
         assert!(!state.account.busy);
@@ -566,6 +569,15 @@ mod tests {
             "https://voz.exemplo/#senha=convite-123&vincular=ABCD2-EFGH3-JKMN4-PQRST"
         );
         assert!(!format!("{:?}", state.account).contains("ABCD2"));
+
+        state.apply_event(UiEvent::DevicesUpdated {
+            devices: Vec::new(),
+            code_valid: false,
+            new_code: Some(RecoveryCode("NEW22-NEW22-NEW22-NEW22".into())),
+        });
+        assert!(state.account.device_link.is_none());
+        state.apply_event(created.clone());
+        assert!(state.account.device_link.is_some());
 
         state.handle_action(UserAction::CloseSettings);
         assert!(state.account.device_link.is_none());

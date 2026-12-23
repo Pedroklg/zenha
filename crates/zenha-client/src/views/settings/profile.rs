@@ -1,8 +1,10 @@
 //! Display name, avatar and account recovery controls.
 
+use std::time::{Duration, Instant};
+
 use super::*;
 use qrcodegen::{QrCode, QrCodeEcc};
-use zenha_protocol::MAX_RECOVERY_CODE_INPUT_LEN;
+use zenha_protocol::{DEVICE_LINK_TTL_MS, MAX_RECOVERY_CODE_INPUT_LEN};
 
 const AVATAR_PREVIEW_SIZE: f32 = 48.0;
 const UNLINK_WARNING: &str = "Esse dispositivo não entra mais na conta e um novo código de recuperação será gerado. Se ele estiver em uma chamada, pode continuar nela até sair.";
@@ -184,7 +186,7 @@ fn qr_code(ui: &mut egui::Ui, text: &str) {
 fn device_link_controls(
     ui: &mut egui::Ui,
     account: &mut AccountState,
-    now_unix_ms: u64,
+    now: Instant,
     actions: &mut Vec<UserAction>,
 ) {
     let Some(link) = &account.device_link else {
@@ -193,17 +195,15 @@ fn device_link_controls(
         }
         return;
     };
-    let Some(left_ms) = link
-        .expires_at_unix_ms
-        .checked_sub(now_unix_ms)
-        .filter(|ms| *ms > 0)
+    let Some(left) = Duration::from_millis(DEVICE_LINK_TTL_MS)
+        .checked_sub(now.saturating_duration_since(link.received_at))
+        .filter(|left| !left.is_zero())
     else {
         account.device_link = None;
         account.notice = Some("O link de vínculo expirou. Gere outro.".to_owned());
         return;
     };
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(left_ms));
+    ui.ctx().request_repaint_after(left);
     ui.label("Leia o QR code no celular ou abra o link no outro navegador.");
     qr_code(ui, &link.url.0);
     let mut hide = false;
@@ -245,8 +245,7 @@ fn device_controls(ui: &mut egui::Ui, a: &mut AccountState, actions: &mut Vec<Us
                 });
             }
         });
-        let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
-        device_link_controls(ui, a, now, actions);
+        device_link_controls(ui, a, Instant::now(), actions);
         if let Some(devices) = &a.devices {
             for d in devices {
                 ui.horizontal_wrapped(|ui| {
@@ -292,10 +291,12 @@ mod tests {
     fn device_link_shows_the_qr_code_until_it_expires() {
         use egui_kittest::{Harness, kittest::Queryable as _};
 
+        let received_at = Instant::now();
+        let ttl = Duration::from_millis(DEVICE_LINK_TTL_MS);
         let account = AccountState {
             device_link: Some(crate::state::DeviceLink {
                 url: crate::state::SecretText("https://voz.exemplo/#vincular=X".to_owned()),
-                expires_at_unix_ms: 1_000,
+                received_at,
             }),
             ..AccountState::default()
         };
@@ -304,16 +305,20 @@ mod tests {
             .with_accessibility_check(false)
             .with_context_setup(theme::install)
             .build_ui_state(
-                |ui, state: &mut (AccountState, u64, Vec<UserAction>)| {
+                |ui, state: &mut (AccountState, Instant, Vec<UserAction>)| {
                     device_link_controls(ui, &mut state.0, state.1, &mut state.2);
                 },
-                (account, 999, Vec::new()),
+                (
+                    account,
+                    received_at + ttl - Duration::from_millis(1),
+                    Vec::new(),
+                ),
             );
         harness.run_steps(2);
         assert!(harness.query_by_label("QR code para vincular").is_some());
         assert!(harness.query_by_label("Copiar link").is_some());
 
-        harness.state_mut().1 = 1_000;
+        harness.state_mut().1 = received_at + ttl;
         harness.run_steps(2);
         assert!(harness.state().0.device_link.is_none());
         harness
