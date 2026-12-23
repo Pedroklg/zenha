@@ -553,6 +553,27 @@ mod tests {
     }
 
     #[test]
+    fn devices_tab_lists_the_devices_when_it_opens() {
+        let mut state = linked_state();
+        let list = state.handle_action(UserAction::SelectSettingsTab(
+            crate::state::SettingsTab::Devices,
+        ));
+        assert!(matches!(
+            list[..],
+            [UiCommand::ManageDevices { unlink: None, .. }]
+        ));
+        state.apply_event(updated(true, None));
+        assert!(!state.account.revealed);
+        state.handle_action(UserAction::CloseSettings);
+        assert!(
+            state
+                .handle_action(UserAction::OpenSettings)
+                .iter()
+                .any(|command| matches!(command, UiCommand::ManageDevices { .. }))
+        );
+    }
+
+    #[test]
     fn device_link_opens_the_server_page_and_is_dropped_with_settings() {
         let mut state = linked_state();
         assert_eq!(

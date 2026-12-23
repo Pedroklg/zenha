@@ -76,16 +76,18 @@ pub enum SettingsTab {
     Audio,
     Hotkeys,
     Profile,
+    Devices,
     General,
     Integrations,
     Server,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Audio,
         Self::Hotkeys,
         Self::Profile,
+        Self::Devices,
         Self::General,
         Self::Integrations,
         Self::Server,
@@ -96,6 +98,7 @@ impl SettingsTab {
             Self::Audio => "Áudio",
             Self::Hotkeys => "Atalhos",
             Self::Profile => "Perfil",
+            Self::Devices => "Dispositivos",
             Self::General => "Geral",
             Self::Integrations => "Integrações",
             Self::Server => "Servidor",
