@@ -4,6 +4,7 @@ import { BudgetGuard, Denoiser, FRAME } from "./denoiser.ts";
 import { fft, SIZE } from "./fft.ts";
 import { levelDb, NoiseGate } from "./gate.ts";
 import { Playout } from "./playout.ts";
+import { Speakers, voiceLevel } from "./speakers.ts";
 
 const MODEL = new URL("../../../crates/zenha-core/third_party/dpdfnet/", import.meta.url);
 const read = (name: string) => Bun.file(new URL(name, MODEL)).arrayBuffer();
@@ -149,4 +150,20 @@ describe("budget", () => {
   test("gives up on a slow device", () => {
     expect(run(Array(200).fill(9))).toBe(true);
   });
+});
+
+test("a quiet voice counts as speaking until a short silence", () => {
+  const report = new Map([
+    ["out", { type: "outbound-rtp" }],
+    ["in", { type: "inbound-rtp", audioLevel: 0.02 }],
+  ]);
+  expect(voiceLevel(report)).toBe(0.02);
+  expect(voiceLevel()).toBe(0);
+  const speakers = new Speakers();
+  expect(speakers.update([["ana", 0], ["bia", 0.001]], 0)).toBe(false);
+  expect(speakers.update([["ana", 0.02], ["bia", 0.001]], 100)).toBe(true);
+  expect([speakers.has("ana"), speakers.has("bia")]).toEqual([true, false]);
+  expect(speakers.update([["ana", 0]], 399)).toBe(false);
+  expect(speakers.update([["ana", 0]], 400)).toBe(true);
+  expect(speakers.has("ana")).toBe(false);
 });

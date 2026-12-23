@@ -22,6 +22,7 @@ import {
   saveRoomKeys,
 } from "./store.ts";
 import { MAX_TEXT, safeMime, validTime, type WebhookPost } from "./text.ts";
+import { Speakers, voiceLevel } from "./voice/speakers.ts";
 import { Voice } from "./voice/voice.ts";
 import type { Failure } from "./voice/voice.worker.ts";
 import type { Reading } from "./voice/voice.worklet.ts";
@@ -30,6 +31,7 @@ const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_RECEIVES = 8;
 const MAX_REJOINS = 6;
 const TALK_RELEASE_MS = 200;
+const SPEAKERS_POLL_MS = 100;
 const AVATAR_PX = 512;
 const AVATAR = "zenha.avatar";
 const DEAFENED = "zenha.deafened";
@@ -100,6 +102,7 @@ export class Session extends Store {
   #microphoneWork: Promise<void> = Promise.resolve();
   #mutedBeforeDeafen = false;
   #release?: ReturnType<typeof setTimeout>;
+  #speakers = new Speakers();
 
   constructor(
     public account: api.Account,
@@ -266,7 +269,31 @@ export class Session extends Store {
     void this.#publishAvatar(room);
     void this.loadHistory();
     void this.refreshRooms();
+    void this.#watchSpeakers(room);
     await this.#syncMicrophone();
+  }
+
+  isSpeaking(person: Participant) {
+    return person.isSpeaking || this.#speakers.has(person.identity);
+  }
+
+  /** The server only reports louder voices, so the ring also follows the measured audio. */
+  async #watchSpeakers(room: Room) {
+    this.#speakers = new Speakers();
+    while (this.room === room) {
+      const people = [room.localParticipant, ...room.remoteParticipants.values()];
+      const levels = await Promise.all(
+        people.map(async (person): Promise<[string, number]> => {
+          const track = person.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+          const audible = person.isMicrophoneEnabled && track;
+          const report = audible ? await track.getRTCStatsReport().catch(() => undefined) : undefined;
+          return [person.identity, voiceLevel(report)];
+        }),
+      );
+      if (this.room !== room) return;
+      if (this.#speakers.update(levels, performance.now())) this.changed();
+      await new Promise((resolve) => setTimeout(resolve, SPEAKERS_POLL_MS));
+    }
   }
 
   #captureOptions(): AudioCaptureOptions {
