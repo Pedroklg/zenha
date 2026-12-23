@@ -1,0 +1,73 @@
+import { describe, expect, test } from "bun:test";
+import { connectCommand, parseEntry, safeMime, segments, summary } from "./text.ts";
+
+describe("segments", () => {
+  test("links only https and steam, without trailing punctuation", () => {
+    expect(segments("veja https://a.com/x, ok")).toEqual([
+      { text: "veja " },
+      { text: "https://a.com/x", url: "https://a.com/x" },
+      { text: ", ok" },
+    ]);
+    expect(segments("javascript:alert(1) http://a.com")).toEqual([
+      { text: "javascript:alert(1) http://a.com" },
+    ]);
+  });
+
+  test("reads markdown links and rejects unsafe ones", () => {
+    expect(segments("[entrar](steam://connect/1.2.3.4:27015/xyz)")).toEqual([
+      { text: "entrar", url: "steam://connect/1.2.3.4:27015/xyz" },
+    ]);
+    expect(segments("[x](javascript:alert(1))")[0]?.url).toBeUndefined();
+  });
+});
+
+const CONNECT = "connect 1.2.3.4:27015;password xyz \n[Conectar](steam://connect/1.2.3.4:27015/xyz)";
+
+test("connect command keeps host and password", () => {
+  expect(connectCommand(CONNECT)).toEqual({
+    command: "connect 1.2.3.4:27015;password xyz",
+    url: "steam://connect/1.2.3.4:27015/xyz",
+  });
+  expect(connectCommand("connect a b")).toBeUndefined();
+});
+
+test("summary recognizes a match and a lobby", () => {
+  const base = { id: "1", name: "Gamers Club", sent_at_unix_ms: 1 };
+  expect(
+    summary({
+      ...base,
+      embeds: [
+        {
+          fields: [
+            { name: "Time ana - 15", value: "ana" },
+            { name: "Time bia - 17", value: "bia" },
+            { name: "IP da partida:", value: CONNECT },
+            { name: "Mapa:", value: "de_mirage" },
+          ],
+        },
+      ],
+    }),
+  ).toMatchObject({ kind: "match", teams: ["Time ana - 15", "Time bia - 17"], map: "de_mirage" });
+  const lobby = (url: string) =>
+    summary({ ...base, embeds: [{ url, fields: [{ name: "Admin da sala:", value: "ana | 15" }] }] });
+  expect(lobby("https://gamersclub.com.br/j/1")).toMatchObject({ kind: "lobby", nick: "ana" });
+  expect(lobby("https://gamersclub.com.br.evil.com/j/1")).toBeUndefined();
+});
+
+test("entry links from the app and from the browser", () => {
+  expect(parseEntry("zenha://entrar?servidor=https%3A%2F%2Fa.com&senha=a%20%26%2B")).toEqual({
+    invite: "a &+",
+    link: undefined,
+  });
+  expect(parseEntry("https://a.com/#senha=abc%25&vincular=ABCDE-FGHJK")).toEqual({
+    invite: "abc%",
+    link: "ABCDE-FGHJK",
+  });
+  expect(parseEntry("SERRA-42")).toEqual({ invite: undefined, link: undefined });
+});
+
+test("received files never get an executable type", () => {
+  expect(safeMime("a.PNG")).toBe("image/png");
+  expect(safeMime("a.svg")).toBe("application/octet-stream");
+  expect(safeMime("a.html")).toBe("application/octet-stream");
+});

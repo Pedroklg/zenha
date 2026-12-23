@@ -76,6 +76,8 @@ You need the following tools to build on Windows.
 cargo client -- --demo
 ```
 
+The web app lives in [`web/`](web/) and needs [Bun](https://bun.sh). With `cargo server` running, use `bun install` and `bun run dev` there. `bun run check` runs its type check and tests.
+
 For a local call, copy `.env.example` to `.env` on first setup. Run each command in a separate terminal from the repository root.
 
 ```powershell

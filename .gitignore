@@ -32,3 +32,5 @@ Thumbs.db
 
 # Backups do chat salvo baixados por scripts/server.cmd backup
 /backups/
+/web/node_modules/
+/web/dist/
