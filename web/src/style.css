@@ -362,8 +362,12 @@ input[role="switch"]:checked::before {
 .nested {
   margin-left: 16px;
 }
+.room-row {
+  display: flex;
+}
 .room {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   justify-content: flex-start;
   padding: 0 10px;
   background: none;

@@ -606,6 +606,15 @@ export class Session extends Store {
     this.changed();
   }
 
+  toggleRoomCollapsed(name: string) {
+    const { collapsedRooms } = this.preferences;
+    this.updatePreferences({
+      collapsedRooms: collapsedRooms.includes(name)
+        ? collapsedRooms.filter((room) => room !== name)
+        : [...collapsedRooms, name],
+    });
+  }
+
   applyMicrophone(change: Partial<Preferences>) {
     this.updatePreferences(change);
     return this.#onMicrophone(async () => {

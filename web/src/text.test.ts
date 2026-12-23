@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   connectCommand,
+  foldedRooms,
   invitableRooms,
   inviteLink,
   parseEntry,
@@ -93,6 +94,21 @@ test("rooms go in the invite link and come back", () => {
   expect(link).toBe("https://a.com/#senha=a%20b&salas=geral.17.ab%2Cjogos.17.cd");
   expect(parseEntry(link)).toEqual({ invite: "a b", rooms: "geral.17.ab,jogos.17.cd" });
   expect(parseEntry(inviteLink("https://a.com", "x")).rooms).toBeUndefined();
+});
+
+test("a collapsed room hides its children but the current one", () => {
+  const room = (name: string, parent?: string) => ({
+    name,
+    parent,
+    participants: [],
+    participant_count: 0,
+  });
+  const rooms = [room("mix"), room("time-1", "mix"), room("time-2", "mix"), room("jogos")];
+  const hidden = (collapsed: string[], current?: string) =>
+    foldedRooms(rooms, "mix", collapsed, current).map(({ name }) => name);
+  expect(hidden([])).toEqual([]);
+  expect(hidden(["mix"])).toEqual(["time-1", "time-2"]);
+  expect(hidden(["mix"], "time-1")).toEqual(["time-2"]);
 });
 
 test("only private rooms the user is in can be added, without the ones a parent opens", () => {

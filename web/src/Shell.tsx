@@ -1,4 +1,6 @@
 import {
+  ChevronDown,
+  ChevronRight,
   HeadphoneOff,
   Headphones,
   Lock,
@@ -21,7 +23,7 @@ import type { Session } from "./session.ts";
 import { chordLabel, useShortcuts } from "./shortcuts.ts";
 import { Streams } from "./Streams.tsx";
 import { useStore } from "./store.ts";
-import { parseEntry } from "./text.ts";
+import { foldedRooms, parseEntry } from "./text.ts";
 import { Avatar, Dialog } from "./ui.tsx";
 
 const LOBBY_REFRESH_MS = 3_000;
@@ -74,6 +76,8 @@ export function Shell({
 
   if (session.rejected && !inRoom) return <Rejected session={session} onForget={onForget} />;
 
+  const hiddenIn = (parent: string) =>
+    foldedRooms(session.rooms, parent, session.preferences.collapsedRooms, session.roomName);
   const enter = (room: RoomSummary) => {
     setPeople(false);
     if (session.roomName === room.name && inRoom) return;
@@ -96,9 +100,17 @@ export function Shell({
           </button>
         </p>
         <nav>
-          {session.rooms.map((room) => (
-            <RailRoom key={room.name} session={session} room={room} onEnter={() => enter(room)} />
-          ))}
+          {session.rooms
+            .filter((room) => !room.parent || !hiddenIn(room.parent).includes(room))
+            .map((room) => (
+              <RailRoom
+                key={room.name}
+                session={session}
+                room={room}
+                hidden={hiddenIn(room.name)}
+                onEnter={() => enter(room)}
+              />
+            ))}
         </nav>
       </aside>
       {people && <div className="shade" onClick={() => setPeople(false)} aria-hidden="true" />}
@@ -214,30 +226,50 @@ function Lobby({ session, onEnter }: { session: Session; onEnter: (room: RoomSum
 function RailRoom({
   session,
   room,
+  hidden,
   onEnter,
 }: {
   session: Session;
   room: RoomSummary;
+  hidden: RoomSummary[];
   onEnter: () => void;
 }) {
+  const title = room.title || room.name;
+  const isParent = session.rooms.some(({ parent }) => parent === room.name);
+  const collapsed = session.preferences.collapsedRooms.includes(room.name);
   const live = session.room && session.roomName === room.name ? session.room : undefined;
   const people = live
     ? [live.localParticipant, ...live.remoteParticipants.values()]
     : undefined;
+  const unseen =
+    (live || room.participants.length > 0 ? 0 : room.participant_count) +
+    hidden.reduce((sum, { participant_count }) => sum + participant_count, 0);
   return (
     <section className={room.parent ? "nested" : undefined}>
-      <button
-        type="button"
-        className="room"
-        aria-current={live ? "true" : undefined}
-        onClick={onEnter}
-      >
-        <span>{room.title || room.name}</span>
-        {room.locked && <Lock role="img" aria-label="Sala com senha" />}
-        {!live && room.participants.length === 0 && room.participant_count > 0 && (
-          <small>{room.participant_count}</small>
+      <div className="room-row">
+        <button
+          type="button"
+          className="room"
+          aria-current={live ? "true" : undefined}
+          onClick={onEnter}
+        >
+          <span>{title}</span>
+          {room.locked && <Lock role="img" aria-label="Sala com senha" />}
+          {unseen > 0 && <small>{unseen}</small>}
+        </button>
+        {isParent && (
+          <button
+            type="button"
+            className="icon"
+            aria-expanded={!collapsed}
+            aria-label={`Salas de ${title}`}
+            title={collapsed ? "Mostrar salas" : "Recolher salas"}
+            onClick={() => session.toggleRoomCollapsed(room.name)}
+          >
+            {collapsed ? <ChevronRight /> : <ChevronDown />}
+          </button>
         )}
-      </button>
+      </div>
       {people ? (
         <ul>
           {people.map((person) => (
