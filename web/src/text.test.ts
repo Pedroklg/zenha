@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   connectCommand,
-  foldedRooms,
   invitableRooms,
   inviteLink,
   parseEntry,
+  roomList,
   safeMime,
   segments,
   summary,
@@ -96,19 +96,37 @@ test("rooms go in the invite link and come back", () => {
   expect(parseEntry(inviteLink("https://a.com", "x")).rooms).toBeUndefined();
 });
 
-test("a collapsed room hides its children but the current one", () => {
+test("child rooms come right after their parent, whatever order the server sends", () => {
   const room = (name: string, parent?: string) => ({
     name,
     parent,
     participants: [],
     participant_count: 0,
   });
-  const rooms = [room("mix"), room("time-1", "mix"), room("time-2", "mix"), room("jogos")];
-  const hidden = (collapsed: string[], current?: string) =>
-    foldedRooms(rooms, "mix", collapsed, current).map(({ name }) => name);
-  expect(hidden([])).toEqual([]);
-  expect(hidden(["mix"])).toEqual(["time-1", "time-2"]);
-  expect(hidden(["mix"], "time-1")).toEqual(["time-2"]);
+  const rooms = [
+    room("stream"),
+    room("bar"),
+    room("mix", "stream"),
+    room("orfa", "sumiu"),
+    room("time-1", "bar"),
+    room("neta", "mix"),
+  ];
+  const listed = (expanded: string[], current?: string) =>
+    roomList(rooms, expanded, current).map(
+      ({ room, nested, hidden }) =>
+        `${nested ? "> " : ""}${room.name}${hidden.map(({ name }) => ` -${name}`).join("")}`,
+    );
+  expect(listed(["stream", "bar"])).toEqual([
+    "stream",
+    "> mix",
+    "bar",
+    "> time-1",
+    "orfa",
+    "neta",
+  ]);
+  expect(listed([])).toEqual(["stream -mix", "bar -time-1", "orfa", "neta"]);
+  expect(listed([], "mix")).toEqual(["stream", "> mix", "bar -time-1", "orfa", "neta"]);
+  expect(roomList(rooms, []).map(({ children }) => children)).toEqual([1, 1, 0, 0]);
 });
 
 test("only private rooms the user is in can be added, without the ones a parent opens", () => {

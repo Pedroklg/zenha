@@ -226,9 +226,9 @@ impl AppState {
                 self.toggle_chat();
                 Vec::new()
             }
-            UserAction::ToggleRoomCollapsed(room) => {
-                if !self.collapsed_rooms.remove(&room) {
-                    self.collapsed_rooms.insert(room);
+            UserAction::ToggleRoomExpanded(room) => {
+                if !self.expanded_rooms.remove(&room) {
+                    self.expanded_rooms.insert(room);
                 }
                 self.pending_save = Some(self.settings_snapshot());
                 Vec::new()

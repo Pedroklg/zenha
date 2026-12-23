@@ -103,15 +103,36 @@ export function invitableRooms(rooms: RoomSummary[]): RoomSummary[] {
   );
 }
 
-export function foldedRooms(
+export type ListedRoom = {
+  room: RoomSummary;
+  nested: boolean;
+  children: number;
+  hidden: RoomSummary[];
+};
+
+export function roomList(
   rooms: RoomSummary[],
-  parent: string,
-  collapsed: string[],
+  expanded: string[],
   current?: string,
-): RoomSummary[] {
-  if (!collapsed.includes(parent)) return [];
-  return rooms.filter((room) => room.parent === parent && room.name !== current);
+): ListedRoom[] {
+  const parents = new Set(rooms.filter(({ parent }) => !parent).map(({ name }) => name));
+  const isTop = ({ parent }: RoomSummary) => !parent || !parents.has(parent);
+  return rooms.filter(isTop).flatMap((room) => {
+    const children = rooms.filter((child) => !isTop(child) && child.parent === room.name);
+    const hidden = expanded.includes(room.name)
+      ? []
+      : children.filter(({ name }) => name !== current);
+    return [
+      { room, nested: false, children: children.length, hidden },
+      ...children
+        .filter((child) => !hidden.includes(child))
+        .map((child) => ({ room: child, nested: true, children: 0, hidden: [] })),
+    ];
+  });
 }
+
+export const peopleIn = (rooms: RoomSummary[]) =>
+  rooms.reduce((sum, { participant_count }) => sum + participant_count, 0);
 
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png",

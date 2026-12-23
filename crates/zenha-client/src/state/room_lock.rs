@@ -193,18 +193,18 @@ mod tests {
     }
 
     #[test]
-    fn collapsed_rooms_persist_across_sessions() {
+    fn expanded_rooms_persist_across_sessions() {
         let mut state = lobby_with_locked_rooms();
-        let toggle = || UserAction::ToggleRoomCollapsed("vip".to_owned());
+        let toggle = || UserAction::ToggleRoomExpanded("vip".to_owned());
         state.handle_action(toggle());
         let saved = state.take_pending_save().unwrap();
-        assert!(saved.collapsed_rooms.contains("vip"));
+        assert!(saved.expanded_rooms.contains("vip"));
 
         let mut restored = AppState::new(&saved, None);
-        assert!(restored.collapsed_rooms.contains("vip"));
+        assert!(restored.expanded_rooms.contains("vip"));
         restored.handle_action(toggle());
         let saved = restored.take_pending_save().unwrap();
-        assert!(saved.collapsed_rooms.is_empty());
+        assert!(saved.expanded_rooms.is_empty());
     }
 
     #[test]
