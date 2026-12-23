@@ -76,8 +76,11 @@ async function send(path: string, { method, body, headers }: Options): Promise<R
   try {
     response = await fetch(path, {
       method: method ?? (body === undefined ? "GET" : "POST"),
-      headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers:
+        body === undefined || body instanceof Blob
+          ? headers
+          : { "content-type": "application/json", ...headers },
+      body: body instanceof Blob ? body : body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
@@ -113,6 +116,16 @@ export const linkDevice = (invite: string, code: string) =>
 export const devices = (account: Account, unlink?: string) =>
   json<{ devices: Device[]; new_code?: string }>("/account/devices", {
     body: { device_secret: account.deviceSecret, unlink },
+  });
+
+export const newRecoveryCode = (account: Account) =>
+  json<{ recovery_code: string }>("/account/recovery-code", {
+    body: { device_secret: account.deviceSecret },
+  });
+
+export const personalHook = (account: Account) =>
+  json<{ path: string }>("/personal-hook", {
+    body: { invite_code: account.invite, device_secret: account.deviceSecret },
   });
 
 export const listRooms = async (account: Account, keys: Record<string, string>) => {
@@ -155,5 +168,17 @@ export const saveChat = (token: string, room: string, message: ChatMessage) =>
 export const deleteChat = (token: string, room: string, id: string) =>
   send(`/rooms/${room}/chat/${id}`, { method: "DELETE", headers: bearer(token) });
 
-export const avatar = async (token: string, identity: string, version: string) =>
-  (await send(`/avatar/${identity}?v=${version}`, { headers: bearer(token) })).blob();
+export const avatar = async (token: string, identity: string, version?: string) => {
+  const query = version ? `?v=${version}` : "";
+  const response = await send(`/avatar/${identity}${query}`, { headers: bearer(token) });
+  return {
+    picture: await response.blob(),
+    version: response.headers.get("etag")?.replaceAll('"', ""),
+  };
+};
+
+export const uploadAvatar = (token: string, picture: Blob) =>
+  json<{ version: string }>("/avatar", { method: "PUT", headers: bearer(token), body: picture });
+
+export const deleteAvatar = (token: string) =>
+  send("/avatar", { method: "DELETE", headers: bearer(token) });

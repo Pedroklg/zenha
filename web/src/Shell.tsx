@@ -18,6 +18,7 @@ import type { RoomSummary } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { Settings } from "./Settings.tsx";
 import type { Session } from "./session.ts";
+import { chordLabel, useShortcuts } from "./shortcuts.ts";
 import { Streams } from "./Streams.tsx";
 import { useStore } from "./store.ts";
 import { parseEntry } from "./text.ts";
@@ -36,6 +37,7 @@ export function Shell({
   onRecoveryCode: (code: string) => void;
 }) {
   useStore(session);
+  useShortcuts(session);
   const [asking, setAsking] = useState<RoomSummary>();
   const [settings, setSettings] = useState(false);
   const [people, setPeople] = useState(false);
@@ -318,8 +320,28 @@ function Controls({
   const silent = session.muted || session.listenOnly;
   const connected = session.status === "connected";
   const share = session.sharing ? "Parar transmissão" : "Transmitir tela";
+  const { pushToTalk, shortcuts } = session.preferences;
   return (
     <footer className="controls" aria-label="Controles">
+      {inRoom && pushToTalk && (
+        <button
+          type="button"
+          className={`talk${session.talking ? " active" : ""}`}
+          disabled={!connected || silent}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            session.talk(true);
+          }}
+          onLostPointerCapture={() => session.talk(false)}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          {session.talking
+            ? "Falando"
+            : shortcuts.talk
+              ? `Segure ${chordLabel(shortcuts.talk)} para falar`
+              : "Segure para falar"}
+        </button>
+      )}
       {inRoom && (
         <div className="call">
           {canShare && (
@@ -357,6 +379,7 @@ function Controls({
           className={`icon${silent ? " off" : ""}`}
           aria-label={silent ? "Ativar microfone" : "Mutar microfone"}
           title={silent ? "Ativar microfone" : "Mutar microfone"}
+          disabled={session.deafened}
           onClick={() => void session.toggleMuted()}
         >
           {silent ? <MicOff /> : <Mic />}

@@ -1,6 +1,7 @@
 import {
   type AudioCaptureOptions,
   DisconnectReason,
+  type LocalAudioTrack,
   type Participant,
   type RemoteParticipant,
   type RemoteTrackPublication,
@@ -10,6 +11,7 @@ import {
   VideoPresets,
 } from "livekit-client";
 import * as api from "./api.ts";
+import { type Cue, playCue } from "./cues.ts";
 import {
   loadRoomKeys,
   type Preferences,
@@ -19,10 +21,15 @@ import {
   saveRoomKeys,
 } from "./store.ts";
 import { safeMime, type WebhookPost } from "./text.ts";
+import { Voice } from "./voice/voice.ts";
+import type { Failure } from "./voice/voice.worker.ts";
+import type { Reading } from "./voice/voice.worklet.ts";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_TEXT = 2000;
 const MAX_REJOINS = 6;
+const TALK_RELEASE_MS = 200;
+const AVATAR_PX = 512;
 const AVATAR = "zenha.avatar";
 const DEAFENED = "zenha.deafened";
 
@@ -49,9 +56,21 @@ export type Item = {
 
 export type Status = "lobby" | "connecting" | "connected" | "reconnecting" | "elsewhere";
 
+const onPhone = matchMedia("(pointer: coarse)").matches;
+
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
+class Meter extends Store {
+  reading?: Reading;
+
+  show(reading?: Reading) {
+    this.reading = reading;
+    this.changed();
+  }
+}
+
 export class Session extends Store {
+  meter = new Meter();
   rooms: api.RoomSummary[] = [];
   roomsLoaded = false;
   status: Status = "lobby";
@@ -59,8 +78,9 @@ export class Session extends Store {
   roomName?: string;
   items: Item[] = [];
   hasMore = false;
-  muted = false;
+  muted: boolean;
   deafened = false;
+  talking = false;
   listenOnly = false;
   audioBlocked = false;
   watching?: string;
@@ -72,12 +92,21 @@ export class Session extends Store {
   #attempt = 0;
   #loadingHistory?: number;
   #requestedAvatars = new Set<string>();
+  #voice?: Voice;
+  #microphoneWork: Promise<void> = Promise.resolve();
+  #mutedBeforeDeafen = false;
+  #release?: ReturnType<typeof setTimeout>;
 
   constructor(
     public account: api.Account,
     public preferences: Preferences,
   ) {
     super();
+    this.muted = preferences.mutedOnJoin;
+  }
+
+  #cue(cue: Cue) {
+    if (this.preferences.sounds && !this.deafened) void playCue(cue, this.preferences.speaker);
   }
 
   setNotice(notice?: string) {
@@ -148,6 +177,7 @@ export class Session extends Store {
   }
 
   async leave() {
+    if (this.room) this.#cue("self_left");
     this.#attempt += 1;
     this.status = "lobby";
     this.roomName = undefined;
@@ -181,36 +211,140 @@ export class Session extends Store {
     if (attempt !== this.#attempt) return;
     const room = new Room({
       adaptiveStream: false,
-      audioCaptureDefaults: this.#captureOptions(),
+      audioOutput: { deviceId: this.preferences.speaker },
     });
     this.#bind(room);
     await room.connect(livekit_url, token, { autoSubscribe: false });
     if (attempt !== this.#attempt) return void room.disconnect();
     this.room = room;
+    this.#cue(this.status === "reconnecting" ? "connection_restored" : "self_joined");
     this.status = "connected";
     for (const participant of room.remoteParticipants.values()) this.#onParticipant(participant);
     this.changed();
     void this.#publishState(room);
-    void this.#loadAvatar(room.localParticipant);
+    void this.#publishAvatar(room);
     void this.loadHistory();
     void this.refreshRooms();
-    await this.#openMicrophone(room);
+    await this.#syncMicrophone();
   }
 
   #captureOptions(): AudioCaptureOptions {
-    const { microphone, noiseSuppression, echoCancellation } = this.preferences;
-    return { deviceId: microphone, noiseSuppression, echoCancellation, autoGainControl: true };
+    const { microphone, noise, echoCancellation } = this.preferences;
+    return {
+      deviceId: microphone ?? "default",
+      noiseSuppression: noise === "reduced",
+      echoCancellation,
+      autoGainControl: onPhone,
+    };
   }
 
-  async #openMicrophone(room: Room) {
+  get silent() {
+    return this.muted || (this.preferences.pushToTalk && !this.talking);
+  }
+
+  #microphone() {
+    return this.room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack as
+      | LocalAudioTrack
+      | undefined;
+  }
+
+  #onMicrophone(work: () => Promise<void>) {
+    this.#microphoneWork = this.#microphoneWork.then(work).finally(() => this.changed());
+    return this.#microphoneWork;
+  }
+
+  #syncMicrophone() {
+    return this.#onMicrophone(async () => {
+      const room = this.room;
+      if (!room) return;
+      const track = this.#microphone();
+      try {
+        if (track) await (this.silent ? track.mute() : track.unmute());
+        else if (!this.muted) await this.#publishMicrophone(room);
+        this.listenOnly = false;
+      } catch (error) {
+        if (room !== this.room) return;
+        console.warn("could not open the microphone", error);
+        this.listenOnly = true;
+        this.notice =
+          "Sem acesso ao microfone: você só está ouvindo. Libere nas permissões do navegador.";
+      }
+    });
+  }
+
+  async #publishMicrophone(room: Room) {
+    const [created] = await room.localParticipant.createTracks({ audio: this.#captureOptions() });
+    const track = created as LocalAudioTrack;
     try {
-      await room.localParticipant.setMicrophoneEnabled(!this.muted, this.#captureOptions());
-      this.listenOnly = false;
-    } catch {
-      this.listenOnly = true;
-      this.notice = "Sem acesso ao microfone: você só está ouvindo. Libere nas permissões do navegador.";
+      await this.#attachVoice(track);
+      if (this.silent) await track.mute();
+      if (room === this.room) return void (await room.localParticipant.publishTrack(track));
+    } catch (error) {
+      track.stop();
+      throw error;
     }
-    this.changed();
+    track.stop();
+  }
+
+  async #attachVoice(track: LocalAudioTrack) {
+    this.#voice = undefined;
+    this.meter.show(undefined);
+    const { noise } = this.preferences;
+    if (noise === "off") return track.stopProcessor();
+    const voice = new Voice(
+      { threshold: this.#threshold, enhanced: noise === "enhanced" },
+      {
+        onReading: (reading) => {
+          if (voice === this.#voice) this.meter.show(reading);
+        },
+        onFail: (reason) => {
+          if (voice === this.#voice) this.#onVoiceFailed(reason);
+        },
+      },
+    );
+    this.#voice = voice;
+    await track.setProcessor(voice);
+  }
+
+  #onVoiceFailed(reason: Failure) {
+    this.#voice = undefined;
+    if (this.preferences.noise !== "enhanced") {
+      this.setNotice("A porta de ruído não funciona neste navegador.");
+      return;
+    }
+    this.setNotice(
+      reason === "slow"
+        ? "Este aparelho não acompanhou a supressão reforçada e passou para a reduzida. Dá para voltar nas Configurações."
+        : "Não deu para carregar a supressão reforçada, então está na reduzida. Dá para voltar nas Configurações.",
+    );
+    void this.applyMicrophone({ noise: "reduced" });
+  }
+
+  get #threshold() {
+    return this.preferences.gate ? this.preferences.gateDb : null;
+  }
+
+  setGate(change: Partial<Pick<Preferences, "gate" | "gateDb">>) {
+    this.updatePreferences(change);
+    this.#voice?.setThreshold(this.#threshold);
+  }
+
+  setPushToTalk(pushToTalk: boolean) {
+    this.talking = false;
+    this.updatePreferences({ pushToTalk });
+    void this.#syncMicrophone();
+  }
+
+  talk(pressed: boolean) {
+    if (!this.preferences.pushToTalk) return;
+    clearTimeout(this.#release);
+    const apply = () => {
+      this.talking = pressed;
+      this.changed();
+      void this.#syncMicrophone();
+    };
+    if (pressed) apply();
+    else this.#release = setTimeout(apply, TALK_RELEASE_MS);
   }
 
   async #publishState(room: Room) {
@@ -231,31 +365,40 @@ export class Session extends Store {
       };
     const redraw = current(() => {});
     const reconnecting = current(() => {
+      if (this.status === "connected") this.#cue("connection_lost");
       this.status = "reconnecting";
     });
     room.registerByteStreamHandler("file", (reader, sender) => {
       if (this.room === room) void this.#receiveFile(reader, sender.identity);
     });
     room
-      .on(RoomEvent.ParticipantConnected, current((p: RemoteParticipant) => this.#onParticipant(p)))
+      .on(
+        RoomEvent.ParticipantConnected,
+        current((p: RemoteParticipant) => {
+          this.#onParticipant(p);
+          this.#cue("peer_joined");
+        }),
+      )
       .on(
         RoomEvent.ParticipantDisconnected,
         current((p: RemoteParticipant) => {
           if (this.watching === p.identity) this.watching = undefined;
+          this.#cue("peer_left");
         }),
       )
       .on(
         RoomEvent.TrackPublished,
-        current((publication: RemoteTrackPublication, p: RemoteParticipant) =>
-          this.#onPublication(publication, p),
-        ),
+        current((publication: RemoteTrackPublication, p: RemoteParticipant) => {
+          this.#onPublication(publication, p);
+          if (publication.source === Track.Source.ScreenShare) this.#cue("share_started");
+        }),
       )
       .on(
         RoomEvent.TrackUnpublished,
         current((publication: RemoteTrackPublication, p: RemoteParticipant) => {
-          if (publication.source === Track.Source.ScreenShare && this.watching === p.identity) {
-            this.watching = undefined;
-          }
+          if (publication.source !== Track.Source.ScreenShare) return;
+          if (this.watching === p.identity) this.watching = undefined;
+          this.#cue("share_stopped");
         }),
       )
       .on(
@@ -289,6 +432,7 @@ export class Session extends Store {
       .on(
         RoomEvent.Reconnected,
         current(() => {
+          if (this.status === "reconnecting") this.#cue("connection_restored");
           this.status = "connected";
         }),
       )
@@ -323,6 +467,7 @@ export class Session extends Store {
       return;
     }
     const attempt = ++this.#attempt;
+    if (this.status === "connected") this.#cue("connection_lost");
     this.room = undefined;
     this.watching = undefined;
     this.status = "reconnecting";
@@ -391,24 +536,45 @@ export class Session extends Store {
     this.changed();
   }
 
-  async applyMicrophone(change: Partial<Preferences>) {
+  applyMicrophone(change: Partial<Preferences>) {
     this.updatePreferences(change);
-    const track = this.room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+    return this.#onMicrophone(async () => {
+      const track = this.#microphone();
+      if (!track) return;
+      try {
+        await track.restartTrack(this.#captureOptions());
+        if ("noise" in change) await this.#attachVoice(track);
+      } catch (error) {
+        console.warn("could not switch the microphone", error);
+        this.notice = "Não deu para usar esse microfone. Escolha outro.";
+      }
+    });
+  }
+
+  async setSpeaker(speaker?: string) {
+    this.updatePreferences({ speaker });
     try {
-      await track?.restartTrack(this.#captureOptions());
-    } catch {
-      this.setNotice("Não deu para usar esse microfone. Escolha outro.");
+      await this.room?.switchActiveDevice("audiooutput", speaker ?? "");
+    } catch (error) {
+      console.warn("could not switch the speaker", error);
+      this.setNotice("Não deu para usar essa saída de som. Escolha outra.");
     }
   }
 
   async toggleMuted() {
+    if (this.deafened) return;
     this.muted = this.listenOnly ? false : !this.muted;
+    void playCue(this.muted ? "muted" : "unmuted", this.preferences.speaker);
     this.changed();
-    if (this.room) await this.#openMicrophone(this.room);
+    await this.#syncMicrophone();
   }
 
   toggleDeafened() {
     this.deafened = !this.deafened;
+    if (this.deafened) this.#mutedBeforeDeafen = this.muted;
+    this.muted = this.deafened || this.#mutedBeforeDeafen;
+    void playCue(this.deafened ? "deafened" : "undeafened", this.preferences.speaker);
+    void this.#syncMicrophone();
     for (const participant of this.room?.remoteParticipants.values() ?? []) {
       for (const publication of participant.audioTrackPublications.values()) {
         (publication as RemoteTrackPublication).setEnabled(!this.deafened);
@@ -471,11 +637,47 @@ export class Session extends Store {
     if (this.#requestedAvatars.has(key)) return;
     this.#requestedAvatars.add(key);
     try {
-      const blob = await api.avatar(this.#token, participant.identity, version);
-      this.avatars.set(key, URL.createObjectURL(blob));
+      const { picture } = await api.avatar(this.#token, participant.identity, version);
+      this.avatars.set(key, URL.createObjectURL(picture));
       this.changed();
     } catch {
       this.#requestedAvatars.delete(key);
+    }
+  }
+
+  async #publishAvatar(room: Room) {
+    try {
+      const { version } = await api.avatar(this.#token, this.account.userId);
+      if (version) await this.#setAvatarVersion(room, version);
+    } catch (error) {
+      if (!(error instanceof api.ApiError && error.status === 404)) {
+        console.warn("could not publish the picture", error);
+      }
+    }
+  }
+
+  async #setAvatarVersion(room: Room, version: string) {
+    await room.localParticipant.setAttributes({ [AVATAR]: version });
+    await this.#loadAvatar(room.localParticipant);
+    this.changed();
+  }
+
+  async setAvatar(file?: File) {
+    const room = this.room;
+    if (!room) return;
+    try {
+      if (file) {
+        const picture = await shrink(file);
+        const { version } = await this.#withToken((token) => api.uploadAvatar(token, picture));
+        await this.#setAvatarVersion(room, version);
+      } else {
+        await this.#withToken((token) => api.deleteAvatar(token));
+        await this.#setAvatarVersion(room, "");
+      }
+    } catch (error) {
+      if (error instanceof api.ApiError) throw error;
+      console.warn("could not change the picture", error);
+      throw new Error("Não deu para usar essa imagem. Escolha outra.");
     }
   }
 
@@ -524,7 +726,9 @@ export class Session extends Store {
     switch (topic) {
       case "webhook": {
         const post = data as unknown as WebhookPost;
-        if (typeof post.id === "string") this.#add([webhookItem(post)]);
+        if (typeof post.id !== "string") break;
+        this.#add([webhookItem(post)]);
+        this.#cue("integration_post");
         break;
       }
       case "rooms.changed":
@@ -568,6 +772,7 @@ export class Session extends Store {
         saved: saved === true,
       },
     ]);
+    if (!document.hasFocus()) this.#cue("chat_message");
   }
 
   async #withToken<T>(call: (token: string) => Promise<T>): Promise<T> {
@@ -758,6 +963,23 @@ export class Session extends Store {
       this.#updateTransfer(id, { failed: true });
     }
   }
+}
+
+async function shrink(file: File): Promise<Blob> {
+  const image = await createImageBitmap(file);
+  const scale = Math.min(1, AVATAR_PX / Math.min(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(image.width * scale);
+  canvas.height = Math.round(image.height * scale);
+  canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("empty picture"))),
+      "image/webp",
+      0.9,
+    ),
+  );
 }
 
 function webhookItem(post: WebhookPost): Item {

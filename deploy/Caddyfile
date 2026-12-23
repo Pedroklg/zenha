@@ -1,4 +1,6 @@
 {$TOKEN_DOMAIN} {$RTC_DOMAIN} {
+	encode
+
 	@internal path /internal/*
 	respond @internal 404
 

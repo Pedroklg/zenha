@@ -15,7 +15,7 @@ fn content_policy(livekit_url: &str) -> HeaderValue {
     let media = livekit_url.trim().trim_end_matches('/');
     let http = livekit_http_base(media);
     let policy = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; \
          img-src 'self' blob:; media-src 'self' blob:; connect-src 'self' {media} {http}; \
          base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );
@@ -118,7 +118,8 @@ mod tests {
             policy
                 .contains("connect-src 'self' wss://voice.example.com https://voice.example.com;")
         );
-        assert!(!policy.contains("unsafe"));
+        assert!(policy.contains("script-src 'self' 'wasm-unsafe-eval';"));
+        assert_eq!(policy.matches("unsafe").count(), 1);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&body[..], b"<!doctype html>");
     }
