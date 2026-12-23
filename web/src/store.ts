@@ -37,6 +37,7 @@ export type Preferences = {
   mutedOnJoin: boolean;
   sounds: boolean;
   volumes: Record<string, number>;
+  collapsedRooms: string[];
 };
 
 function read<T>(key: string): T | undefined {
@@ -67,6 +68,7 @@ export const loadPreferences = (): Preferences => ({
   mutedOnJoin: false,
   sounds: true,
   volumes: {},
+  collapsedRooms: [],
   ...read<Partial<Preferences>>("zenha.preferences"),
 });
 export const savePreferences = (preferences: Preferences) =>

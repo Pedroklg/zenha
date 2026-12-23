@@ -1,6 +1,6 @@
 //! Sidebar room list and its occupant rows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, StrokeKind, Vec2,
@@ -23,6 +23,7 @@ const OCCUPANT_ROW_HEIGHT: f32 = 28.0;
 const OCCUPANT_AVATAR_SIZE: f32 = 20.0;
 const ROW_ICON_SIZE: f32 = 14.0;
 const CHILD_INDENT: f32 = 16.0;
+const FOLD_BUTTON_SIZE: f32 = 24.0;
 const SPEAKING_FADE_IN: f32 = 0.08;
 const SPEAKING_FADE_OUT: f32 = 0.25;
 
@@ -58,6 +59,7 @@ pub(super) struct RoomsListView<'a> {
     pub(super) stream_volume: u8,
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
+    pub(super) collapsed_rooms: &'a BTreeSet<String>,
     pub(super) rooms_error: Option<&'a str>,
     pub(super) moderation: &'a AdminState,
 }
@@ -92,20 +94,42 @@ pub(super) fn rooms_list(
             ui.spacing_mut().item_spacing.y = 0.0;
             for (room_idx, summary, depth) in sidebar_order(view.rooms) {
                 let is_current = view.current_room == Some(summary.name.as_str());
+                if depth > 0 && !is_current && is_folded(&view, summary) {
+                    continue;
+                }
                 let occupants = visible_occupants(summary, is_current, view.participants);
-                let hidden_count = if occupants.is_empty() {
+                let mut hidden_count = if occupants.is_empty() {
                     summary.occupant_count()
                 } else {
                     0
                 };
-                let row_resp = room_row(
+                let mut children = view
+                    .rooms
+                    .iter()
+                    .filter(|r| depth == 0 && r.parent.as_ref() == Some(&summary.name))
+                    .peekable();
+                let collapsed = children
+                    .peek()
+                    .is_some()
+                    .then(|| view.collapsed_rooms.contains(&summary.name));
+                if collapsed == Some(true) {
+                    hidden_count += children
+                        .filter(|r| view.current_room != Some(r.name.as_str()))
+                        .map(RoomSummary::occupant_count)
+                        .sum::<usize>();
+                }
+                let (row_resp, toggled) = room_row(
                     ui,
                     summary.display_title(),
                     hidden_count,
                     is_current,
                     summary.locked,
                     f32::from(depth) * CHILD_INDENT,
+                    collapsed,
                 );
+                if toggled {
+                    actions.push(UserAction::ToggleRoomCollapsed(summary.name.clone()));
+                }
                 if row_resp.clicked() && !is_current {
                     let action = if view.current_room.is_some() {
                         UserAction::SwitchRoom(summary.name.clone())
@@ -171,6 +195,14 @@ pub(super) fn rooms_list(
         });
 }
 
+fn is_folded(view: &RoomsListView<'_>, room: &RoomSummary) -> bool {
+    room.parent
+        .as_ref()
+        .is_some_and(|parent| view.collapsed_rooms.contains(parent))
+}
+
+/// `collapsed` is `None` for a room without child rooms. Returns the row and whether the
+/// arrow that hides the child rooms was clicked.
 fn room_row(
     ui: &mut egui::Ui,
     name: &str,
@@ -178,10 +210,12 @@ fn room_row(
     is_current: bool,
     locked: bool,
     indent: f32,
-) -> egui::Response {
+    collapsed: Option<bool>,
+) -> (egui::Response, bool) {
     let desired = Vec2::new(ui.available_width(), ROOM_ROW_HEIGHT);
     let (full, response) = ui.allocate_exact_size(desired, Sense::click());
     let rect = full.with_min_x(full.left() + indent);
+    let mut toggled = false;
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().clone();
         let bg = if is_current {
@@ -217,6 +251,14 @@ fn room_row(
             lock_resp.on_hover_text("Sala protegida por senha");
             name_right = icon.left() - 8.0;
         }
+        if let Some(collapsed) = collapsed {
+            let button = egui::Rect::from_center_size(
+                egui::pos2(name_right - FOLD_BUTTON_SIZE * 0.5 + 4.0, rect.center().y),
+                Vec2::splat(FOLD_BUTTON_SIZE),
+            );
+            toggled = fold_button(ui, button, response.id.with("fold"), name, collapsed);
+            name_right = button.left() - 4.0;
+        }
         if count > 0 {
             let count_rect = painter.text(
                 egui::pos2(name_right, rect.center().y),
@@ -247,7 +289,24 @@ fn room_row(
         format!("Entrar em {name}")
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
-    response
+    (response, toggled)
+}
+
+fn fold_button(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, room: &str, collapsed: bool) -> bool {
+    let response = ui.interact(rect, id, Sense::click());
+    let color = if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), theme::CONTROL_HOVER);
+        theme::TEXT
+    } else {
+        theme::TEXT_WEAK
+    };
+    icons::chevron(ui.painter(), rect.shrink(4.0), color, collapsed);
+    focus_ring(ui, rect, &response);
+    let verb = if collapsed { "Mostrar" } else { "Recolher" };
+    let label = format!("{verb} salas de {room}");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
+    response.on_hover_text(&label).clicked()
 }
 
 fn focus_ring(ui: &egui::Ui, rect: egui::Rect, response: &egui::Response) {
@@ -726,6 +785,7 @@ mod tests {
                             stream_volume: 100,
                             participant_volumes: &state.volumes,
                             rooms: &state.rooms,
+                            collapsed_rooms: &BTreeSet::new(),
                             rooms_error: None,
                             moderation: &state.moderation,
                         },
@@ -850,6 +910,67 @@ mod tests {
     }
 
     #[test]
+    fn collapsing_a_room_hides_its_children_but_the_current_one() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let room = |name: &str, parent: Option<&str>, participant_count| RoomSummary {
+            name: name.to_owned(),
+            title: name.to_owned(),
+            parent: parent.map(str::to_owned),
+            participant_count,
+            ..RoomSummary::default()
+        };
+        let rooms = [
+            room("Mix", None, 0),
+            room("Time 1", Some("Mix"), 0),
+            room("Time 2", Some("Mix"), 3),
+            room("Jogos", None, 0),
+        ];
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(256.0, 400.0))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (collapsed, actions): &mut (BTreeSet<String>, Vec<UserAction>)| {
+                    rooms_list(
+                        ui,
+                        RoomsListView {
+                            current_room: Some("Time 1"),
+                            local_identity: "id-self",
+                            participants: &[],
+                            share: None,
+                            stream_volume: 100,
+                            participant_volumes: &BTreeMap::new(),
+                            rooms: &rooms,
+                            collapsed_rooms: collapsed,
+                            rooms_error: None,
+                            moderation: &AdminState::default(),
+                        },
+                        actions,
+                    );
+                },
+                (BTreeSet::new(), Vec::new()),
+            );
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Entrar em Time 2").is_some());
+        assert!(harness.query_by_label("Recolher salas de Jogos").is_none());
+
+        harness.get_by_label("Recolher salas de Mix").click();
+        harness.run_steps(2);
+        assert_eq!(
+            harness.state().1,
+            [UserAction::ToggleRoomCollapsed("Mix".to_owned())]
+        );
+
+        harness.state_mut().0.insert("Mix".to_owned());
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Entrar em Time 2").is_none());
+        assert!(harness.query_by_label("Sala atual: Time 1").is_some());
+        assert!(harness.query_by_label("Entrar em Jogos").is_some());
+        assert!(harness.query_by_label("Mostrar salas de Mix").is_some());
+    }
+
+    #[test]
     fn room_moderator_sees_moderation_menu_only_in_assigned_rooms_and_no_create_room_button() {
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
@@ -896,6 +1017,7 @@ mod tests {
                             stream_volume: 100,
                             participant_volumes: &state.volumes,
                             rooms: &state.rooms,
+                            collapsed_rooms: &BTreeSet::new(),
                             rooms_error: None,
                             moderation: &state.moderation,
                         },

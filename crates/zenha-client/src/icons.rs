@@ -75,6 +75,20 @@ pub fn close(painter: &Painter, rect: Rect, color: Color32, _off: bool) {
     glyph(painter, rect, color, '\u{E1B2}');
 }
 
+/// Drawn as lines: the bundled icon font has no chevron.
+pub fn chevron(painter: &Painter, rect: Rect, color: Color32, collapsed: bool) {
+    let (long, short) = (rect.width() * 0.25, rect.width() * 0.125);
+    let points = [(-long, -short), (0.0, short), (long, -short)].map(|(x, y)| {
+        rect.center()
+            + if collapsed {
+                Vec2::new(y, x)
+            } else {
+                Vec2::new(x, y)
+            }
+    });
+    painter.line(points.to_vec(), Stroke::new(1.5, color));
+}
+
 pub fn padlock(painter: &Painter, rect: Rect, color: Color32) {
     let center = rect.center();
     let stroke = Stroke::new(1.0, color);

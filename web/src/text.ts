@@ -103,6 +103,16 @@ export function invitableRooms(rooms: RoomSummary[]): RoomSummary[] {
   );
 }
 
+export function foldedRooms(
+  rooms: RoomSummary[],
+  parent: string,
+  collapsed: string[],
+  current?: string,
+): RoomSummary[] {
+  if (!collapsed.includes(parent)) return [];
+  return rooms.filter((room) => room.parent === parent && room.name !== current);
+}
+
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
