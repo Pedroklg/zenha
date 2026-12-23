@@ -333,7 +333,12 @@ impl LiveKitDirectory {
             .build()?;
         Ok(Self {
             client,
-            base_url: livekit_http_base(&config.livekit_url),
+            base_url: livekit_http_base(
+                config
+                    .livekit_api_url
+                    .as_deref()
+                    .unwrap_or(&config.livekit_url),
+            ),
             api_key: config.livekit_api_key.clone(),
             api_secret: config.livekit_api_secret.clone(),
         })

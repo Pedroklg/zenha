@@ -18,6 +18,7 @@ pub struct Config {
     pub invite_code_hash: Option<String>,
     pub admin_code_hash: Option<String>,
     pub livekit_url: String,
+    pub livekit_api_url: Option<String>,
     pub livekit_api_key: String,
     pub livekit_api_secret: String,
     pub token_ttl_secs: u64,
@@ -92,6 +93,7 @@ impl Config {
             invite_code_hash,
             admin_code_hash,
             livekit_url: required("LIVEKIT_URL")?,
+            livekit_api_url: lookup("LIVEKIT_API_URL").filter(|value| !value.trim().is_empty()),
             livekit_api_key: required("LIVEKIT_API_KEY")?,
             livekit_api_secret: required("LIVEKIT_API_SECRET")?,
             token_ttl_secs: parse_token_ttl(lookup("ZENHA_TOKEN_TTL_SECS").as_deref())?,
@@ -210,6 +212,7 @@ impl fmt::Debug for Config {
         f.debug_struct("Config")
             .field("bind_addr", &self.bind_addr)
             .field("livekit_url", &self.livekit_url)
+            .field("livekit_api_url", &self.livekit_api_url)
             .field("token_ttl_secs", &self.token_ttl_secs)
             .field("rooms", &self.rooms)
             .field("chat_db_path", &self.chat_db_path)
@@ -290,6 +293,24 @@ mod tests {
         assert_eq!(config.bind_addr.to_string(), "127.0.0.1:8787");
         assert_eq!(config.chat_db_path, std::path::Path::new("chat.db"));
         assert!(!config.require_account);
+        assert!(config.livekit_api_url.is_none());
+    }
+
+    #[test]
+    fn from_lookup_reads_the_internal_livekit_address() {
+        let with = |value: &'static str| {
+            Config::from_lookup(|name| match name {
+                "LIVEKIT_API_URL" => Some(value.to_owned()),
+                _ => lookup(name),
+            })
+            .unwrap()
+            .livekit_api_url
+        };
+        assert_eq!(
+            with("http://127.0.0.1:7880").as_deref(),
+            Some("http://127.0.0.1:7880")
+        );
+        assert_eq!(with(" "), None);
     }
 
     #[test]
