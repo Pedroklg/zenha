@@ -54,18 +54,24 @@ export function Dialog({
 }
 
 export function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<"copied" | "failed">();
   return (
     <button
       type="button"
       onClick={async () => {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        try {
+          await navigator.clipboard.writeText(text);
+          setResult("copied");
+        } catch {
+          setResult("failed");
+        }
+        setTimeout(() => setResult(undefined), 2000);
       }}
     >
-      {copied ? <Check /> : <Copy />}
-      <span aria-live="polite">{copied ? "Copiado" : label}</span>
+      {result === "copied" ? <Check /> : <Copy />}
+      <span aria-live="polite">
+        {result === "copied" ? "Copiado" : result === "failed" ? "Não deu para copiar" : label}
+      </span>
     </button>
   );
 }

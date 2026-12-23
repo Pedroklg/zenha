@@ -72,7 +72,7 @@ export function Shell({
     return () => removeEventListener("keydown", close);
   }, [people]);
 
-  if (session.rejected) return <Rejected session={session} onForget={onForget} />;
+  if (session.rejected && !inRoom) return <Rejected session={session} onForget={onForget} />;
 
   const enter = (room: RoomSummary) => {
     setPeople(false);

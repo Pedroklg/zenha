@@ -1,10 +1,9 @@
 import { Bookmark, Download, ExternalLink, Paperclip, Send, Trash2 } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Item, Session, Transfer } from "./session.ts";
-import { formatSize, segments, summary, type WebhookPost } from "./text.ts";
+import { formatSize, MAX_TEXT, segments, summary, type WebhookPost } from "./text.ts";
 import { Avatar, CopyButton } from "./ui.tsx";
 
-const MAX_TEXT = 2000;
 const NEAR_BOTTOM_PX = 80;
 const clock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const day = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long" });
