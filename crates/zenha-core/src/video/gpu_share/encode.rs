@@ -6,8 +6,9 @@ use windows::Win32::Foundation::{LUID, S_OK};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::{DXGI_ADAPTER_DESC, IDXGIDevice};
 use windows::Win32::Media::MediaFoundation::{
-    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    CODECAPI_AVEncH264CABACEnable, CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
+    CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncH264CABACEnable,
+    CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer,
     IMFActivate, IMFAsyncCallback, IMFAsyncCallback_Impl, IMFAsyncResult, IMFAttributes,
     IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFShutdown,
@@ -32,8 +33,11 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, IUnknown, IUnknownImpl, Interface, PWSTR, Ref, implement};
 
+use super::rate_control::bitrate_change_matters;
 use super::{GpuError, Step};
 
+/// The AMD encoder refills and spends this buffer on every bitrate update; 100 ms keeps that cheap.
+const RATE_BUFFERS_PER_SECOND: u32 = 10;
 const OUTPUT_WAIT: Duration = Duration::from_millis(30);
 const INITIAL_INPUT_WAIT: Duration = Duration::from_millis(5);
 const MIN_ENCODER_BITRATE_BPS: u32 = 100_000;
@@ -311,6 +315,11 @@ fn apply_rate_control(codec: &ICodecAPI, bitrate: u32, warn_on_err: bool) {
             &CODECAPI_AVEncCommonMeanBitRate,
             VARIANT::from(bitrate),
             "bitrate",
+        ),
+        (
+            &CODECAPI_AVEncCommonBufferSize,
+            VARIANT::from(bitrate / RATE_BUFFERS_PER_SECOND),
+            "rate buffer",
         ),
     ];
     for (api, value, what) in props {
@@ -773,7 +782,7 @@ impl Encoder {
         let bitrate = u32::try_from(bitrate_bps)
             .unwrap_or(u32::MAX)
             .max(MIN_ENCODER_BITRATE_BPS);
-        if bitrate == self.bitrate {
+        if !bitrate_change_matters(self.bitrate, bitrate) {
             return;
         }
         self.bitrate = bitrate;

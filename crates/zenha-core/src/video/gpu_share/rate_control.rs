@@ -177,6 +177,11 @@ impl SubmitThrottle {
     }
 }
 
+/// The AMD encoder overshoots after every bitrate update, so noise in the estimate is not worth one.
+pub(super) fn bitrate_change_matters(applied_bps: u32, target_bps: u32) -> bool {
+    !(0.95..=1.1).contains(&(f64::from(target_bps) / f64::from(applied_bps)))
+}
+
 /// Token-bucket bitrate guard that skips non-essential submits when an encoder overshoots target.
 pub(super) struct RateGuard {
     target_bitrate_bps: u64,
@@ -459,6 +464,18 @@ mod tests {
         // If encoder rejected slot 2 (mark_submitted not called), slot 3 can retry immediately.
         assert!(throttle.should_submit(30, t0 + interval * 2, true, false, false));
         assert!(throttle.should_submit(30, t0 + interval * 3, true, false, false));
+    }
+
+    #[test]
+    fn encoder_bitrate_ignores_estimate_noise_and_follows_real_changes() {
+        for noise in [6_000_000, 5_800_000, 6_300_000, 6_600_000] {
+            assert!(!bitrate_change_matters(6_000_000, noise), "{noise}");
+        }
+        for change in [300_000, 5_600_000, 6_700_000, 8_000_000] {
+            assert!(bitrate_change_matters(6_000_000, change), "{change}");
+        }
+        assert!(bitrate_change_matters(u32::MAX, 300_000));
+        assert!(!bitrate_change_matters(u32::MAX, u32::MAX));
     }
 
     #[test]
