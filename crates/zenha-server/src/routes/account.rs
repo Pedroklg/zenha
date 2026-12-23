@@ -43,9 +43,9 @@ fn generate_credentials() -> Result<(String, String, String, String, String), Ap
     ))
 }
 
-async fn reject_code(state: &AppState, limit_keys: &[String]) -> ApiError {
+async fn reject_code(state: &AppState, limit_keys: &[String], operation: &str) -> ApiError {
     state.account_recover_limiter.record(limit_keys);
-    tracing::warn!("account recovery failed");
+    tracing::warn!(operation, "account code rejected");
     if !state.admin_failure_delay.is_zero() {
         tokio::time::sleep(state.admin_failure_delay).await;
     }
@@ -132,7 +132,7 @@ pub(super) async fn recover_account(
     }
 
     let Some(code_hash) = hash_recovery_code(&request.code) else {
-        return Err(reject_code(&state, &limit_keys).await);
+        return Err(reject_code(&state, &limit_keys, "recover").await);
     };
 
     let (device_id, device_secret, secret_hash, recovery_code, recovery_hash) =
@@ -153,7 +153,7 @@ pub(super) async fn recover_account(
         })?;
 
     let Some(user_id) = recovered else {
-        return Err(reject_code(&state, &limit_keys).await);
+        return Err(reject_code(&state, &limit_keys, "recover").await);
     };
 
     tracing::info!(%user_id, "account recovered");
@@ -267,7 +267,7 @@ pub(super) async fn link_device(
         return Err(ApiError::RateLimited);
     }
     let Some(code_hash) = hash_recovery_code(&request.code) else {
-        return Err(reject_code(&state, &limit_keys).await);
+        return Err(reject_code(&state, &limit_keys, "link").await);
     };
     let device_secret = generate_device_secret().map_err(|_| ApiError::SecretGenerationFailure)?;
     let linked = chat
@@ -283,7 +283,7 @@ pub(super) async fn link_device(
             ApiError::ChatStoreFailure
         })?;
     let Some((user_id, display_name)) = linked else {
-        return Err(reject_code(&state, &limit_keys).await);
+        return Err(reject_code(&state, &limit_keys, "link").await);
     };
 
     tracing::info!(%user_id, "device linked");
