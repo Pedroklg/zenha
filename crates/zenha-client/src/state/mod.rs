@@ -20,6 +20,7 @@ mod update;
 mod user_action;
 mod webhooks;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -135,6 +136,7 @@ pub struct AppState {
     pub close_to_tray: bool,
     pub room_sounds: bool,
     pub chat_open: bool,
+    pub collapsed_rooms: BTreeSet<String>,
     pub picker: SharePicker,
     pub personal_hook: PersonalHookState,
     pub account: AccountState,
@@ -215,6 +217,7 @@ impl AppState {
             close_to_tray: settings.close_to_tray,
             room_sounds: settings.room_sounds,
             chat_open: settings.chat_open,
+            collapsed_rooms: settings.collapsed_rooms.clone(),
             picker: SharePicker::with_preset(settings.share_preset),
             personal_hook: PersonalHookState::default(),
             account: AccountState::default(),
@@ -333,6 +336,7 @@ impl AppState {
             avatar_version: self.avatar_version.clone(),
             room_keys: self.room_keys.clone(),
             chat_open: self.chat_open,
+            collapsed_rooms: self.collapsed_rooms.clone(),
             share_preset: self.picker.preset,
             window: self.window_geometry,
             ..self.form.to_settings()

@@ -3,7 +3,7 @@
 mod footer;
 mod rooms;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Align, Layout, Margin, RichText, Stroke};
 use zenha_protocol::RoomSummary;
@@ -52,6 +52,7 @@ pub(super) struct SidebarArgs<'a> {
     pub(super) stream_volume: u8,
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
+    pub(super) collapsed_rooms: &'a BTreeSet<String>,
     pub(super) rooms_error: Option<&'a str>,
     pub(super) server_host: &'a str,
     pub(super) update_banner: Option<&'a UpdateBanner>,
@@ -187,6 +188,7 @@ pub(super) fn sidebar(ui: &mut egui::Ui, args: SidebarArgs<'_>, actions: &mut Ve
                             stream_volume: args.stream_volume,
                             participant_volumes: args.participant_volumes,
                             rooms: args.rooms,
+                            collapsed_rooms: args.collapsed_rooms,
                             rooms_error: args.rooms_error,
                             moderation: args.moderation,
                         },

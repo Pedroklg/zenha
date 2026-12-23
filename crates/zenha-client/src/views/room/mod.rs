@@ -8,7 +8,7 @@ mod streams;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, CornerRadius, Layout, Margin, RichText, Stroke};
 use zenha_protocol::RoomSummary;
@@ -79,6 +79,7 @@ pub fn show(
     ui: &mut egui::Ui,
     state: &mut RoomState,
     rooms: &[RoomSummary],
+    collapsed_rooms: &BTreeSet<String>,
     server_host: &str,
     renderer: &mut VideoRenderer,
     preview_renderer: &mut VideoRenderer,
@@ -142,6 +143,7 @@ pub fn show(
             stream_volume,
             participant_volumes,
             rooms,
+            collapsed_rooms,
             rooms_error: None,
             server_host,
             update_banner,
@@ -217,6 +219,7 @@ pub fn show_lobby(
     avatar: (&str, Option<&str>),
     voice: LobbyVoiceState,
     rooms: &[RoomSummary],
+    collapsed_rooms: &BTreeSet<String>,
     server_host: &str,
     error: Option<&str>,
     notice: Option<&str>,
@@ -246,6 +249,7 @@ pub fn show_lobby(
             stream_volume: 100,
             participant_volumes: &empty_volumes,
             rooms,
+            collapsed_rooms,
             rooms_error: error,
             server_host,
             update_banner,

@@ -52,6 +52,8 @@ pub enum UserAction {
     OpenImageExternally(PathBuf),
     DismissChatNotice,
     ToggleChat,
+    /// Hides or shows the child rooms of this room in the sidebar.
+    ToggleRoomCollapsed(String),
     OpenSettings,
     CloseSettings,
     SelectSettingsTab(SettingsTab),

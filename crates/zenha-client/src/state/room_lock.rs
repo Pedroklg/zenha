@@ -193,6 +193,21 @@ mod tests {
     }
 
     #[test]
+    fn collapsed_rooms_persist_across_sessions() {
+        let mut state = lobby_with_locked_rooms();
+        let toggle = || UserAction::ToggleRoomCollapsed("vip".to_owned());
+        state.handle_action(toggle());
+        let saved = state.take_pending_save().unwrap();
+        assert!(saved.collapsed_rooms.contains("vip"));
+
+        let mut restored = AppState::new(&saved, None);
+        assert!(restored.collapsed_rooms.contains("vip"));
+        restored.handle_action(toggle());
+        let saved = restored.take_pending_save().unwrap();
+        assert!(saved.collapsed_rooms.is_empty());
+    }
+
+    #[test]
     fn clicking_a_locked_room_without_key_opens_the_password_dialog() {
         let mut state = lobby_with_locked_rooms();
         assert!(

@@ -1,6 +1,6 @@
 //! Tests for the room text helpers and room/sidebar/watch layouts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use eframe::egui;
@@ -91,6 +91,7 @@ fn room_harness(size: (f32, f32), room: RoomState) -> Harness<'static, RoomHarne
                     ui,
                     &mut state.room,
                     &state.rooms,
+                    &BTreeSet::new(),
                     "voz.exemplo",
                     &mut state.renderer,
                     &mut state.preview,
@@ -342,6 +343,7 @@ fn lobby_shows_server_error_state_and_retry_button_in_sidebar() {
                     ("id-self", None),
                     LobbyVoiceState::default(),
                     &[],
+                    &BTreeSet::new(),
                     "voz.exemplo",
                     Some("Falha ao conectar"),
                     None,
@@ -383,6 +385,7 @@ fn lobby_hides_voice_panel_and_leave_button() {
                     ("id-self", None),
                     LobbyVoiceState::default(),
                     &rooms,
+                    &BTreeSet::new(),
                     "voz.exemplo",
                     None,
                     None,
