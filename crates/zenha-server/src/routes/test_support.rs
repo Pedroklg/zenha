@@ -21,7 +21,7 @@ use crate::token::{Claims, VideoGrants, sign_claims};
 use super::rooms::INVITE_HEADER;
 use super::{
     AccountRecoverLimiter, AccountRegisterLimiter, AdminLoginLimiter, AppState, AvatarRateLimiter,
-    ChatRateLimiter, InviteCache, InviteLimiter, RoomUnlockLimiter, router,
+    ChatRateLimiter, InviteCache, InviteLimiter, RoomInviteLimiter, RoomUnlockLimiter, router,
 };
 
 pub(super) const INVITE: &str = "s3cret-invite";
@@ -93,6 +93,7 @@ pub(super) fn state_with(
         unlock_limiter: Arc::new(RoomUnlockLimiter::default()),
         invite_limiter: Arc::new(InviteLimiter::default()),
         account_register_limiter: Arc::new(AccountRegisterLimiter::default()),
+        room_invite_limiter: Arc::new(RoomInviteLimiter::default()),
         account_recover_limiter: Arc::new(AccountRecoverLimiter::default()),
         admin_failure_delay,
     }

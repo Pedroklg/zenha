@@ -53,11 +53,20 @@ export function Dialog({
   );
 }
 
-export function CopyButton({ text, label }: { text: string; label: string }) {
+export function CopyButton({
+  text,
+  label,
+  disabled,
+}: {
+  text: string;
+  label: string;
+  disabled?: boolean;
+}) {
   const [result, setResult] = useState<"copied" | "failed">();
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);

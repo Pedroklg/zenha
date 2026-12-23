@@ -16,6 +16,7 @@ use crate::demo;
 use crate::platform::settings::Settings;
 use crate::platform::tray::NotificationAction;
 use crate::state::{Screen, UserAction};
+use crate::ui_model::UiCommand;
 
 fn demo_settings(display_name: &str) -> Settings {
     Settings {
@@ -838,6 +839,45 @@ fn demo_settings_shows_gamers_club_personal_url_and_copy_copies_it() {
         .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == &expected_url));
     assert!(copied);
     assert!(harness.state().state.personal_hook.copied);
+}
+
+#[test]
+fn demo_invite_link_is_copied_with_and_without_private_rooms() {
+    let mut harness = demo_harness(egui::Vec2::new(1280.0, 1500.0), demo::SELF_NAME);
+    harness.run_steps(2);
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .send_commands(vec![UiCommand::UnlockRoom {
+            room: "vip".to_owned(),
+            password: "demo".to_owned(),
+        }]);
+    harness
+        .state_mut()
+        .dispatch(&ctx, vec![UserAction::OpenSettings]);
+    harness.run_steps(3);
+    harness.get_by_label("Servidor").click();
+    harness.run_steps(2);
+
+    let copy = |harness: &mut Harness<'_, super::App>| {
+        harness.get_by_label("Copiar link de convite").click();
+        for _ in 0..5 {
+            harness.step();
+            for command in &harness.output().platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    return crate::invite::parse(text);
+                }
+            }
+        }
+        None
+    };
+    assert_eq!(copy(&mut harness).expect("plain link").rooms, None);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::CheckBox, "VIP")
+        .click();
+    harness.run_steps(2);
+    let rooms = copy(&mut harness).expect("link with the room").rooms;
+    assert_eq!(rooms.as_deref(), Some("vip"));
 }
 
 #[test]

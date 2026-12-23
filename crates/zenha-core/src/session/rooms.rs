@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use tokio::time::Sleep;
 use zenha_protocol::{
-    RoomSummary, UnlockRoomRequest, validate_client_id, validate_display_name, validate_room_name,
-    validate_room_password,
+    AcceptRoomInviteRequest, RoomInviteRequest, RoomSummary, UnlockRoomRequest, validate_client_id,
+    validate_display_name, validate_room_name, validate_room_password,
 };
 
 use crate::api::{AccountRecoveryReason, Event, RoomKey, SessionError};
@@ -86,6 +86,53 @@ impl Session {
             }
             Err(err) => self.emit(Event::CommandFailed(err)),
         }
+    }
+
+    pub(super) async fn create_room_invite(&mut self, rooms: Vec<String>) {
+        let Some(device_secret) = self.config.device_secret.clone() else {
+            self.emit(Event::RoomInviteFailed(SessionError::AccountRequired));
+            return;
+        };
+        let request = RoomInviteRequest {
+            device_secret,
+            rooms,
+        };
+        match self.tokens.create_room_invite(request).await {
+            Ok(created) => self.emit(Event::RoomInviteCreated {
+                code: RoomKey(created.code),
+            }),
+            Err(err) => self.fail_room_invite(err),
+        }
+    }
+
+    /// The client asks again on `AccountReady`. Registering here would give a new account to
+    /// someone who mistyped a recovery code.
+    pub(super) async fn accept_room_invite(&mut self, code: String) {
+        let Some(device_secret) = self.config.device_secret.clone() else {
+            self.emit(Event::RoomInviteFailed(SessionError::AccountRequired));
+            return;
+        };
+        let request = AcceptRoomInviteRequest {
+            invite_code: self.config.invite_code.clone(),
+            device_secret,
+            code,
+        };
+        match self.tokens.accept_room_invite(request).await {
+            Ok(_) => {
+                self.emit(Event::RoomInviteAccepted);
+                self.refresh_rooms_or_queue();
+            }
+            Err(err) => self.fail_room_invite(err),
+        }
+    }
+
+    fn fail_room_invite(&mut self, err: SessionError) {
+        if matches!(err, SessionError::DeviceSecretRejected) {
+            self.emit(Event::AccountRecoveryRequired {
+                reason: AccountRecoveryReason::DeviceSecretRejected,
+            });
+        }
+        self.emit(Event::RoomInviteFailed(err));
     }
 
     pub(super) async fn join(&mut self, room: String) {
@@ -193,14 +240,14 @@ mod tests {
     use tokio::sync::mpsc;
     use zenha_protocol::{ROOMS_CHANGED_TOPIC, RoomSummary};
 
-    use crate::api::{Command, Event, RoomKey, SessionError};
+    use crate::api::{AccountRecoveryReason, Command, Event, RoomKey, SessionError};
     use crate::backend::BackendEvent;
     use crate::handle::EventSink;
     use crate::net::backoff::ReconnectPolicy;
     use crate::testing::{BackendCall, FakeBackend, FakeTokenClient};
 
     use super::super::run;
-    use super::super::test_support::{config, harness, harness_with};
+    use super::super::test_support::{Harness, config, harness, harness_with};
     use super::{ROOMS_CHANGED_DEBOUNCE, room_key_for};
 
     #[tokio::test(start_paused = true)]
@@ -394,6 +441,92 @@ mod tests {
         let request = h.tokens.requests().last().cloned().unwrap();
         assert_eq!(request.room, "filha");
         assert_eq!(request.room_key.as_deref(), Some("chave-vip"));
+    }
+
+    fn linked_harness() -> Harness {
+        let mut config = config();
+        config.device_secret = Some("saved-secret".to_owned());
+        harness_with(config)
+    }
+
+    #[tokio::test]
+    async fn room_invite_is_created_and_opens_the_rooms_for_who_accepts_it() {
+        let mut h = linked_harness();
+        h.tokens.set_rooms(vec![RoomSummary {
+            name: "vip".to_owned(),
+            locked: true,
+            ..RoomSummary::default()
+        }]);
+
+        h.send(Command::CreateRoomInvite {
+            rooms: vec!["vip".to_owned()],
+        });
+        assert_eq!(
+            h.next().await,
+            Event::RoomInviteCreated {
+                code: RoomKey("vip".to_owned()),
+            }
+        );
+
+        h.send(Command::AcceptRoomInvite {
+            code: "vip".to_owned(),
+        });
+        assert_eq!(h.next().await, Event::RoomInviteAccepted);
+        let Event::RoomsUpdated(rooms) = h.next().await else {
+            panic!("rooms must be refreshed");
+        };
+        assert!(rooms[0].unlocked);
+        let calls = h.tokens.accept_room_invite_calls();
+        assert_eq!(calls[0].device_secret, "saved-secret");
+        assert_eq!(calls[0].invite_code, config().invite_code);
+
+        h.send(Command::AcceptRoomInvite {
+            code: "vencido".to_owned(),
+        });
+        assert_eq!(
+            h.next().await,
+            Event::RoomInviteFailed(SessionError::RoomInviteRejected)
+        );
+    }
+
+    #[tokio::test]
+    async fn room_invite_with_a_revoked_device_asks_for_recovery() {
+        let mut h = linked_harness();
+        h.tokens.set_reject_device_secret(true);
+        for command in [
+            Command::CreateRoomInvite {
+                rooms: vec!["vip".to_owned()],
+            },
+            Command::AcceptRoomInvite {
+                code: "vip".to_owned(),
+            },
+        ] {
+            h.send(command);
+            assert_eq!(
+                h.next().await,
+                Event::AccountRecoveryRequired {
+                    reason: AccountRecoveryReason::DeviceSecretRejected,
+                }
+            );
+            assert_eq!(
+                h.next().await,
+                Event::RoomInviteFailed(SessionError::DeviceSecretRejected)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn room_invite_never_creates_an_account() {
+        let mut h = harness_with(config());
+        h.tokens.enable_accounts();
+        h.send(Command::AcceptRoomInvite {
+            code: "vip".to_owned(),
+        });
+        assert_eq!(
+            h.next().await,
+            Event::RoomInviteFailed(SessionError::AccountRequired)
+        );
+        assert!(h.tokens.register_calls().is_empty());
     }
 
     #[tokio::test]

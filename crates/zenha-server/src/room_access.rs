@@ -2,6 +2,7 @@
 
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use zenha_protocol::MAX_ROOMS_COUNT;
 
 use crate::store::RoomRecord;
 
@@ -71,6 +72,35 @@ pub fn move_key_matches(
         )
 }
 
+/// One room of an invite: whoever has it becomes a member until `expires_ms` or a password change.
+/// Stateless, so a member removed from the room can use a link that is still valid.
+pub fn room_grant(secret: &str, room: &str, hash: &str, expires_ms: u64) -> String {
+    let message = format!("zenha.room_grant.v1\0{room}\0{hash}\0{expires_ms}");
+    let mac: String = hmac_sha256(secret.as_bytes(), message.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{room}.{expires_ms}.{mac}")
+}
+
+/// Rooms of `code` (grants joined by `,`) that are still valid.
+pub fn granted_rooms(secret: &str, rooms: &[RoomRecord], code: &str, now: u64) -> Vec<String> {
+    code.split(',')
+        .take(MAX_ROOMS_COUNT)
+        .filter_map(|grant| {
+            let (id, rest) = grant.split_once('.')?;
+            let expires = rest.split_once('.')?.0.parse::<u64>().ok()?;
+            let room = rooms.iter().find(|room| room.id == id)?;
+            let hash = room.password_hash.as_deref()?;
+            let valid: bool = room_grant(secret, id, hash, expires)
+                .as_bytes()
+                .ct_eq(grant.as_bytes())
+                .into();
+            (valid && now < expires).then(|| id.to_owned())
+        })
+        .collect()
+}
+
 /// Rooms whose password applies to `room`: itself and the parent room, when they have a password.
 pub fn lock_owners<'a>(rooms: &'a [RoomRecord], room: &'a RoomRecord) -> Vec<(&'a str, &'a str)> {
     let parent = room
@@ -126,6 +156,24 @@ mod tests {
             hex,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn room_grant_is_bound_to_room_password_and_time() {
+        let rooms = [
+            record("vip", None, Some("hash")),
+            record("time", None, Some("outro")),
+            record("aberta", None, None),
+        ];
+        let vip = room_grant("s", "vip", "hash", 1000);
+        let time = room_grant("s", "time", "antigo", 1000);
+        let open = room_grant("s", "aberta", "", 1000);
+        let code = format!("{vip},{time},{open},lixo,a.b,a.1.c");
+        assert_eq!(granted_rooms("s", &rooms, &code, 999), ["vip"]);
+        assert!(granted_rooms("s", &rooms, &code, 1000).is_empty());
+        assert!(granted_rooms("outra", &rooms, &code, 999).is_empty());
+        assert!(granted_rooms("s", &rooms, &vip.replace("1000", "9999"), 999).is_empty());
+        assert!(granted_rooms("s", &rooms, &vip.replace("vip", "time"), 999).is_empty());
     }
 
     #[test]

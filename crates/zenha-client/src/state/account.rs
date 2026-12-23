@@ -139,6 +139,8 @@ impl AppState {
             confirmed: false,
             rotated: false,
         });
+        let accept = self.accept_pending_room_invite();
+        self.pending_commands.extend(accept);
     }
 
     pub(super) fn manage_devices(

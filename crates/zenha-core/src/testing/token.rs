@@ -134,6 +134,7 @@ pub(super) struct TokenState {
     pub(super) rooms_admin_tokens: Vec<Option<String>>,
     pub(super) rooms_device_secrets: Vec<Option<String>>,
     pub(super) unlock_calls: Vec<(String, UnlockRoomRequest)>,
+    pub(super) accept_room_invite_calls: Vec<zenha_protocol::AcceptRoomInviteRequest>,
     pub(super) room_locks: HashMap<String, FakeRoomLock>,
     pub(super) chat_history_pages: HashMap<Option<String>, ChatHistoryResponse>,
     pub(super) save_calls: Vec<(String, String, SaveChatRequest)>,
@@ -200,6 +201,7 @@ impl FakeTokenClient {
                 rooms_admin_tokens: Vec::new(),
                 rooms_device_secrets: Vec::new(),
                 unlock_calls: Vec::new(),
+                accept_room_invite_calls: Vec::new(),
                 room_locks: HashMap::new(),
                 chat_history_pages: HashMap::new(),
                 save_calls: Vec::new(),
@@ -273,6 +275,10 @@ impl FakeTokenClient {
 
     pub fn unlock_calls(&self) -> Vec<(String, UnlockRoomRequest)> {
         lock(&self.state).unlock_calls.clone()
+    }
+
+    pub fn accept_room_invite_calls(&self) -> Vec<zenha_protocol::AcceptRoomInviteRequest> {
+        lock(&self.state).accept_room_invite_calls.clone()
     }
 
     pub fn push_admin_users_result(&self, result: Result<Vec<AdminUser>, SessionError>) {

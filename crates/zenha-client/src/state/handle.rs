@@ -56,8 +56,9 @@ impl AppState {
                     Vec::new()
                 }
             }
-            UserAction::CopyInviteLink => {
-                self.invite_copied = true;
+            UserAction::CopyInviteLink => self.copy_invite_link(),
+            UserAction::ToggleInviteRoom(room) => {
+                self.toggle_invite_room(room);
                 Vec::new()
             }
             UserAction::Leave => self.leave(),

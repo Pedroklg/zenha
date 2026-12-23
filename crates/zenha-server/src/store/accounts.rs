@@ -254,7 +254,7 @@ impl ChatStore {
         .await
     }
 
-    /// Persists room membership after an authenticated password unlock.
+    /// Persists room membership after a password unlock or a room invite.
     pub async fn record_room_member(
         &self,
         room_id: String,

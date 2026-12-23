@@ -439,6 +439,14 @@ pub enum Command {
     },
     /// Creates a single-use code that links a browser or another device to this account.
     CreateDeviceLink,
+    /// Creates a code that makes whoever joins with it a member of these private rooms.
+    CreateRoomInvite {
+        rooms: Vec<String>,
+    },
+    /// Becomes a member of the rooms in a code from `CreateRoomInvite`. Needs a linked device.
+    AcceptRoomInvite {
+        code: String,
+    },
     /// Generates a new recovery code for this account (invalidates the previous one).
     ManageDevices {
         cached: Option<RecoveryCode>,
@@ -526,6 +534,11 @@ impl fmt::Debug for Command {
                 .field("code", &"<redacted>")
                 .finish(),
             Self::CreateDeviceLink => f.write_str("CreateDeviceLink"),
+            Self::CreateRoomInvite { rooms } => f
+                .debug_struct("CreateRoomInvite")
+                .field("rooms", rooms)
+                .finish(),
+            Self::AcceptRoomInvite { .. } => f.write_str("AcceptRoomInvite"),
             Self::ManageDevices { .. } => f.write_str("ManageDevices"),
             Self::RotateRecoveryCode => f.write_str("RotateRecoveryCode"),
         }
@@ -648,6 +661,13 @@ pub enum Event {
         code: RecoveryCode,
         expires_at_unix_ms: u64,
     },
+    RoomInviteCreated {
+        code: RoomKey,
+    },
+    /// The account is now a member of the rooms in the invite.
+    RoomInviteAccepted,
+    /// Creating or accepting the rooms of an invite failed.
+    RoomInviteFailed(SessionError),
     /// Recovery code rotated on user request; shown once.
     DevicesUpdated {
         devices: Vec<zenha_protocol::LinkedDevice>,
@@ -765,6 +785,10 @@ pub enum SessionError {
     RoomPasswordRejected,
     #[error("too many room password attempts; try again later")]
     RoomUnlockRateLimited,
+    #[error("a room of the invite expired, changed its password or is not available")]
+    RoomInviteRejected,
+    #[error("the server does not support rooms in invites")]
+    RoomInviteUnsupported,
     #[error("room token rejected")]
     Unauthorized,
     #[error("too many chat messages; try again in a few seconds")]

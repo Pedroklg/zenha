@@ -27,6 +27,7 @@ pub enum UserAction {
     SetAvatar(PathBuf),
     RemoveAvatar,
     CopyInviteLink,
+    ToggleInviteRoom(String),
     ToggleMute,
     ToggleDeafen,
     Leave,

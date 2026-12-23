@@ -78,6 +78,37 @@ impl TokenClient for FakeTokenClient {
         })
     }
 
+    async fn create_room_invite(
+        &self,
+        request: zenha_protocol::RoomInviteRequest,
+    ) -> Result<zenha_protocol::RoomInviteResponse, SessionError> {
+        if lock(&self.state).reject_device_secret {
+            return Err(SessionError::DeviceSecretRejected);
+        }
+        Ok(zenha_protocol::RoomInviteResponse {
+            code: request.rooms.join(","),
+        })
+    }
+
+    async fn accept_room_invite(
+        &self,
+        request: zenha_protocol::AcceptRoomInviteRequest,
+    ) -> Result<zenha_protocol::AcceptRoomInviteResponse, SessionError> {
+        let mut state = lock(&self.state);
+        state.accept_room_invite_calls.push(request.clone());
+        if state.reject_device_secret {
+            return Err(SessionError::DeviceSecretRejected);
+        }
+        if request.code == "vencido" {
+            return Err(SessionError::RoomInviteRejected);
+        }
+        let granted: Vec<String> = request.code.split(',').map(str::to_owned).collect();
+        for room in &mut state.rooms {
+            room.unlocked |= granted.contains(&room.name);
+        }
+        Ok(zenha_protocol::AcceptRoomInviteResponse { rooms: granted })
+    }
+
     async fn rotate_recovery_code(
         &self,
         request: RotateRecoveryCodeRequest,

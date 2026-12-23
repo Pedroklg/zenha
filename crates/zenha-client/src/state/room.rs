@@ -563,6 +563,9 @@ pub(super) fn apply_room_event(
         | UiEvent::AdminChanged { .. }
         | UiEvent::AccountReady { .. }
         | UiEvent::DeviceLinkCreated { .. }
+        | UiEvent::RoomInviteCreated { .. }
+        | UiEvent::RoomInviteAccepted
+        | UiEvent::RoomInviteFailed { .. }
         | UiEvent::DevicesUpdated { .. }
         | UiEvent::RecoveryCodeRotated { .. }
         | UiEvent::AccountRecoveryRequired { .. }

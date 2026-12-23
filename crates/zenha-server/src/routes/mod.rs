@@ -8,6 +8,7 @@ mod hooks;
 mod livekit_webhook;
 mod rate_limit;
 mod reports;
+mod room_invites;
 mod rooms;
 #[cfg(test)]
 mod test_support;
@@ -43,7 +44,7 @@ pub use self::admin::DEFAULT_ADMIN_FAILURE_DELAY;
 use self::rate_limit::{ACCOUNT_REGISTER_RATE_LIMIT, AVATAR_RATE_LIMIT, INVITE_FAILURE_RATE_LIMIT};
 pub use self::rate_limit::{
     AccountRecoverLimiter, AccountRegisterLimiter, AdminLoginLimiter, AvatarRateLimiter,
-    ChatRateLimiter, InviteLimiter, RoomUnlockLimiter,
+    ChatRateLimiter, InviteLimiter, RoomInviteLimiter, RoomUnlockLimiter,
 };
 
 pub struct InviteCache {
@@ -121,6 +122,7 @@ pub struct AppState {
     pub unlock_limiter: Arc<RoomUnlockLimiter>,
     pub invite_limiter: Arc<InviteLimiter>,
     pub account_register_limiter: Arc<AccountRegisterLimiter>,
+    pub room_invite_limiter: Arc<RoomInviteLimiter>,
     pub account_recover_limiter: Arc<AccountRecoverLimiter>,
     pub admin_failure_delay: Duration,
 }
@@ -146,6 +148,11 @@ pub fn router(state: AppState) -> Router {
         .route("/personal-hook", post(hooks::issue_personal_hook))
         .route("/rooms", get(rooms::list_rooms))
         .route("/rooms/{room}/unlock", post(rooms::unlock_room))
+        .route("/room-invites", post(room_invites::create_room_invite))
+        .route(
+            "/room-invites/accept",
+            post(room_invites::accept_room_invite),
+        )
         .route(
             "/client-reports",
             post(reports::post_client_report)
@@ -311,6 +318,8 @@ enum ApiError {
     CannotDeleteLastRoom,
     #[error("image exceeds upload limit")]
     PayloadTooLarge,
+    #[error("invalid room invite")]
+    InvalidRoomInvite,
     #[error("rate limit exceeded")]
     RateLimited,
     #[error("{0}")]
@@ -347,7 +356,8 @@ impl IntoResponse for ApiError {
             | Self::ForbiddenRoom
             | Self::ForbiddenMessage
             | Self::RoomLocked
-            | Self::WrongRoomPassword => StatusCode::FORBIDDEN,
+            | Self::WrongRoomPassword
+            | Self::InvalidRoomInvite => StatusCode::FORBIDDEN,
             Self::AdminNotConfigured
             | Self::RoomNotFound
             | Self::UserNotFound
@@ -680,6 +690,10 @@ mod tests {
         assert_eq!(
             ApiError::InvalidRecoveryCode.to_string(),
             INVALID_RECOVERY_CODE_ERROR
+        );
+        assert_eq!(
+            ApiError::InvalidRoomInvite.to_string(),
+            zenha_protocol::INVALID_ROOM_INVITE_ERROR
         );
     }
 

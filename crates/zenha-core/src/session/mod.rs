@@ -187,6 +187,8 @@ impl Session {
             Command::Admin(action) => self.run_admin_action(action).await,
             Command::RecoverAccount { code } => self.recover_account(code).await,
             Command::CreateDeviceLink => self.create_device_link().await,
+            Command::CreateRoomInvite { rooms } => self.create_room_invite(rooms).await,
+            Command::AcceptRoomInvite { code } => self.accept_room_invite(code).await,
             Command::ManageDevices { cached, unlink } => self.manage_devices(cached, unlink).await,
             Command::RotateRecoveryCode => self.rotate_recovery_code().await,
         }

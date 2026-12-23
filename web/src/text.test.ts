@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { connectCommand, parseEntry, safeMime, segments, summary, validTime } from "./text.ts";
+import {
+  connectCommand,
+  invitableRooms,
+  inviteLink,
+  parseEntry,
+  safeMime,
+  segments,
+  summary,
+  validTime,
+} from "./text.ts";
 
 describe("segments", () => {
   test("links only https and steam, without trailing punctuation", () => {
@@ -77,4 +86,27 @@ test("received files never get an executable type", () => {
   expect(safeMime("a.PNG")).toBe("image/png");
   expect(safeMime("a.svg")).toBe("application/octet-stream");
   expect(safeMime("a.html")).toBe("application/octet-stream");
+});
+
+test("rooms go in the invite link and come back", () => {
+  const link = inviteLink("https://a.com", "a b", "geral.17.ab,jogos.17.cd");
+  expect(link).toBe("https://a.com/#senha=a%20b&salas=geral.17.ab%2Cjogos.17.cd");
+  expect(parseEntry(link)).toEqual({ invite: "a b", rooms: "geral.17.ab,jogos.17.cd" });
+  expect(parseEntry(inviteLink("https://a.com", "x")).rooms).toBeUndefined();
+});
+
+test("only private rooms the user is in can be added, without the ones a parent opens", () => {
+  const room = (name: string, unlocked?: boolean, parent?: string) => ({
+    name,
+    parent,
+    locked: unlocked !== undefined,
+    unlocked,
+    participants: [],
+    participant_count: 0,
+  });
+  const rooms = [room("geral"), room("vip", true), room("filha", true, "vip"), room("x", false)];
+  expect(invitableRooms([...rooms, room("solta", true, "geral")]).map(({ name }) => name)).toEqual([
+    "vip",
+    "solta",
+  ]);
 });

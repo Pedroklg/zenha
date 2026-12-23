@@ -9,6 +9,7 @@ mod handle;
 mod onboarding;
 mod personal_hook;
 mod room;
+mod room_invite;
 mod room_lock;
 mod share;
 #[cfg(test)]
@@ -38,6 +39,8 @@ pub use chat::{ChatEntry, ChatState, ImageViewer, PendingPastedImage};
 pub use onboarding::{CredentialOp, LoginErrors, LoginForm, OnboardingState, display_name_error};
 pub use personal_hook::{PersonalHookFetch, PersonalHookPhase, PersonalHookState};
 pub use room::{ConnectionStatus, RoomState, room_display_title};
+use room_invite::PendingRoomInvite;
+pub use room_invite::{InviteRooms, invitable_rooms};
 pub use room_lock::{RoomPasswordDialog, SecretText, sidebar_order};
 pub use share::{LocalShare, SharePicker, ShareState, WatchState, aspect_fit};
 pub use update::{UpdateBanner, UpdateEffect, UpdatePhase};
@@ -118,6 +121,9 @@ pub struct AppState {
     pub lobby_notice: Option<String>,
     pub muted_on_join: bool,
     pub invite_copied: bool,
+    pub invite_rooms: InviteRooms,
+    pending_room_invite: Option<PendingRoomInvite>,
+    pending_copy: Option<String>,
     pub rooms: Vec<RoomSummary>,
     pub audio: AudioState,
     pub settings_tab: SettingsTab,
@@ -195,6 +201,9 @@ impl AppState {
             lobby_notice: None,
             muted_on_join: settings.muted_on_join,
             invite_copied: false,
+            invite_rooms: InviteRooms::default(),
+            pending_room_invite: None,
+            pending_copy: None,
             rooms: Vec::new(),
             audio,
             settings_tab: SettingsTab::default(),
@@ -268,6 +277,10 @@ impl AppState {
 
     pub fn take_credential_ops(&mut self) -> Vec<CredentialOp> {
         std::mem::take(&mut self.pending_credential_ops)
+    }
+
+    pub fn take_pending_copy(&mut self) -> Option<String> {
+        self.pending_copy.take()
     }
 
     pub fn take_pending_commands(&mut self) -> Vec<UiCommand> {

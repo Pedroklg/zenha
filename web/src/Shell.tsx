@@ -492,7 +492,8 @@ function Rejected({ session, onForget }: { session: Session; onForget: () => voi
           event.preventDefault();
           const typed = String(new FormData(event.currentTarget).get("invite")).trim();
           session.setNotice(undefined);
-          session.setInvite(parseEntry(typed).invite ?? typed);
+          const { invite, rooms } = parseEntry(typed);
+          session.setInvite(invite ?? typed, rooms);
         }}
       >
         <h1>O convite mudou</h1>

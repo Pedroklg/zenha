@@ -57,6 +57,17 @@ impl DemoSession {
         self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
     }
 
+    pub(super) fn accept_room_invite(&mut self, code: &str) {
+        let rooms = code
+            .split(',')
+            .filter(|id| !self.lock_owners(id).is_empty());
+        let granted: Vec<String> = rooms.map(str::to_owned).collect();
+        self.unlocked.extend(granted);
+        self.schedule(Duration::ZERO, UiEvent::RoomInviteAccepted);
+        let rooms = self.rooms();
+        self.schedule(Duration::ZERO, UiEvent::RoomsUpdated(rooms));
+    }
+
     pub(super) fn join(&mut self, room: String) {
         self.reset_share();
         self.scheduled.clear();

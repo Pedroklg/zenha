@@ -60,6 +60,23 @@ pub(super) fn unlock_status_error(status: StatusCode, body_error: Option<&str>) 
     }
 }
 
+pub(super) fn room_invite_error(status: StatusCode, body_error: Option<&str>) -> SessionError {
+    match status {
+        StatusCode::UNAUTHORIZED if body_error == Some(INVALID_DEVICE_SECRET_ERROR) => {
+            SessionError::DeviceSecretRejected
+        }
+        StatusCode::NOT_FOUND if body_error == Some("room not found") => {
+            SessionError::RoomInviteRejected
+        }
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+            SessionError::RoomInviteUnsupported
+        }
+        StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST => SessionError::RoomInviteRejected,
+        StatusCode::TOO_MANY_REQUESTS => SessionError::AccountRateLimited,
+        other => status_error(other),
+    }
+}
+
 pub(super) fn register_account_error(status: StatusCode, body_error: Option<&str>) -> SessionError {
     match status {
         StatusCode::CONFLICT if body_error == Some(ACCOUNT_ALREADY_CLAIMED_ERROR) => {

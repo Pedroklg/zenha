@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Account } from "./api.ts";
 import { Entry } from "./Entry.tsx";
 import { Session } from "./session.ts";
@@ -33,7 +33,15 @@ export function App() {
     setLinking(false);
   };
 
-  const enter = (account: Account, code?: string) => {
+  useEffect(() => {
+    const { rooms } = entryLink;
+    if (!session || linking || !rooms) return;
+    delete entryLink.rooms;
+    void session.acceptRooms(rooms);
+  }, [session, linking]);
+
+  const enter = (account: Account, code?: string, rooms?: string) => {
+    entryLink.rooms = rooms ?? entryLink.rooms;
     forgetAccount();
     saveAccount(account);
     dropLink();
@@ -56,6 +64,7 @@ export function App() {
       <Shell
         session={session}
         onForget={() => {
+          entryLink.rooms = session.pendingRooms;
           void session.signOut();
           forgetAccount();
           setSession(undefined);

@@ -10,7 +10,7 @@ export default defineConfig({
   server: {
     fs: { allow: [".", "../crates/zenha-core/third_party/dpdfnet"] },
     proxy: Object.fromEntries(
-      ["/account", "/token", "/rooms", "/avatar", "/personal-hook"].map((path) => [path, server]),
+      ["/account", "/token", "/room", "/avatar", "/personal-hook"].map((path) => [path, server]),
     ),
   },
 });
