@@ -2,7 +2,7 @@
 
 use crate::platform::hotkeys::HotkeyAction;
 use crate::state::audio::update_participant_volume;
-use crate::state::{AdminTab, AppState};
+use crate::state::{AdminTab, AppState, SettingsTab};
 use crate::ui_model::UiCommand;
 
 impl AppState {
@@ -21,7 +21,16 @@ impl AppState {
         if self.admin.tab == AdminTab::People {
             commands.extend(self.request_admin_users(false));
         }
+        commands.extend(self.list_devices());
         commands
+    }
+
+    pub(super) fn list_devices(&mut self) -> Vec<UiCommand> {
+        if self.settings_tab == SettingsTab::Devices {
+            self.manage_devices(false, None)
+        } else {
+            Vec::new()
+        }
     }
 
     pub(super) fn close_settings(&mut self) -> Vec<UiCommand> {

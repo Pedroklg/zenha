@@ -412,6 +412,10 @@ function Profile({
       <Failure>{error}</Failure>
 
       <h3>Aparelhos</h3>
+      <p>
+        Para vincular outro, abra o app do PC em Configurações, Dispositivos e clique em “Gerar
+        link”.
+      </p>
       {!devices && !error && <p>Carregando…</p>}
       <ul className="rows">
         {devices?.map((device) => (

@@ -106,7 +106,7 @@ impl AppState {
                 self.settings_tab = tab;
                 self.hotkeys.capturing = None;
                 self.hotkeys.capture_error = None;
-                Vec::new()
+                self.list_devices()
             }
             UserAction::ConfirmSettingsAction => match self.settings_confirm.take() {
                 Some(SettingsConfirm::ChangeServer) => self.change_server(),

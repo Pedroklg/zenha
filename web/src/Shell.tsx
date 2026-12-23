@@ -280,7 +280,7 @@ function Person({ session, person }: { session: Session; person: Participant }) 
       <VoiceState muted={!person.isMicrophoneEnabled} deafened={session.isDeafened(person)} />
     </>
   );
-  const className = `person${person.isSpeaking ? " speaking" : ""}`;
+  const className = `person${session.isSpeaking(person) ? " speaking" : ""}`;
   if (person.isLocal) return <li className={className}>{row}</li>;
   const volume = session.volume(person.identity);
   return (

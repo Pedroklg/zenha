@@ -423,6 +423,9 @@ fn settings_window_opens_without_overlapping_widgets_at_1280x720() {
         "avatar row layout invalid: {foto_label:?}, {choose_photo:?}, {remove_photo:?}"
     );
 
+    click_tab(&mut harness, "Dispositivos");
+    check_labels(&harness, &["Usar no navegador ou no celular"]);
+
     click_tab(&mut harness, "Geral");
     check_labels(
         &harness,

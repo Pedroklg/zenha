@@ -15,6 +15,7 @@ use crate::theme;
 
 mod admin;
 mod audio;
+mod devices;
 mod gamers_club;
 mod hotkeys;
 mod mic;
@@ -26,6 +27,7 @@ mod webhooks;
 
 use admin::admin_section;
 use audio::audio_tab;
+use devices::devices_tab;
 use gamers_club::gamers_club_section;
 use hotkeys::hotkeys_section;
 use profile::profile_tab;
@@ -296,6 +298,7 @@ fn tab_content(
             hotkeys_section(ui, view.audio.voice_mode, view.hotkeys, actions);
         }
         SettingsTab::Profile => profile_tab(ui, view, actions),
+        SettingsTab::Devices => devices_tab(ui, view, actions),
         SettingsTab::General => general_tab(ui, view, actions),
         SettingsTab::Integrations => {
             gamers_club_section(ui, view.can_admin, view.personal_hook, actions);
