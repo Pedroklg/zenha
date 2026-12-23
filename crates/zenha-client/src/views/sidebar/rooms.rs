@@ -59,7 +59,7 @@ pub(super) struct RoomsListView<'a> {
     pub(super) stream_volume: u8,
     pub(super) participant_volumes: &'a BTreeMap<String, u16>,
     pub(super) rooms: &'a [RoomSummary],
-    pub(super) collapsed_rooms: &'a BTreeSet<String>,
+    pub(super) expanded_rooms: &'a BTreeSet<String>,
     pub(super) rooms_error: Option<&'a str>,
     pub(super) moderation: &'a AdminState,
 }
@@ -111,7 +111,7 @@ pub(super) fn rooms_list(
                 let collapsed = children
                     .peek()
                     .is_some()
-                    .then(|| view.collapsed_rooms.contains(&summary.name));
+                    .then(|| !view.expanded_rooms.contains(&summary.name));
                 if collapsed == Some(true) {
                     hidden_count += children
                         .filter(|r| view.current_room != Some(r.name.as_str()))
@@ -128,7 +128,7 @@ pub(super) fn rooms_list(
                     collapsed,
                 );
                 if toggled {
-                    actions.push(UserAction::ToggleRoomCollapsed(summary.name.clone()));
+                    actions.push(UserAction::ToggleRoomExpanded(summary.name.clone()));
                 }
                 if row_resp.clicked() && !is_current {
                     let action = if view.current_room.is_some() {
@@ -198,7 +198,7 @@ pub(super) fn rooms_list(
 fn is_folded(view: &RoomsListView<'_>, room: &RoomSummary) -> bool {
     room.parent
         .as_ref()
-        .is_some_and(|parent| view.collapsed_rooms.contains(parent))
+        .is_some_and(|parent| !view.expanded_rooms.contains(parent))
 }
 
 /// `collapsed` is `None` for a room without child rooms. Returns the row and whether the
@@ -785,7 +785,7 @@ mod tests {
                             stream_volume: 100,
                             participant_volumes: &state.volumes,
                             rooms: &state.rooms,
-                            collapsed_rooms: &BTreeSet::new(),
+                            expanded_rooms: &BTreeSet::new(),
                             rooms_error: None,
                             moderation: &state.moderation,
                         },
@@ -931,7 +931,7 @@ mod tests {
             .with_size(Vec2::new(256.0, 400.0))
             .with_context_setup(theme::install)
             .build_ui_state(
-                |ui, (collapsed, actions): &mut (BTreeSet<String>, Vec<UserAction>)| {
+                |ui, (expanded, actions): &mut (BTreeSet<String>, Vec<UserAction>)| {
                     rooms_list(
                         ui,
                         RoomsListView {
@@ -942,14 +942,14 @@ mod tests {
                             stream_volume: 100,
                             participant_volumes: &BTreeMap::new(),
                             rooms: &rooms,
-                            collapsed_rooms: collapsed,
+                            expanded_rooms: expanded,
                             rooms_error: None,
                             moderation: &AdminState::default(),
                         },
                         actions,
                     );
                 },
-                (BTreeSet::new(), Vec::new()),
+                (BTreeSet::from(["Mix".to_owned()]), Vec::new()),
             );
         harness.run_steps(2);
         assert!(harness.query_by_label("Entrar em Time 2").is_some());
@@ -959,10 +959,10 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(
             harness.state().1,
-            [UserAction::ToggleRoomCollapsed("Mix".to_owned())]
+            [UserAction::ToggleRoomExpanded("Mix".to_owned())]
         );
 
-        harness.state_mut().0.insert("Mix".to_owned());
+        harness.state_mut().0.clear();
         harness.run_steps(2);
         assert!(harness.query_by_label("Entrar em Time 2").is_none());
         assert!(harness.query_by_label("Sala atual: Time 1").is_some());
@@ -1017,7 +1017,7 @@ mod tests {
                             stream_volume: 100,
                             participant_volumes: &state.volumes,
                             rooms: &state.rooms,
-                            collapsed_rooms: &BTreeSet::new(),
+                            expanded_rooms: &BTreeSet::new(),
                             rooms_error: None,
                             moderation: &state.moderation,
                         },

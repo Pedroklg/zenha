@@ -197,8 +197,8 @@ pub struct Settings {
     pub room_keys: RoomKeys,
     /// Whether the in-room chat side panel starts open.
     pub chat_open: bool,
-    /// Rooms whose child rooms are hidden in the sidebar.
-    pub collapsed_rooms: BTreeSet<String>,
+    /// Rooms whose child rooms are shown in the sidebar; the others start collapsed.
+    pub expanded_rooms: BTreeSet<String>,
     /// Last quality preset picked in the screen-share picker.
     pub share_preset: SharePresetView,
     /// Last position and size of the main window.
@@ -295,7 +295,7 @@ impl Default for Settings {
             avatar_version: None,
             room_keys: RoomKeys::default(),
             chat_open: true,
-            collapsed_rooms: BTreeSet::new(),
+            expanded_rooms: BTreeSet::new(),
             share_preset: SharePresetView::default(),
             window: None,
         }
@@ -518,7 +518,7 @@ mod tests {
             avatar_version: Some("0123456789abcdef".to_owned()),
             room_keys: RoomKeys::default(),
             chat_open: false,
-            collapsed_rooms: BTreeSet::from(["vip".to_owned()]),
+            expanded_rooms: BTreeSet::from(["vip".to_owned()]),
             share_preset: SharePresetView::P720F30,
             window: Some(WindowGeometry {
                 x: 120,

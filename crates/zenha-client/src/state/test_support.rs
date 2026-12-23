@@ -46,7 +46,7 @@ pub(super) fn valid_settings() -> Settings {
         avatar_version: None,
         room_keys: Default::default(),
         chat_open: true,
-        collapsed_rooms: Default::default(),
+        expanded_rooms: Default::default(),
         share_preset: SharePresetView::default(),
         window: None,
     }
