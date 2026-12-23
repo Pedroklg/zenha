@@ -2,6 +2,8 @@
 
 Valem para todas as crates do workspace (`crates/*` e `xtask`).
 
+A skill `rust-best-practices` serve de apoio para dúvidas de Rust em geral (clone, erros, testes, dispatch). Quando ela e estes arquivos divergirem, valem estes arquivos: o projeto não usa `missing_docs`, doc tests nem `insta`.
+
 ## GER-01: Sem `unwrap`, `expect`, `panic!`, `todo!` ou `dbg!` fora de testes
 
 - Código de produção propaga erros com `?`, trata com `if let` / `let ... else` ou faz fallback seguro com `unwrap_or` / `unwrap_or_else`.
@@ -18,7 +20,7 @@ Valem para todas as crates do workspace (`crates/*` e `xtask`).
 
 - O workspace define `unsafe_code = "deny"` em `[workspace.lints.rust]`.
 - Nenhuma crate fora de `crates/zenha-core` pode conter blocos, funções, traits ou impls `unsafe`.
-- Dentro de `zenha-core`, toda ocorrência exige `#[expect(unsafe_code, reason = "...")]` (nunca `#[allow(unsafe_code)]`) junto de um comentário `// SAFETY:` logo acima do bloco, explicando a invariante garantida (veja `CORE-03` e `crates/zenha-core/src/audio/share_audio.rs`).
+- Dentro de `zenha-core`, toda ocorrência exige `#[expect(unsafe_code, reason = "...")]` (nunca `#[allow(unsafe_code)]`) junto de um comentário `// SAFETY:` logo acima do bloco, explicando a invariante garantida (veja `CORE-03`).
 
 ## GER-04: Idioma de código, logs, docs e interface
 
@@ -35,13 +37,14 @@ Valem para todas as crates do workspace (`crates/*` e `xtask`).
 
 ## GER-06: Segredos nunca em logs, erros ou `Debug` derivado
 
-- Tipos que guardam senhas, códigos de convite, tokens JWT ou chaves da API do LiveKit nunca usam `#[derive(Debug)]`: implementam `fmt::Debug` manualmente omitindo os campos sensíveis (`"<redacted>"` ou `finish_non_exhaustive()`), como em `SessionConfig` (`crates/zenha-core/src/api.rs`) e `Config` (`crates/zenha-server/src/config.rs`).
-- Nenhum `tracing::*!` ou erro HTTP/UI pode interpolar `invite_code`, `livekit_api_secret`, `token` ou `password`.
+- São segredos: senha, código de convite, segredo do dispositivo, código de recuperação ou de vínculo, chave de sala, JWT, URL de webhook e chave da API do LiveKit.
+- Struct ou enum com segredo não deriva `Debug`: implementa `fmt::Debug` à mão omitindo o campo, ou guarda o valor num tipo que já se omite (`SecretText`, `DeviceSecret`, `RecoveryCode`, `RoomKey`).
+- Nenhum log, erro HTTP ou texto de tela interpola um segredo. O log de diagnóstico enviado pelo cliente segue a mesma regra.
 
 ## GER-07: Dependências centralizadas em `[workspace.dependencies]`
 
 - Toda dependência externa fica declarada em `[workspace.dependencies]` no `Cargo.toml` da raiz (preferencialmente com `default-features = false`) e é referenciada nas crates com `<dep>.workspace = true`.
-- `livekit`, `livekit-api`, `argon2`, `global-hotkey`, `keyring`, `tray-icon`, `wasapi` e `winresource` mantêm versão exata (`=x.y.z`); `libwebrtc` fica fixada no `[patch.crates-io]`.
+- O que quebra em versão menor fica com versão exata (`=x.y.z`), sempre incluindo `livekit`. O fork de `livekit`, `libwebrtc` e `webrtc-sys` fica fixado por `rev` no `[patch.crates-io]`, com os três no mesmo commit.
 - Nenhuma crate declara `version = "..."` inline no próprio `Cargo.toml`.
 
 ## GER-08: Supressão de lint só com `#[expect(..., reason = "...")]`
@@ -62,7 +65,7 @@ Valem para todas as crates do workspace (`crates/*` e `xtask`).
 
 ## GER-11: Constantes nomeadas para limites, tempos e tamanhos
 
-- Timeouts, taxas de amostragem (`48_000`), tamanhos de quadro (`480`), limites de backlog, intervalos de repaint e portas padrão ficam em `const` em `SCREAMING_SNAKE_CASE` no topo do módulo (ou em `zenha-protocol` quando compartilhados).
+- Timeouts, taxas de amostragem, tamanhos de quadro, limites de fila, intervalos de repaint e portas padrão ficam em `const` no topo do módulo (ou em `zenha-protocol` quando compartilhados).
 
 ## GER-12: Tamanho e clareza de funções e módulos
 

@@ -11,6 +11,20 @@ use std::time::Instant;
 const CORE_DIR: &str = "crates/zenha-core/";
 const PROTOCOL_DIR: &str = "crates/zenha-protocol/";
 const SERVER_DIR: &str = "crates/zenha-server/src/";
+const WEB_DIR: &str = "web/src/";
+const WEB_STORE: &str = "web/src/store.ts";
+const WEB_UNSAFE_SINKS: &[&str] = &[
+    "dangerouslySetInnerHTML",
+    "innerHTML",
+    "outerHTML",
+    "insertAdjacentHTML",
+    "document.write",
+    "eval(",
+    "new Function(",
+];
+const WEB_STORAGE: &[&str] = &["localStorage", "sessionStorage", "indexedDB"];
+/// The project's own image follows its release tag, so only third-party images are pinned.
+const OWN_IMAGE: &str = "zenha-token-server:latest";
 const CORE_API: &str = "crates/zenha-core/src/api.rs";
 const SDK_CRATES: &[&str] = &["livekit", "libwebrtc"];
 const EXACT_PINS: &[&str] = &["livekit", "libwebrtc"];
@@ -34,7 +48,14 @@ const SECRET_FIELDS: &[&str] = &[
     "invite_code",
     "password",
     "token",
+    "device_secret",
+    "recovery_code",
+    "room_key",
 ];
+/// Types whose own `Debug` hides the value.
+const REDACTED_TYPES: &[&str] = &["SecretText", "DeviceSecret", "RecoveryCode", "RoomKey"];
+/// Test doubles and bots only hold values made up by the tests.
+const FAKE_SECRET_DIRS: &[&str] = &["crates/zenha-core/src/testing/", "crates/zenha-e2e/"];
 const SQL_MARKERS: &[&str] = &[
     "SELECT",
     "INSERT",
@@ -46,10 +67,7 @@ const SQL_MARKERS: &[&str] = &[
 ];
 const TRACING_MACROS: &[&str] = &["trace!(", "debug!(", "info!(", "warn!(", "error!("];
 const CORE_12_BINDINGS: &[&str] = &[
-    "crates/zenha-core/src/backend/",
     "crates/zenha-core/src/session/",
-    "crates/zenha-core/src/testing/",
-    "crates/zenha-core/src/livekit_backend/",
     "crates/zenha-client/src/",
     "crates/zenha-e2e/src/protocol/",
 ];
@@ -197,7 +215,8 @@ fn is_checked_file(path: &str) -> bool {
             || path.ends_with(".yaml")
             || path.ends_with(".sh")
             || path.ends_with("Dockerfile"));
-    code || deploy || path == "Cargo.toml"
+    let web = path.starts_with(WEB_DIR) && (path.ends_with(".ts") || path.ends_with(".tsx"));
+    code || deploy || web || path == "Cargo.toml"
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -225,6 +244,7 @@ fn boundary_findings(ws: &Workspace) -> Vec<Finding> {
         protocol_purity(src, &mut out);
         workspace_deps(src, &mut out);
         unsafe_outside_core(src, &mut out);
+        web_unsafe(src, &mut out);
     }
     for path in &ws.forbidden {
         out.push(Finding::new(
@@ -415,43 +435,80 @@ fn unsafe_outside_core(src: &Source, out: &mut Vec<Finding>) {
     }
 }
 
+fn web_unsafe(src: &Source, out: &mut Vec<Finding>) {
+    if !src.path.starts_with(WEB_DIR) {
+        return;
+    }
+    for (line, text) in code_lines(&src.text) {
+        if let Some(sink) = WEB_UNSAFE_SINKS
+            .iter()
+            .find(|sink| macro_args_start(text, sink).is_some())
+        {
+            out.push(Finding::new(
+                &src.path,
+                line,
+                "WEB-01",
+                format!(
+                    "`{sink}` aceita HTML ou código vindo de fora; monte a tela com elementos React"
+                ),
+            ));
+        }
+        if src.path != WEB_STORE
+            && let Some(storage) = WEB_STORAGE.iter().find(|name| text.contains(**name))
+        {
+            out.push(Finding::new(
+                &src.path,
+                line,
+                "WEB-02",
+                format!(
+                    "`{storage}` fora de `store.ts`; guarde e apague dados do navegador só por lá"
+                ),
+            ));
+        }
+    }
+}
+
+/// Name of the first secret field declared in the line, unless its type redacts itself.
+fn secret_field(line: &str) -> Option<&str> {
+    line.split(['{', ',', '}'])
+        .filter_map(|part| part.split_once(':'))
+        .find_map(|(name, kind)| {
+            let name = name.split_whitespace().next_back()?;
+            let redacted = REDACTED_TYPES.iter().any(|ty| kind.contains(ty));
+            (SECRET_FIELDS.contains(&name) && !redacted).then_some(name)
+        })
+}
+
 fn debug_secrets(src: &Source, out: &mut Vec<Finding>) {
-    if !src.path.ends_with(".rs") {
+    if !src.path.ends_with(".rs") || FAKE_SECRET_DIRS.iter().any(|dir| src.path.starts_with(dir)) {
         return;
     }
     let mut derive_line = None;
-    let mut in_struct = false;
-    for (line, text) in code_lines(&src.text) {
-        let text = text.trim();
-        if in_struct {
-            if text.starts_with('}') {
-                in_struct = false;
+    let mut item_indent = None;
+    for (line, raw) in code_lines(&src.text) {
+        let text = raw.trim();
+        let indent = raw.len() - raw.trim_start().len();
+        if let Some(end) = item_indent {
+            if text.starts_with('}') && indent <= end {
+                item_indent = None;
                 derive_line = None;
                 continue;
             }
-            let field = text
-                .trim_start_matches("pub(crate) ")
-                .trim_start_matches("pub ")
-                .split(':')
-                .next()
-                .unwrap_or_default()
-                .trim();
-            if SECRET_FIELDS.contains(&field)
-                && !text.contains("SecretText")
+            if let Some(field) = secret_field(text)
                 && let Some(at) = derive_line
             {
                 out.push(Finding::new(
                     &src.path,
                     at,
                     "GER-06",
-                    format!("`#[derive(Debug)]` em struct com o campo secreto `{field}`; tire `Debug` do derive e implemente `fmt::Debug` à mão omitindo o campo"),
+                    format!("`#[derive(Debug)]` em tipo com o campo secreto `{field}`; tire `Debug` do derive e implemente `fmt::Debug` à mão omitindo o campo"),
                 ));
             }
         } else if text.starts_with("#[derive(") && text.contains("Debug") {
             derive_line = Some(line);
-        } else if derive_line.is_some() && text.contains("struct ") {
-            in_struct = text.ends_with('{');
-            if !in_struct {
+        } else if derive_line.is_some() && (text.contains("struct ") || text.contains("enum ")) {
+            item_indent = text.ends_with('{').then_some(indent);
+            if item_indent.is_none() {
                 derive_line = None;
             }
         } else if !text.starts_with("#[") {
@@ -481,7 +538,7 @@ fn latest_tag(src: &Source, out: &mut Vec<Finding>) {
         return;
     }
     for (idx, text) in src.text.lines().enumerate() {
-        if text.contains(":latest") {
+        if text.contains(":latest") && !text.contains(OWN_IMAGE) {
             out.push(Finding::new(
                 &src.path,
                 idx + 1,
@@ -509,7 +566,7 @@ fn tracing_case(src: &Source, out: &mut Vec<Finding>) {
             .collect::<Vec<_>>()
             .join(" ");
         let call = call.split(");").next().unwrap_or_default();
-        if tracing_message(call).is_some_and(|msg| msg.starts_with(char::is_uppercase)) {
+        if tracing_message(call).is_some_and(starts_capitalized) {
             out.push(Finding::new(
                 &src.path,
                 line,
@@ -530,12 +587,20 @@ fn macro_args_start(text: &str, name: &str) -> Option<usize> {
     })
 }
 
-/// First string literal that is not a field value (`campo = "..."`).
+/// A capitalized plain word; names such as `DPDFNet` or `D3D11` keep their own case.
+fn starts_capitalized(message: &str) -> bool {
+    let word = message.split([' ', '"']).next().unwrap_or_default();
+    let mut chars = word.chars();
+    chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase)
+}
+
+/// First string literal that is not a field value (`field = "..."` or `field = env!("...")`).
 fn tracing_message(call: &str) -> Option<&str> {
     let mut rest = call;
     loop {
         let quote = rest.find('"')?;
-        let is_field = rest[..quote].trim_end().ends_with('=');
+        let before = rest[..quote].trim_end();
+        let is_field = before.ends_with('=') || before.ends_with("env!(");
         let body = &rest[quote + 1..];
         if !is_field {
             return Some(body);
@@ -742,6 +807,20 @@ mod tests {
             rules(debug_secrets, "crates/zenha-server/src/config.rs", code),
             [1, 10, 14, 18]
         );
+        let enums = "#[derive(Debug)]\npub enum Event {\n    Left,\n    Ready {\n        user_id: String,\n    },\n    Linked {\n        device_secret: String,\n    },\n}\n#[derive(Debug)]\nenum Op {\n    Save { recovery_code: RecoveryCode, name: String },\n    Set { name: String, password: String },\n}\n#[derive(Debug)]\nenum Plain {\n    A,\n}\nstruct Bare {\n    password: String,\n}\n";
+        assert_eq!(
+            rules(debug_secrets, "crates/zenha-core/src/api.rs", enums),
+            [1, 11]
+        );
+        assert!(rules(debug_secrets, "crates/zenha-e2e/src/cli.rs", enums).is_empty());
+    }
+
+    #[test]
+    fn web_flags_html_sinks_and_storage_outside_the_store() {
+        let code = "// localStorage\nel.innerHTML = post.text;\nlocalStorage.clear();\nconst value = retrieval(1);\n";
+        assert_eq!(rules(web_unsafe, "web/src/Chat.tsx", code), [2, 3]);
+        assert_eq!(rules(web_unsafe, WEB_STORE, code), [2]);
+        assert!(rules(web_unsafe, "crates/a/src/a.rs", code).is_empty());
     }
 
     #[test]
@@ -753,13 +832,15 @@ mod tests {
         );
         let compose = "image: caddy:2.11.9-alpine\nimage: livekit/livekit-server:latest\n";
         assert_eq!(rules(latest_tag, "deploy/docker-compose.yml", compose), [2]);
+        let own = "DEFAULT_ZENHA_IMAGE=\"ghcr.io/pedroklg/zenha-token-server:latest\"\n";
+        assert!(rules(latest_tag, "deploy/setup-server.sh", own).is_empty());
         let test = "#[test]\n#[ignore]\nfn a() {}\n#[ignore = \"needs hardware\"]\nfn b() {}\n";
         assert_eq!(rules(bare_ignore, "crates/zenha-e2e/src/a.rs", test), [2]);
     }
 
     #[test]
     fn tracing_case_skips_field_values() {
-        let code = "tracing::warn!(\n    var = \"ROOMS_X\",\n    \"using plaintext\"\n);\ninfo!(\"Connected\");\neprintln!(\"Usage\");\n";
+        let code = "tracing::warn!(\n    var = \"ROOMS_X\",\n    \"using plaintext\"\n);\ninfo!(\"Connected\");\neprintln!(\"Usage\");\nwarn!(%err, \"DPDFNet failed\");\ninfo!(version = env!(\"CARGO_PKG_VERSION\"), \"started\");\n";
         assert_eq!(rules(tracing_case, "crates/a/src/a.rs", code), [5]);
     }
 

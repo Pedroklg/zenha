@@ -2,62 +2,86 @@
 
 Checklist para revisar uma branch, commit ou worktree de agente contra os padrões de `docs/standards/`. Formato dos achados e severidades em [README.md](README.md).
 
+## Quando revisar
+
+Antes do merge na `main`, rode `/zenha-review` se a branch for grande (mais de uns 10 arquivos de código) ou mexer em conta, permissão, servidor, protocolo, banco, instalação, `unsafe`, áudio ou vídeo. Mudança pequena fora disso passa só com `cargo ci`. Bloqueante impede o merge.
+
 ## Antes de começar
 
 1. Rode as verificações automáticas em modo somente leitura (sem `--fix` e sem reescrever arquivos):
-   - `cargo review` (`cargo xtask review-checks`)
+   - `cargo review <base>` (`cargo xtask review-checks`)
    - `cargo clippy --workspace --all-targets -- -D warnings`
-2. Leia o escopo da mudança (objetivo do commit/PR ou `AGY_BRIEF.md` quando for worktree de agente).
-3. Inspecione o diff separado por crate/área (`zenha-core`, `zenha-client`, `zenha-protocol`, `zenha-server`, `zenha-e2e`, `deploy/`/`.github/`/`xtask`).
+   - `bun run check` em `web/`, se o diff tocar `web/`, `zenha-protocol` ou `zenha-core/src/audio`
+2. Leia o escopo da mudança (objetivo do commit ou `AGY_BRIEF.md` quando for worktree de agente).
+3. Separe o diff por área e comece pelas de maior risco: servidor e contas, protocolo, banco, `unsafe`, sessão e mídia. Interface, testes e docs vêm depois.
+4. Diff muito grande é revisado por área, uma de cada vez, e a resposta diz o que ficou de fora.
 
 ## Checklist de bloqueantes
 
-Confira todos em toda revisão:
+Confira os que se aplicam às áreas tocadas:
 
-1. **Fronteira do SDK LiveKit (`CORE-01`, `UI-01`):** alguma crate fora de `zenha-core` importou `livekit` ou `libwebrtc`, ou item `pub` de `zenha-core` expôs tipo do SDK?
-2. **Bloqueio na thread da UI (`UI-02`):** `fn ui` (ou função chamada por ela em `views/`, `state/` ou `app/`) faz rede, disco, `keyring` síncrono, `recv()` bloqueante ou `std::thread::sleep`?
-3. **Bloqueio ou deadlock no Tokio (`CORE-06`, `SRV-05`, `SRV-02`):** existe `std::sync::MutexGuard` ou `RwLock*Guard` vivo através de `.await`, ou I/O síncrono (`rusqlite`, arquivo, COM, `thread::sleep`) direto em `async fn` sem `spawn_blocking`?
-4. **Pânico em produção (`GER-01`, `CORE-08`, `GER-09`):** entrou `unwrap()`, `expect()`, `panic!()`, `todo!()`, `.lock().unwrap()` fora de `#[cfg(test)]`, ou indexação `slice[i]` sem checagem de limites (`BgraFrame::is_consistent`)?
-5. **Memória e FFI (`GER-03`, `CORE-03`, `CORE-04`):** entrou `unsafe` fora de `zenha-core`, ou em `zenha-core` sem `#[expect(unsafe_code, reason = "...")]` e `// SAFETY:` provando a invariante? Thread WASAPI inicializa e encerra COM (`initialize_mta()` / `deinitialize()`) em todos os caminhos de saída?
-6. **Cancelamento e vazamento de recurso (`CORE-07`, `CORE-10`):** thread/tarefa criada sem parada no `Drop` (`AtomicBool` + `join`)? Ramo de `tokio::select!` descarta future não cancelável perdendo estado? Arquivo `.part` de transferência fica em disco ao falhar?
-7. **Contrato e pontos de ligação (`PROTO-02`, `PROTO-03`, `CORE-12`):** mudança em `zenha-protocol` desincronizou cliente e servidor? Novo `Command`/`Event` ou método em `MediaBackend` esqueceu algum dos 8 pontos de ligação (`api.rs`, `backend.rs`, `session/`, `testing.rs`, `no_media.rs`, `livekit_backend/`, `zenha-client`, `zenha-e2e/src/protocol.rs`)?
-8. **Autenticação, autorização e validação no servidor (`SRV-02`, `SRV-03`, `SRV-04`, `PROTO-02`):** rota de chat confiou em `sender` do body em vez do JWT Bearer (`authenticate_room`)? Token emitido sem validar sala/identidade ou com escopo além da sala? Comparação de segredo fora de Argon2/`ConstantTimeEq`?
-9. **Segredos e dados sensíveis (`GER-06`, `SRV-01`, `OPS-06`):** senha, `invite_code`, `LIVEKIT_API_SECRET` ou JWT apareceu em `tracing::*!`, resposta de erro HTTP, `#[derive(Debug)]` ou arquivo rastreado pelo git?
-10. **Regressão em refactor e testes (`GER-10`, `TST-01`, `TST-04`, `TST-06`):** sumiu validação, filtro, rate limit ou teste existente? Lógica pura nova veio sem teste, ou teste confirma o comportamento errado?
+1. **Fronteira do SDK LiveKit (`CORE-01`, `UI-01`):** outra crate importou `livekit` ou `libwebrtc`, ou a API pública de `zenha-core` expôs tipo do SDK?
+2. **Bloqueio na thread da UI (`UI-02`):** função chamada no ciclo de quadro faz rede, disco, Credential Manager, `recv()` ou `sleep`?
+3. **Bloqueio ou deadlock no Tokio (`CORE-06`, `SRV-05`, `SRV-02`):** há guard síncrono vivo através de `.await`, ou I/O síncrono, SQLite ou Argon2 direto em `async fn`?
+4. **Pânico em produção (`GER-01`, `CORE-08`, `GER-09`):** entrou `unwrap`, `expect`, `panic!`, `unreachable!` alcançável ou indexação `slice[i]` sem checagem de limite?
+5. **Memória e FFI (`GER-03`, `CORE-03`, `CORE-04`):** o `// SAFETY:` prova a invariante? Handle, COM e memória de C são soltos em todos os caminhos? Código seguro alterado quebra invariante citada em outro `SAFETY:`?
+6. **Cancelamento e vazamento (`CORE-07`, `CORE-10`, `WEB-05`, `WEB-06`):** thread, tarefa, trilha ou worker fica vivo ao sair? Ramo de `select!` perde estado? Operação da sala anterior mexe na atual?
+7. **Compatibilidade (`PROTO-03`):** app ou webapp da versão anterior continua funcionando com este servidor, e o contrário? Campo, rota, tópico ou variante de enum mudou sem ser só acréscimo?
+8. **Ligação de ponta a ponta (`CORE-12`, `WEB-03`):** variante nova é tratada na sessão, no cliente, no `--demo` e no `zenha-e2e`? Limite ou tópico repetido em `web/` ficou diferente?
+9. **Autorização (`SRV-03`, `SRV-04`, `SRV-09`):** a rota confia em identidade, papel ou sala vindos do body? Moderador alcança sala que não modera? Token sai com escopo além da sala?
+10. **Contas e dispositivos (`SRV-02`, `SRV-10`):** código de uso único pode ser usado duas vezes ao mesmo tempo? Revogação deixa acesso aberto? Tentativa errada escapa do limite?
+11. **Segredos (`GER-06`, `SRV-01`, `WEB-02`, `OPS-06`):** segredo apareceu em log, erro, `Debug`, URL, tela ou arquivo rastreado pelo git?
+12. **Conteúdo de fora (`WEB-01`, `WEB-04`, `UI-07`, `SRV-12`):** texto, link, arquivo ou webhook de terceiros chega à tela ou ao disco sem validação? A CSP afrouxou?
+13. **Dados de quem já usa (`SRV-11`, `OPS-07`):** a migração roda duas vezes, abre banco antigo com dados e permite voltar? Rodar a instalação de novo mantém chaves e senhas?
+14. **Mídia que se recupera (`CORE-13`, `CORE-14`, `CORE-15`, `WEB-07`):** falha de GPU, encoder, P2P ou supressão deixa a chamada muda, preta ou travada?
+15. **Regressão e testes (`GER-10`, `TST-01`, `TST-04`, `TST-06`):** sumiu validação, limite ou teste? O teste novo falharia se o código quebrasse?
 
 ## Improvements e observations frequentes
 
 - **Improvements:**
-  - Alocação por quadro/pacote em laço quente de áudio (48 kHz) ou vídeo (30–60 fps) (`CORE-09`) ou fila sem descarte de atraso (`CORE-05`).
-  - Erro de lib usando `anyhow` em vez de `thiserror`, ou binário sem `.context(...)` (`GER-02`).
-  - Idioma trocado: identificador/log em português, UI em inglês ou comentário de código em português (`GER-04`).
-  - Estado mutado direto em `views/*.rs` em vez de `UserAction` -> `AppState` (`UI-03`), ou `--demo` (`DemoSession`) quebrado (`UI-09`).
-  - Handler HTTP novo sem teste `tower::ServiceExt::oneshot` (`TST-02`), tipo novo em `zenha-protocol` sem round-trip JSON (`PROTO-04`), ou `std::env::var` fora de `from_lookup` (`SRV-08`, `TST-05`).
-  - Cast `as` com risco de truncamento onde cabia `try_from` ou `.saturating_*` (`GER-09`).
-- **Observations:** nomes genéricos (`GER-04`), comentários narrativos (`GER-05`), funções longas ou muito aninhadas que melhoram com early return (`GER-12`).
+  - Alocação, log ou lock por quadro em áudio ou vídeo, ou mudança de desempenho sem medida (`CORE-09`).
+  - Solução maior que o problema: abstração, opção ou dependência que ninguém pediu (`GER-12`, `WEB-10`).
+  - `anyhow` em lib, ou binário sem `.context(...)` (`GER-02`).
+  - Idioma trocado em identificador, log, comentário ou interface (`GER-04`).
+  - Estado mutado direto em `views/*.rs` em vez de `UserAction` -> `AppState` (`UI-03`), ou `--demo` quebrado (`UI-09`).
+  - Rota sem teste com `oneshot` (`TST-02`), tipo de protocolo sem round-trip (`PROTO-04`), ou `std::env::var` fora de `from_lookup` (`SRV-08`).
+  - Cast `as` com risco de truncamento (`GER-09`).
+  - Botão sem rótulo ou inacessível pelo teclado no webapp (`WEB-09`).
+- **Observations:** nome genérico, comentário narrativo, função longa que melhora com early return. No máximo 5 por review: escolha as que mais ajudam.
+
+## Prova antes de reportar
+
+- Todo achado cita `arquivo:linha` do código atual e o caso concreto que dá errado: entrada ou estado, e o resultado.
+- Comportamento de biblioteca ou do Windows é conferido na fonte da versão fixada ou na documentação. Sem confirmação, vira **dúvida**, não bloqueante.
+- Antes de reportar, procure quem já trata o caso: chamador, função chamada, tipo, transação, CSP.
 
 ## Divisão entre máquina e revisor
 
-Não repita no review o que `cargo fmt`, `cargo clippy` ou `cargo review` já acusaram na saída das ferramentas.
+Não repita no review o que `cargo fmt`, `cargo clippy`, `tsc` ou `cargo review` já acusaram.
 
-O `cargo ci` roda as checagens de fronteira (`CORE-01`, `PROTO-01`, `GER-03`, `GER-07`, `OPS-06`); o `cargo review` roda essas e as demais da tabela. `GER-04`, `TST-04` e `CORE-12` saem como `warning` (heurística); o resto é `error`.
+O `cargo ci` roda as checagens de fronteira (`CORE-01`, `PROTO-01`, `GER-03`, `GER-07`, `OPS-06`, `WEB-01`, `WEB-02`); o `cargo review` roda essas e as demais da tabela. `GER-04`, `TST-04` e `CORE-12` saem como `warning` (heurística); o resto é `error`.
 
 | Regra | O que a máquina já pega | O que o revisor confere no código |
 |---|---|---|
-| `GER-01`, `GER-08` | Clippy `unwrap_used`, `expect_used`, `panic`, `todo`, `dbg_macro`, `allow_attributes`, `allow_attributes_without_reason` | Indexação `slice[i]` sem bounds check, `unreachable!()` injustificado, validade do `reason` |
+| `GER-01`, `GER-08` | Clippy `unwrap_used`, `expect_used`, `panic`, `todo`, `dbg_macro`, `allow_attributes`, `allow_attributes_without_reason` | Indexação sem checagem de limite, `unreachable!()` injustificado, validade do `reason` |
 | `GER-02` | Clippy `unused_must_use` | `let _ = ...` engolindo erro relevante, `anyhow` em libs, falta de `.context(...)` em binários |
-| `GER-03`, `CORE-03` | Rustc `unsafe_code = "deny"`, Clippy `undocumented_unsafe_blocks`, `xtask review-checks` | Se `unsafe` é realmente necessário e se o `// SAFETY:` prova a invariante |
-| `GER-04` | `xtask review-checks`: `tracing::*!` com inicial maiúscula | Idioma dos identificadores, docs `//!`/`///` em PT-BR e strings da UI em PT-BR |
-| `GER-06`, `SRV-01` | `xtask review-checks`: `#[derive(... Debug ...)]` em struct com `api_secret`, `livekit_api_secret`, `invite_code_hash`, `admin_code_hash`, `password_hash` ou `private_key` | Segredo interpolado em logs ou respostas HTTP, e `Debug` em tipos novos com credenciais |
-| `GER-07` | `cargo deny check bans` (`cargo ci`), `xtask review-checks`: versão inline fora da raiz e versão `=` nas deps críticas | Se dependência nova é necessária e usa `default-features = false` |
-| `GER-09`, `GER-10`, `GER-11`, `GER-12` | Clippy `large_futures`, `mutex_atomic`, `rc_buffer`, `rc_mutex` e demais lints do workspace | Truncamento em `as`, regras/limites removidos em refactor, constantes nomeadas e extração de lógica |
-| `CORE-01`, `UI-01` | `cargo deny` (`wrappers`), `xtask review-checks`: imports/paths de `livekit`/`libwebrtc` fora de `zenha-core` e na API `pub` | Vazamento indireto de semântica do SDK na API pública ou acoplamento interno na UI |
-| `CORE-12` | `xtask review-checks`: alerta quando `enum Command`/`Event` muda sem tocar os 8 pontos de ligação | Tratamento completo e coerente nos 8 pontos |
-| `PROTO-01` | `xtask review-checks`: dependências e I/O/async em `zenha-protocol` | Validação nas duas pontas (`PROTO-02`), compatibilidade JSON (`PROTO-03`) e `.chars().count()` (`PROTO-05`) |
-| `SRV-05`, `TST-04`, `TST-05`, `OPS-03`, `OPS-06` | `xtask review-checks`: `format!` em SQL no `store/`, `#[ignore]` sem justificativa, `:latest` em `deploy/`, arquivos proibidos rastreados pelo git; Clippy `disallowed-methods` (`env::set_var`) | Demais regras de `SRV-*`, `TST-*` e `OPS-*` |
+| `GER-03`, `CORE-03` | Rustc `unsafe_code = "deny"`, Clippy `undocumented_unsafe_blocks`, `xtask review-checks` | Se `unsafe` é necessário e se o `// SAFETY:` prova a invariante |
+| `GER-04` | `xtask review-checks`: log que começa com palavra em maiúscula | Idioma de identificadores, logs, comentários e interface |
+| `GER-06`, `SRV-01` | `xtask review-checks`: `#[derive(Debug)]` em struct ou enum com campo de nome secreto conhecido | Segredo em log, resposta HTTP ou campo com outro nome |
+| `GER-07` | `cargo deny`, `xtask review-checks`: versão inline fora da raiz e `livekit` sem versão exata | Se a dependência nova é necessária e usa `default-features = false` |
+| `GER-09` a `GER-12` | Clippy `large_futures`, `mutex_atomic`, `rc_buffer`, `rc_mutex` e demais lints do workspace | Truncamento em `as`, regras removidas em refactor, constantes nomeadas |
+| `CORE-01`, `UI-01` | `cargo deny` (`wrappers`), `xtask review-checks` | Vazamento indireto da semântica do SDK na API pública |
+| `CORE-06` | Clippy `await_holding_lock` | Guard escondido em struct, I/O síncrono em `async fn` |
+| `CORE-12` | Compilador (`match` exaustivo), `xtask review-checks`: aviso quando `Command`/`Event` muda sem tocar sessão, cliente ou E2E | Tratamento coerente, inclusive na falha e no `--demo` |
+| `PROTO-01` | `xtask review-checks`: dependências e I/O em `zenha-protocol` | Validação nas duas pontas (`PROTO-02`) e compatibilidade (`PROTO-03`) |
+| `SRV-05`, `TST-04`, `TST-05`, `OPS-03`, `OPS-06` | `xtask review-checks`: `format!` em SQL na mesma linha, `#[ignore]` sem motivo, `:latest` em imagem de terceiros, arquivo proibido no git; Clippy `disallowed-methods` | Demais regras de `SRV-*`, `TST-*` e `OPS-*` |
+| `WEB-01`, `WEB-02` | `xtask review-checks`: HTML ou código dinâmico, armazenamento do navegador fora de `store.ts` | Esquema de link, tipo de arquivo, o que é guardado |
+| `WEB-03`, `WEB-10` | `tsc`, `bun test` | Limites e tópicos iguais aos do Rust, dependência necessária |
 
 ## Não comentar
 
-- Formatação e lints que já saíram em `cargo clippy` ou `cargo review`.
-- Código legado em arquivos grandes que o diff não tocou nem agravou.
-- Preferência estilística pessoal fora das regras de `docs/standards/`.
+- Formatação, tipos e lints que as ferramentas já acusaram.
+- `Cargo.lock`, `bun.lock` e outros arquivos gerados, salvo dependência nova sem motivo.
+- Código legado que o diff não tocou nem agravou.
+- Preferência pessoal de estilo fora das regras de `docs/standards/`.
+- Sugestão genérica ("adicione mais testes", "considere tratar erros") sem o caso concreto.

@@ -1,5 +1,7 @@
 # web
 
+Regras de código e review: `docs/standards/web.md`.
+
 Webapp do Zenha: React, Vite e `livekit-client`. Roda no computador e no celular, na mesma origem do `zenha-server`.
 
 - `api.ts` fala HTTP com o servidor; `session.ts` guarda a sala, a mídia e o chat; as telas só leem a `Session` e chamam seus métodos.

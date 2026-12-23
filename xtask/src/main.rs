@@ -4,7 +4,7 @@ mod icon;
 mod review_checks;
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const STEPS: &[(&str, &[&str])] = &[
@@ -57,6 +57,9 @@ fn ci() -> ExitCode {
             }
         }
     }
+    if !web() {
+        return ExitCode::FAILURE;
+    }
     let result = deny(&cargo);
     if result == ExitCode::SUCCESS
         && let Some(tree) = tested_tree
@@ -99,19 +102,64 @@ fn write_ci_stamp(tree: &str) {
     }
 }
 
-fn deny(cargo: &str) -> ExitCode {
-    eprintln!("==> deny");
-    match Command::new(cargo).args(["deny", "check"]).status() {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
-        Ok(status) => {
-            eprintln!("deny failed: {status} (if cargo-deny is missing: cargo install cargo-deny)");
-            ExitCode::FAILURE
-        }
-        Err(err) => {
-            eprintln!("could not run cargo deny: {err}");
-            ExitCode::FAILURE
+/// Types and tests of the web app.
+fn web() -> bool {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web");
+    for args in [&["install", "--frozen-lockfile"][..], &["run", "check"]] {
+        let name = args.join(" ");
+        eprintln!("==> web: bun {name}");
+        match Command::new("bun").args(args).current_dir(&dir).status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                eprintln!("bun {name} failed: {status}");
+                return false;
+            }
+            Err(err) => {
+                eprintln!("could not run bun: {err} (install it from https://bun.sh)");
+                return false;
+            }
         }
     }
+    true
+}
+
+/// The whole workspace for Windows, then the server alone for Linux, where it runs.
+const DENY_RUNS: &[(&str, &[&str])] = &[
+    ("deny", &["deny", "check"]),
+    (
+        "deny (server on Linux)",
+        &[
+            "deny",
+            "--log-level",
+            "error",
+            "--manifest-path",
+            "crates/zenha-server/Cargo.toml",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "check",
+        ],
+    ),
+];
+
+fn deny(cargo: &str) -> ExitCode {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for (name, args) in DENY_RUNS {
+        eprintln!("==> {name}");
+        match Command::new(cargo).args(*args).current_dir(&root).status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                eprintln!(
+                    "{name} failed: {status} (if cargo-deny is missing: cargo install cargo-deny)"
+                );
+                return ExitCode::FAILURE;
+            }
+            Err(err) => {
+                eprintln!("could not run cargo deny: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn run_icon() -> ExitCode {
