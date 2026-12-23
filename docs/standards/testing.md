@@ -4,8 +4,9 @@ Complementa [general.md](general.md). Vale para blocos `#[cfg(test)]` em todas a
 
 ## TST-01: Toda lógica pura nova ganha teste unitário
 
-- Funções e máquinas de estado sem dependência direta de hardware (validação de protocolo, parsing de config/CLI/links, `AppState` da UI, `Pacer`, `FrameSlot`, `fit_within`, sanitização de caminhos, `ChatRateLimiter`, Goertzel e detecção de tom em `zenha-e2e`, checks do `xtask`) devem ter testes unitários no mesmo módulo.
+- Funções e máquinas de estado sem dependência direta de hardware (validação de protocolo, parsing de config/CLI/links, `AppState` da UI, `Pacer`, `FrameSlot`, `fit_within`, sanitização de caminhos, `ChatRateLimiter`, detecção de tom em `zenha-e2e`, checks do `xtask`) devem ter testes unitários no mesmo módulo.
 - Correção de bug inclui teste que reproduz a falha antes do fix.
+- O teste precisa falhar se o código quebrar. Teste que só repete a implementação ou confere o dublê não conta.
 
 ## TST-02: Handlers do `zenha-server` testados com `tower::ServiceExt::oneshot`
 
@@ -14,9 +15,11 @@ Complementa [general.md](general.md). Vale para blocos `#[cfg(test)]` em todas a
 
 ## TST-03: Sessão e UI testadas com dublês determinísticos (`NoMediaBackend`, `TestPatternSource`, `DemoSession`)
 
-- Testes de `session/` em `zenha-core` usam `NoMediaBackend` / dublês de `testing.rs` e um `TokenClient` fake, sem `livekit-server` real.
-- Testes de captura sem GPU/SO usam `TestPatternSource` (`capture.rs`).
+- Testes de `session/` em `zenha-core` usam `NoMediaBackend` ou os dublês de `testing/` e um `TokenClient` fake, sem `livekit-server` real.
+- Testes de captura sem GPU/SO usam `TestPatternSource`.
 - Testes de UI exercitam `AppState` (`state/`) verificando transições e efeitos (`UiCommand`, `CredentialOp`).
+- Tela com regra própria (o que aparece, o que fica desabilitado, o que o clique emite) usa `egui_kittest`.
+- Lógica do webapp é testada com `bun test`, e o `cargo ci` roda `bun run check`.
 
 ## TST-04: Proibido apagar, enfraquecer ou ignorar testes existentes
 
@@ -26,7 +29,7 @@ Complementa [general.md](general.md). Vale para blocos `#[cfg(test)]` em todas a
 ## TST-05: Portabilidade e isolamento (sem `env::set_var`, sem rede externa, sem relógio solto)
 
 - Testes unitários não dependem de hardware de áudio/vídeo, não acessam a internet e não mutam variáveis de ambiente (`std::env::set_var` / `remove_var` são proibidos em `clippy.toml`).
-- Funções dependentes de relógio (`check_at`, `Pacer::new`, `clamp_sent_at`, `Throttle::ready`) recebem `Instant` ou timestamp por parâmetro.
+- Funções dependentes de relógio recebem `Instant` ou timestamp por parâmetro.
 - No `zenha-e2e`, o orquestrador nunca lê `.env` da raiz: sobe o `zenha-server` passando variáveis explícitas ao processo filho.
 
 ## TST-06: Asserções concretas nos caminhos de sucesso e de falha
@@ -36,5 +39,7 @@ Complementa [general.md](general.md). Vale para blocos `#[cfg(test)]` em todas a
 
 ## TST-07: Declaração honesta do que exige teste manual no Windows
 
-- Captura real do Windows (`DesktopCapturer`), WASAPI loopback/microfone, renderização `wgpu`, atalhos globais em tela cheia e Windows Credential Manager não são cobertos por `cargo test`.
+- Captura e encoder da GPU, WASAPI, renderização, atalhos globais em tela cheia, Credential Manager e P2P entre redes diferentes não são cobertos por `cargo test`.
+- No webapp, microfone, captura de tela, som e celular precisam de teste em navegador real. Diga qual navegador e qual aparelho.
+- Compatibilidade com a versão anterior (`PROTO-03`) precisa de teste manual antes da release: o app publicado contra o servidor novo, e o app novo contra o servidor publicado.
 - Alterações nessas áreas devem declarar explicitamente no relatório o que foi verificado pelos testes automatizados e qual roteiro manual no Windows (`cargo client -- --demo`, `scripts\dev-up.cmd`, `scripts\e2e.cmd`) falta validar.

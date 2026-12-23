@@ -6,6 +6,7 @@
 - [rustup](https://rustup.rs) (picks the toolchain from [rust-toolchain.toml](rust-toolchain.toml))
 - Visual Studio Build Tools with "Desktop development with C++"
 - [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny) (`cargo install cargo-deny`)
+- [Bun](https://bun.sh) (types and tests of the web app)
 - `livekit-server` (optional, for local media and end-to-end tests)
 
 ## Checks
@@ -17,7 +18,7 @@ cargo fmt --all
 cargo ci
 ```
 
-`cargo ci` runs the crate boundary checks, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check`. GitHub Actions does not build or test the code, so this local run is the only gate.
+`cargo ci` runs the crate boundary checks, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `bun run check` in `web/` and `cargo deny check` (the workspace on Windows and the server on Linux). GitHub Actions does not build or test the code, so this local run is the only gate.
 
 ## Crate boundaries
 
@@ -37,7 +38,7 @@ See [docs/architecture.md](docs/architecture.md) for the diagram.
 - Few comments: explain non-obvious invariants, not what the code does.
 - Identifiers and `tracing` logs in English; UI text in Brazilian Portuguese.
 - Never log secrets (`Config` has a manual `Debug` that omits them).
-- New dependencies go in `[workspace.dependencies]` in the root [Cargo.toml](Cargo.toml) and are used with `workspace = true`. `livekit`, `livekit-api` and `libwebrtc` stay pinned to exact versions (`=x.y.z`).
+- New dependencies go in `[workspace.dependencies]` in the root [Cargo.toml](Cargo.toml) and are used with `workspace = true`. `livekit` stays pinned to an exact version (`=x.y.z`), and its fork to one commit.
 - Add unit tests for new pure logic (protocol, config, state transitions, DSP).
 
 The full rule set used in review is in [docs/standards/](docs/standards/README.md) (Portuguese).
