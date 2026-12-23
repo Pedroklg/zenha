@@ -1,3 +1,6 @@
+export const MAX_TEXT = 2000;
+const MAX_DATE_MS = 8.64e15;
+
 export type Segment = { text: string; url?: string };
 
 export type Connect = { command: string; url: string };
@@ -97,6 +100,9 @@ const IMAGE_TYPES: Record<string, string> = {
   gif: "image/gif",
   webp: "image/webp",
 };
+
+export const validTime = (value: unknown): number =>
+  typeof value === "number" && Math.abs(value) <= MAX_DATE_MS ? value : Date.now();
 
 export function safeMime(name: string): string {
   const extension = name.split(".").pop()?.toLowerCase() ?? "";

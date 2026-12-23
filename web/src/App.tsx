@@ -56,7 +56,7 @@ export function App() {
       <Shell
         session={session}
         onForget={() => {
-          void session.leave();
+          void session.signOut();
           forgetAccount();
           setSession(undefined);
         }}

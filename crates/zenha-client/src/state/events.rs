@@ -81,10 +81,7 @@ impl AppState {
                 device_secret,
                 recovery_code,
             } => self.on_account_ready(user_id, device_secret.0, recovery_code.0),
-            UiEvent::DeviceLinkCreated {
-                code,
-                expires_at_unix_ms,
-            } => self.on_device_link_created(&code.0, expires_at_unix_ms),
+            UiEvent::DeviceLinkCreated { code } => self.on_device_link_created(&code.0),
             UiEvent::DevicesUpdated {
                 devices,
                 code_valid,

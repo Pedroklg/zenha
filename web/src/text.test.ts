@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { connectCommand, parseEntry, safeMime, segments, summary } from "./text.ts";
+import { connectCommand, parseEntry, safeMime, segments, summary, validTime } from "./text.ts";
 
 describe("segments", () => {
   test("links only https and steam, without trailing punctuation", () => {
@@ -64,6 +64,13 @@ test("entry links from the app and from the browser", () => {
     link: "ABCDE-FGHJK",
   });
   expect(parseEntry("SERRA-42")).toEqual({ invite: undefined, link: undefined });
+});
+
+test("a time that no calendar can show becomes now", () => {
+  expect(validTime(1_700_000_000_000)).toBe(1_700_000_000_000);
+  for (const value of [1e300, -1e300, 8.64e15 + 1, Number.POSITIVE_INFINITY, Number.NaN, "5", undefined]) {
+    expect(Math.abs(validTime(value) - Date.now())).toBeLessThan(1000);
+  }
 });
 
 test("received files never get an executable type", () => {

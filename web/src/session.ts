@@ -13,6 +13,7 @@ import {
 import * as api from "./api.ts";
 import { type Cue, playCue } from "./cues.ts";
 import {
+  loadAccount,
   loadRoomKeys,
   type Preferences,
   Store,
@@ -20,13 +21,13 @@ import {
   savePreferences,
   saveRoomKeys,
 } from "./store.ts";
-import { safeMime, type WebhookPost } from "./text.ts";
+import { MAX_TEXT, safeMime, validTime, type WebhookPost } from "./text.ts";
 import { Voice } from "./voice/voice.ts";
 import type { Failure } from "./voice/voice.worker.ts";
 import type { Reading } from "./voice/voice.worklet.ts";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
-const MAX_TEXT = 2000;
+const MAX_RECEIVES = 8;
 const MAX_REJOINS = 6;
 const TALK_RELEASE_MS = 200;
 const AVATAR_PX = 512;
@@ -86,12 +87,13 @@ export class Session extends Store {
   watching?: string;
   notice?: string;
   rejected?: "invite" | "device";
-  avatars = new Map<string, string>();
 
   #token = "";
   #attempt = 0;
   #loadingHistory?: number;
-  #requestedAvatars = new Set<string>();
+  #avatars = new Map<string, { version: string; url: string }>();
+  #loadingAvatars = new Set<string>();
+  #receiving = new Set<string>();
   #voice?: Voice;
   #microphoneWork: Promise<void> = Promise.resolve();
   #mutedBeforeDeafen = false;
@@ -121,6 +123,10 @@ export class Session extends Store {
         this.rejected = "device";
       }
     }
+    if (this.room && this.rejected === "invite") {
+      this.setNotice("O convite mudou. Você continua na sala; ao sair, o Zenha pede o convite novo.");
+      return;
+    }
     this.setNotice(error instanceof Error ? error.message : "Algo deu errado. Tente de novo.");
   }
 
@@ -129,12 +135,20 @@ export class Session extends Store {
     try {
       this.rooms = await api.listRooms(this.account, loadRoomKeys());
       this.roomsLoaded = true;
+      this.#keepInvite(invite);
       this.changed();
     } catch (error) {
       if (invite !== this.account.invite) return;
       if (!this.roomsLoaded || (error instanceof api.ApiError && error.status === 401)) {
         this.#fail(error);
       }
+    }
+  }
+
+  #keepInvite(invite: string) {
+    const saved = loadAccount();
+    if (saved?.userId === this.account.userId && saved.invite !== invite) {
+      saveAccount({ ...saved, invite });
     }
   }
 
@@ -186,6 +200,12 @@ export class Session extends Store {
     void this.refreshRooms();
   }
 
+  async signOut() {
+    await this.leave();
+    for (const { url } of this.#avatars.values()) URL.revokeObjectURL(url);
+    this.#avatars.clear();
+  }
+
   async #close() {
     const room = this.room;
     this.room = undefined;
@@ -201,14 +221,14 @@ export class Session extends Store {
   async #fetchToken(name: string) {
     const parent = this.rooms.find((room) => room.name === name)?.parent;
     const keys = loadRoomKeys();
-    const response = await api.fetchToken(this.account, name, keys[name] ?? (parent && keys[parent]));
-    this.#token = response.token;
-    return response;
+    return api.fetchToken(this.account, name, keys[name] ?? (parent && keys[parent]));
   }
 
   async #connect(name: string, attempt: number) {
     const { token, livekit_url } = await this.#fetchToken(name);
     if (attempt !== this.#attempt) return;
+    this.#token = token;
+    this.#receiving = new Set();
     const room = new Room({
       adaptiveStream: false,
       audioOutput: { deviceId: this.preferences.speaker },
@@ -438,7 +458,9 @@ export class Session extends Store {
       )
       .on(
         RoomEvent.DataReceived,
-        current((payload, sender, _kind, topic) => this.#onData(payload, sender, topic)),
+        current((payload, sender, _kind, topic, _encryption, identity) => {
+          if (sender || !identity) this.#onData(payload, sender, topic);
+        }),
       )
       .on(
         RoomEvent.Disconnected,
@@ -633,15 +655,22 @@ export class Session extends Store {
   async #loadAvatar(participant: Participant) {
     const version = participant.attributes[AVATAR];
     if (!version || !/^[\w-]{1,32}$/.test(version)) return;
-    const key = `${participant.identity}:${version}`;
-    if (this.#requestedAvatars.has(key)) return;
-    this.#requestedAvatars.add(key);
+    const { identity } = participant;
+    const key = `${identity}:${version}`;
+    if (this.#avatars.get(identity)?.version === version || this.#loadingAvatars.has(key)) return;
+    this.#loadingAvatars.add(key);
     try {
-      const { picture } = await api.avatar(this.#token, participant.identity, version);
-      this.avatars.set(key, URL.createObjectURL(picture));
+      const { picture } = await api.avatar(this.#token, identity, version);
+      const current = this.room?.getParticipantByIdentity(identity)?.attributes[AVATAR];
+      if (current !== version) return;
+      const previous = this.#avatars.get(identity);
+      this.#avatars.set(identity, { version, url: URL.createObjectURL(picture) });
+      if (previous) URL.revokeObjectURL(previous.url);
       this.changed();
-    } catch {
-      this.#requestedAvatars.delete(key);
+    } catch (error) {
+      console.warn("could not load a picture", error);
+    } finally {
+      this.#loadingAvatars.delete(key);
     }
   }
 
@@ -682,7 +711,8 @@ export class Session extends Store {
   }
 
   avatarOf(participant: Participant) {
-    return this.avatars.get(`${participant.identity}:${participant.attributes[AVATAR]}`);
+    const avatar = this.#avatars.get(participant.identity);
+    return avatar?.version === participant.attributes[AVATAR] ? avatar?.url : undefined;
   }
 
   isDeafened(participant: Participant) {
@@ -768,7 +798,7 @@ export class Session extends Store {
         text,
         sender: sender.identity,
         name: sender.name || "Alguém",
-        at: typeof sent_at_unix_ms === "number" ? sent_at_unix_ms : Date.now(),
+        at: validTime(sent_at_unix_ms),
         saved: saved === true,
       },
     ]);
@@ -776,12 +806,16 @@ export class Session extends Store {
   }
 
   async #withToken<T>(call: (token: string) => Promise<T>): Promise<T> {
+    const attempt = this.#attempt;
     try {
       return await call(this.#token);
     } catch (error) {
-      if (!(error instanceof api.ApiError && error.status === 401 && this.roomName)) throw error;
-      await this.#fetchToken(this.roomName);
-      return call(this.#token);
+      const name = this.roomName;
+      const expired = error instanceof api.ApiError && error.status === 401;
+      if (!expired || !name || attempt !== this.#attempt) throw error;
+      const { token } = await this.#fetchToken(name);
+      if (attempt === this.#attempt) this.#token = token;
+      return call(token);
     }
   }
 
@@ -802,7 +836,7 @@ export class Session extends Store {
             text: message.text,
             sender: sender_id,
             name: message.sender,
-            at: message.sent_at_unix_ms,
+            at: validTime(message.sent_at_unix_ms),
             saved: true,
           }),
         ),
@@ -854,11 +888,12 @@ export class Session extends Store {
   }
 
   async deleteMessage(item: Item) {
+    const room = this.room;
     const name = this.roomName;
-    if (!name || !this.room || item.kind !== "text") return;
+    if (!name || !room || item.kind !== "text") return;
     try {
       if (item.saved) await this.#withToken((token) => api.deleteChat(token, name, item.id));
-      await this.room.localParticipant.publishData(encode({ id: item.id }), {
+      await room.localParticipant.publishData(encode({ id: item.id }), {
         reliable: true,
         topic: "chat.delete",
       });
@@ -924,11 +959,15 @@ export class Session extends Store {
   }
 
   async #receiveFile(
-    reader: { info: { id: string; name: string; size?: number } } & AsyncIterable<Uint8Array>,
+    reader: { info: { name: string; size?: number } } & AsyncIterable<Uint8Array>,
     sender: string,
   ) {
-    const { size, id, name } = reader.info;
-    if (!size || size > MAX_FILE_BYTES) return;
+    const { size, name } = reader.info;
+    const refuse = () => void reader[Symbol.asyncIterator]().return?.();
+    if (!size || size > MAX_FILE_BYTES) return refuse();
+    const id = crypto.randomUUID();
+    const receiving = this.#receiving;
+    const failed = receiving.size >= MAX_RECEIVES;
     const mime = safeMime(name);
     const transfer = {
       id,
@@ -936,8 +975,11 @@ export class Session extends Store {
       size,
       progress: 0,
       image: mime.startsWith("image/"),
+      failed,
     };
     this.#add([this.#fileItem(transfer, sender)]);
+    if (failed) return refuse();
+    receiving.add(id);
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     let received = 0;
     let drawn = 0;
@@ -961,6 +1003,8 @@ export class Session extends Store {
     } catch (error) {
       console.warn("receiving a file failed", error);
       this.#updateTransfer(id, { failed: true });
+    } finally {
+      receiving.delete(id);
     }
   }
 }
@@ -988,7 +1032,7 @@ function webhookItem(post: WebhookPost): Item {
     id: `webhook-${post.id}`,
     sender: `webhook-${post.name}`,
     name: post.name,
-    at: post.sent_at_unix_ms,
+    at: validTime(post.sent_at_unix_ms),
     post,
   };
 }

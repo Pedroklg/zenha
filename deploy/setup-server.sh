@@ -114,7 +114,10 @@ TOKEN_DOMAIN="${TOKEN_DOMAIN:-$(read_existing_env TOKEN_DOMAIN)}"
 RTC_DOMAIN="${RTC_DOMAIN:-$(read_existing_env RTC_DOMAIN)}"
 ZENHA_IMAGE="${ZENHA_IMAGE:-$(read_existing_env ZENHA_IMAGE)}"
 ZENHA_IMAGE="${ZENHA_IMAGE:-${DEFAULT_ZENHA_IMAGE}}"
-ZENHA_INVITE_CODE_HASH="${ZENHA_INVITE_CODE_HASH:-$(read_existing_env ZENHA_INVITE_CODE_HASH)}"
+if [[ -z "${ZENHA_INVITE_CODE_HASH:-}" && -z "${INVITE_PASSWORD:-}" ]]; then
+  ZENHA_INVITE_CODE_HASH="$(read_existing_env ZENHA_INVITE_CODE_HASH)"
+fi
+ZENHA_INVITE_CODE_HASH="${ZENHA_INVITE_CODE_HASH:-}"
 if [[ -z "${ZENHA_ADMIN_CODE_HASH:-}" && -z "${ADMIN_PASSWORD:-}" ]]; then
   ZENHA_ADMIN_CODE_HASH="$(read_existing_env ZENHA_ADMIN_CODE_HASH)"
 fi
@@ -142,7 +145,12 @@ if ! getent ahostsv4 "${TOKEN_DOMAIN}" >/dev/null; then
 fi
 
 SHOWN_INVITE=""
-SHOWN_ADMIN=""
+
+show_invite() {
+  if [[ -n "${SHOWN_INVITE}" ]]; then
+    echo "Invite link: https://${TOKEN_DOMAIN}/#senha=$(url_encode "${SHOWN_INVITE}")"
+  fi
+}
 
 if [[ -z "${ZENHA_INVITE_CODE_HASH}" ]]; then
   if [[ -z "${INVITE_PASSWORD:-}" && -t 0 ]]; then
@@ -161,16 +169,8 @@ if [[ "${ZENHA_INVITE_CODE_HASH}" != \$argon2* ]]; then
   exit 1
 fi
 
-if [[ -z "${ZENHA_ADMIN_CODE_HASH}" ]]; then
-  if [[ -z "${ADMIN_PASSWORD:-}" && -t 0 && "${FIRST_RUN}" == true ]]; then
-    read -r -s -p "Admin password (Enter creates one): " ADMIN_PASSWORD
-    echo >&2
-    ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(new_password)}"
-    SHOWN_ADMIN="${ADMIN_PASSWORD}"
-  fi
-  if [[ -n "${ADMIN_PASSWORD:-}" ]]; then
-    ZENHA_ADMIN_CODE_HASH="$(hash_password "${ADMIN_PASSWORD}")"
-  fi
+if [[ -z "${ZENHA_ADMIN_CODE_HASH}" && -n "${ADMIN_PASSWORD:-}" ]]; then
+  ZENHA_ADMIN_CODE_HASH="$(hash_password "${ADMIN_PASSWORD}")"
 fi
 
 if [[ -n "${ZENHA_ADMIN_CODE_HASH}" && "${ZENHA_ADMIN_CODE_HASH}" != \$argon2* ]]; then
@@ -299,6 +299,7 @@ if [[ -n "${ZENHA_ADMIN_CODE_HASH}" ]]; then
 fi
 chmod 0600 "${ENV_FILE}"
 chown root:root "${ENV_FILE}"
+trap show_invite EXIT
 
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
   for port in 80/tcp 443/tcp 7881/tcp 7882/udp; do
@@ -316,12 +317,11 @@ for i in $(seq 1 15); do
     echo "zenha stack is up and token-server health check passed"
     echo
     echo "Open these ports in your provider's firewall: 80/tcp, 443/tcp, 7881/tcp, 7882/udp"
-    if [[ -n "${SHOWN_INVITE}" ]]; then
-      echo "Invite link: https://${TOKEN_DOMAIN}/#senha=$(url_encode "${SHOWN_INVITE}")"
+    if [[ "${FIRST_RUN}" == false && -n "${INVITE_PASSWORD:-}" ]]; then
+      echo "note: if an admin already changed the invite in the app, that one still applies; change it there"
     fi
-    if [[ -n "${SHOWN_ADMIN}" ]]; then
-      echo "Admin password: ${SHOWN_ADMIN}"
-    fi
+    echo "To make an account admin, open Zenha with it once, then run this to list the ids and again with the id at the end:"
+    echo "  cd ${ZENHA_DIR} && docker compose exec token-server zenha-server grant-admin"
     exit 0
   fi
   sleep 2

@@ -695,6 +695,40 @@ async fn migration_adds_room_columns_to_an_existing_database() {
 }
 
 #[tokio::test]
+async fn migration_keeps_recovery_tickets_from_v0_3() {
+    let temp = TempDb::new();
+    {
+        let conn = Connection::open(&temp.path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (user_id TEXT PRIMARY KEY, recovery_hash TEXT, created_at_unix_ms INTEGER NOT NULL);
+             CREATE TABLE recovery_tickets (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at_unix_ms INTEGER NOT NULL);
+             INSERT INTO users VALUES ('ana', 'saved', 1);
+             INSERT INTO recovery_tickets VALUES ('ticket', 'ana', 2000);",
+        )
+        .unwrap();
+    }
+    drop(ChatStore::open(&temp.path).unwrap());
+    let store = ChatStore::open(&temp.path).unwrap();
+    let linked = store
+        .link_device("ticket".to_owned(), "d0".to_owned(), "s0".to_owned(), 1_000)
+        .await
+        .unwrap();
+    assert_eq!(linked, None);
+    let recovered = store
+        .recover_account(
+            "ticket".to_owned(),
+            "d1".to_owned(),
+            "s1".to_owned(),
+            "new".to_owned(),
+            "Ana".to_owned(),
+            1_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(recovered.as_deref(), Some("ana"));
+}
+
+#[tokio::test]
 async fn webhooks_create_list_get_and_delete() {
     let store = ChatStore::open_in_memory().unwrap();
     let created = store

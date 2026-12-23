@@ -1579,6 +1579,47 @@ async fn device_link_is_single_use_expires_and_keeps_the_recovery_code() {
 }
 
 #[tokio::test]
+async fn device_link_needs_the_invite_and_limits_wrong_codes() {
+    let config = test_admin_config();
+    let store = seeded_store(&config.rooms);
+    let app = router(state_with(
+        config,
+        default_fake_dir(),
+        Some(store),
+        Duration::ZERO,
+    ));
+    let ana = register_user(&app, "ana", "Ana").await;
+    let body = serde_json::json!({ "device_secret": ana.device_secret }).to_string();
+    let res = app
+        .clone()
+        .oneshot(json_req("POST", "/account/device-link", None, &body))
+        .await
+        .unwrap();
+    let ticket: RecoveryTicketResponse = serde_json::from_slice(&body_bytes(res).await).unwrap();
+    let link = async |ip: &str, invite: &str, code: &str| {
+        let body = serde_json::json!({ "invite_code": invite, "code": code }).to_string();
+        let mut req = json_req("POST", "/account/link", None, &body);
+        let ip: SocketAddr = ip.parse().unwrap();
+        req.extensions_mut().insert(ConnectInfo(ip));
+        app.clone().oneshot(req).await.unwrap().status()
+    };
+    let (attacker, friend) = ("198.51.100.10:5000", "198.51.100.11:5000");
+
+    assert_eq!(
+        link(friend, "wrong-invite", &ticket.code).await,
+        StatusCode::UNAUTHORIZED
+    );
+    for code in ["ABCDE-FGHJK-MNPQR-STVWX", "short"].iter().cycle().take(5) {
+        assert_eq!(link(attacker, INVITE, code).await, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(
+        link(attacker, INVITE, &ticket.code).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(link(friend, INVITE, &ticket.code).await, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn devices_are_scoped_to_the_account_and_unlink_rotates_recovery() {
     let config = test_admin_config();
     let store = seeded_store(&config.rooms);

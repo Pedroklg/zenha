@@ -108,12 +108,10 @@ impl DemoSession {
             UiCommand::Admin(action) => self.handle_admin(action),
             UiCommand::RecoverAccount { code } => self.handle_recover_account(&code),
             UiCommand::CreateDeviceLink => {
-                let expires_at_unix_ms = Self::now_unix_ms() + zenha_protocol::DEVICE_LINK_TTL_MS;
                 self.schedule(
                     Duration::ZERO,
                     UiEvent::DeviceLinkCreated {
                         code: RecoveryCode("DEM0N-ZENHA-23456-789AB".to_owned()),
-                        expires_at_unix_ms,
                     },
                 );
             }

@@ -40,7 +40,7 @@ O SDK do LiveKit muda a API quase toda semana. Antes de usar uma função dele, 
 ## Arquivos proibidos
 
 - Respeite o `.gitignore`: não leia nem edite arquivos ignorados.
-- Nunca leia `.env`, `.env.*`, `*.tfvars`, `*.pem`, `*.key` ou `deploy/livekit.prod.yaml`. Se precisar de um valor deles, peça ao usuário, que envia anonimizado.
+- Nunca leia `.env`, `.env.*` (exceto `.env.example`), `*.tfvars`, `*.pem`, `*.key` ou `deploy/livekit.prod.yaml`. Se precisar de um valor deles, peça ao usuário, que envia anonimizado.
 
 ## Fluxo de trabalho
 

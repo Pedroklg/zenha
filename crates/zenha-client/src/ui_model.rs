@@ -399,7 +399,6 @@ pub enum UiEvent {
     },
     DeviceLinkCreated {
         code: RecoveryCode,
-        expires_at_unix_ms: u64,
     },
     DevicesUpdated {
         devices: Vec<zenha_protocol::LinkedDevice>,

@@ -36,8 +36,9 @@ use windows::core::{GUID, IUnknown, IUnknownImpl, Interface, PWSTR, Ref, impleme
 use super::rate_control::bitrate_change_matters;
 use super::{GpuError, Step};
 
+const AMD_VENDOR_ID: u32 = 0x1002;
 /// The AMD encoder refills and spends this buffer on every bitrate update; 100 ms keeps that cheap.
-const RATE_BUFFERS_PER_SECOND: u32 = 10;
+const AMD_RATE_BUFFERS_PER_SECOND: u32 = 10;
 const OUTPUT_WAIT: Duration = Duration::from_millis(30);
 const INITIAL_INPUT_WAIT: Duration = Duration::from_millis(5);
 const MIN_ENCODER_BITRATE_BPS: u32 = 100_000;
@@ -304,7 +305,14 @@ fn set_codec(codec: &ICodecAPI, api: &GUID, value: VARIANT, what: &str) -> bool 
     }
 }
 
-fn apply_rate_control(codec: &ICodecAPI, bitrate: u32, warn_on_err: bool) {
+fn apply_rate_control(codec: &ICodecAPI, bitrate: u32, amd: bool, warn_on_err: bool) {
+    let rate_buffer = amd.then(|| {
+        (
+            &CODECAPI_AVEncCommonBufferSize,
+            VARIANT::from(bitrate / AMD_RATE_BUFFERS_PER_SECOND),
+            "rate buffer",
+        )
+    });
     let props = [
         (
             &CODECAPI_AVEncCommonRateControlMode,
@@ -316,13 +324,8 @@ fn apply_rate_control(codec: &ICodecAPI, bitrate: u32, warn_on_err: bool) {
             VARIANT::from(bitrate),
             "bitrate",
         ),
-        (
-            &CODECAPI_AVEncCommonBufferSize,
-            VARIANT::from(bitrate / RATE_BUFFERS_PER_SECOND),
-            "rate buffer",
-        ),
     ];
-    for (api, value, what) in props {
+    for (api, value, what) in props.into_iter().chain(rate_buffer) {
         if warn_on_err {
             set_codec(codec, api, value, what);
         } else {
@@ -610,6 +613,7 @@ impl Encoder {
         bitrate_bps: u64,
     ) -> Result<Self, GpuError> {
         let (transform, name) = activate_hardware_encoder(device)?;
+        let amd = adapter_desc(device).is_ok_and(|desc| desc.VendorId == AMD_VENDOR_ID);
         // SAFETY: attribute store of the live transform.
         let attributes = unsafe { transform.GetAttributes() }.step("encoder attributes")?;
         // SAFETY: plain attribute setters; a synchronous encoder fails the cast below instead.
@@ -637,7 +641,7 @@ impl Encoder {
             .max(MIN_ENCODER_BITRATE_BPS);
         let codec: Option<ICodecAPI> = transform.cast().ok();
         if let Some(codec) = &codec {
-            apply_rate_control(codec, bitrate, true);
+            apply_rate_control(codec, bitrate, amd, true);
             set_codec(
                 codec,
                 &CODECAPI_AVLowLatencyMode,
@@ -693,7 +697,7 @@ impl Encoder {
         let mut effective_mean_bitrate = None;
         if let Some(codec) = &codec {
             // Some MFTs discard rate properties set before media type negotiation; reapply now.
-            apply_rate_control(codec, bitrate, false);
+            apply_rate_control(codec, bitrate, amd, false);
             effective_rate_control =
                 get_codec_u32(codec, &CODECAPI_AVEncCommonRateControlMode, "rate control");
             effective_mean_bitrate =
