@@ -108,25 +108,32 @@ pub(super) fn init_schema(conn: &Connection) -> Result<(), ChatStoreError> {
             CREATE INDEX IF NOT EXISTS idx_room_members_user
                 ON room_members (user_id);",
     )?;
-    migrate_rooms(conn)?;
+    add_missing_columns(
+        conn,
+        "rooms",
+        &[("password_hash", "TEXT"), ("parent", "TEXT")],
+    )?;
+    // Set only on tickets created to link a device; holds the name that device starts with.
+    add_missing_columns(conn, "recovery_tickets", &[("link_name", "TEXT")])?;
     migrate_known_users(conn)?;
     Ok(())
 }
 
-fn migrate_rooms(conn: &Connection) -> Result<(), ChatStoreError> {
-    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('rooms')")?;
+fn add_missing_columns(
+    conn: &Connection,
+    table: &'static str,
+    wanted: &[(&'static str, &'static str)],
+) -> Result<(), ChatStoreError> {
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info(?1)")?;
     let columns = stmt
-        .query_map([], |row| row.get::<_, String>(0))?
+        .query_map([table], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    for (column, ddl) in [
-        (
-            "password_hash",
-            "ALTER TABLE rooms ADD COLUMN password_hash TEXT",
-        ),
-        ("parent", "ALTER TABLE rooms ADD COLUMN parent TEXT"),
-    ] {
+    for (column, kind) in wanted {
         if !columns.iter().any(|c| c == column) {
-            conn.execute(ddl, [])?;
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"),
+                [],
+            )?;
         }
     }
     Ok(())

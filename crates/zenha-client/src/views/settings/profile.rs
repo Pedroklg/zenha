@@ -1,6 +1,7 @@
 //! Display name, avatar and account recovery controls.
 
 use super::*;
+use qrcodegen::{QrCode, QrCodeEcc};
 use zenha_protocol::MAX_RECOVERY_CODE_INPUT_LEN;
 
 const AVATAR_PREVIEW_SIZE: f32 = 48.0;
@@ -148,6 +149,76 @@ fn avatar_row(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<User
     }
 }
 
+const QR_MODULE: f32 = 4.0;
+const QR_QUIET_ZONE: i32 = 4;
+
+fn qr_code(ui: &mut egui::Ui, text: &str) {
+    let Ok(code) = QrCode::encode_text(text, QrCodeEcc::Low) else {
+        return;
+    };
+    let side = code.size() + 2 * QR_QUIET_ZONE;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a QR code has at most 177 modules per side"
+    )]
+    let px = |modules: i32| modules as f32 * QR_MODULE;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(px(side)), egui::Sense::hover());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Image, true, "QR code para vincular")
+    });
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, egui::Color32::WHITE);
+    for y in 0..code.size() {
+        for x in (0..code.size()).filter(|&x| code.get_module(x, y)) {
+            let min = rect.min + egui::vec2(px(x + QR_QUIET_ZONE), px(y + QR_QUIET_ZONE));
+            painter.rect_filled(
+                egui::Rect::from_min_size(min, egui::Vec2::splat(QR_MODULE)),
+                0.0,
+                egui::Color32::BLACK,
+            );
+        }
+    }
+}
+
+fn device_link_controls(
+    ui: &mut egui::Ui,
+    account: &mut AccountState,
+    now_unix_ms: u64,
+    actions: &mut Vec<UserAction>,
+) {
+    let Some(link) = &account.device_link else {
+        if ui.button("Vincular navegador ou celular").clicked() {
+            actions.push(UserAction::CreateDeviceLink);
+        }
+        return;
+    };
+    let Some(left_ms) = link
+        .expires_at_unix_ms
+        .checked_sub(now_unix_ms)
+        .filter(|ms| *ms > 0)
+    else {
+        account.device_link = None;
+        account.notice = Some("O link de vínculo expirou. Gere outro.".to_owned());
+        return;
+    };
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(left_ms));
+    ui.label("Leia o QR code no celular ou abra o link no outro navegador.");
+    qr_code(ui, &link.url.0);
+    let mut hide = false;
+    ui.horizontal(|ui| {
+        if ui.button("Copiar link").clicked() {
+            ui.ctx().copy_text(link.url.0.clone());
+        }
+        hide = ui.button("Ocultar").clicked();
+    });
+    ui.weak("Vale por 10 minutos e uma vez só. Não mande para ninguém: ele entra na sua conta.");
+    if hide {
+        account.device_link = None;
+    }
+}
+
 fn device_controls(ui: &mut egui::Ui, a: &mut AccountState, actions: &mut Vec<UserAction>) {
     ui.add_enabled_ui(!a.busy, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -174,6 +245,8 @@ fn device_controls(ui: &mut egui::Ui, a: &mut AccountState, actions: &mut Vec<Us
                 });
             }
         });
+        let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
+        device_link_controls(ui, a, now, actions);
         if let Some(devices) = &a.devices {
             for d in devices {
                 ui.horizontal_wrapped(|ui| {
@@ -213,6 +286,41 @@ mod tests {
     fn remove_avatar_is_enabled_only_with_a_photo() {
         assert!(!can_remove_avatar(None));
         assert!(can_remove_avatar(Some("0123456789abcdef")));
+    }
+
+    #[test]
+    fn device_link_shows_the_qr_code_until_it_expires() {
+        use egui_kittest::{Harness, kittest::Queryable as _};
+
+        let account = AccountState {
+            device_link: Some(crate::state::DeviceLink {
+                url: crate::state::SecretText("https://voz.exemplo/#vincular=X".to_owned()),
+                expires_at_unix_ms: 1_000,
+            }),
+            ..AccountState::default()
+        };
+        let mut harness = Harness::builder()
+            .with_size(egui::Vec2::new(560.0, 640.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut (AccountState, u64, Vec<UserAction>)| {
+                    device_link_controls(ui, &mut state.0, state.1, &mut state.2);
+                },
+                (account, 999, Vec::new()),
+            );
+        harness.run_steps(2);
+        assert!(harness.query_by_label("QR code para vincular").is_some());
+        assert!(harness.query_by_label("Copiar link").is_some());
+
+        harness.state_mut().1 = 1_000;
+        harness.run_steps(2);
+        assert!(harness.state().0.device_link.is_none());
+        harness
+            .get_by_label("Vincular navegador ou celular")
+            .click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().2, vec![UserAction::CreateDeviceLink]);
     }
 
     #[test]

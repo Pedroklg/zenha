@@ -76,6 +76,7 @@ pub enum UiCommand {
     RecoverAccount {
         code: String,
     },
+    CreateDeviceLink,
     ManageDevices {
         cached: Option<RecoveryCode>,
         unlink: Option<String>,
@@ -158,6 +159,7 @@ impl fmt::Debug for UiCommand {
                 .debug_struct("RecoverAccount")
                 .field("code", &"<redacted>")
                 .finish(),
+            Self::CreateDeviceLink => f.write_str("CreateDeviceLink"),
             Self::ManageDevices { .. } => f.write_str("ManageDevices"),
             Self::RotateRecoveryCode => f.write_str("RotateRecoveryCode"),
         }
@@ -394,6 +396,10 @@ pub enum UiEvent {
         user_id: String,
         device_secret: DeviceSecret,
         recovery_code: RecoveryCode,
+    },
+    DeviceLinkCreated {
+        code: RecoveryCode,
+        expires_at_unix_ms: u64,
     },
     DevicesUpdated {
         devices: Vec<zenha_protocol::LinkedDevice>,

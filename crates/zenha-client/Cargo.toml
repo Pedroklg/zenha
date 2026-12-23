@@ -19,6 +19,7 @@ chrono.workspace = true
 directories.workspace = true
 eframe.workspace = true
 image.workspace = true
+qrcodegen.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

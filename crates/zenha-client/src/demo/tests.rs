@@ -493,6 +493,12 @@ fn demo_initial_account_moderator_scope_and_people_management_work() {
     );
 
     // Account recovery and rotation work in demo mode.
+    session.send(UiCommand::CreateDeviceLink);
+    assert!(
+        drain(&mut session)
+            .iter()
+            .any(|e| matches!(e, UiEvent::DeviceLinkCreated { .. }))
+    );
     session.send(UiCommand::RotateRecoveryCode);
     assert!(
         drain(&mut session)

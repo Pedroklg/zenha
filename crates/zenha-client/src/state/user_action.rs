@@ -136,6 +136,7 @@ pub enum UserAction {
     SubmitRecoveryCode,
     DismissRecoveryPrompt,
     DismissAccountNotice,
+    CreateDeviceLink,
     ManageDevices {
         reveal: bool,
         unlink: Option<String>,

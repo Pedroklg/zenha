@@ -272,6 +272,13 @@ impl Translator {
                 device_secret,
                 recovery_code,
             }],
+            Event::DeviceLinkCreated {
+                code,
+                expires_at_unix_ms,
+            } => vec![UiEvent::DeviceLinkCreated {
+                code,
+                expires_at_unix_ms,
+            }],
             Event::DevicesUpdated {
                 devices,
                 code_valid,

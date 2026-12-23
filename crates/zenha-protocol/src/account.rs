@@ -25,6 +25,9 @@ pub const MAX_RECOVERY_CODE_INPUT_LEN: usize = 64;
 /// Lifetime of an administrator-issued single-use recovery ticket (24 hours).
 pub const RECOVERY_TICKET_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
+/// Lifetime of the single-use code that links a browser or another device (10 minutes).
+pub const DEVICE_LINK_TTL_MS: u64 = 10 * 60 * 1000;
+
 const CROCKFORD_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +108,56 @@ impl fmt::Debug for RecoveryCodeResponse {
     }
 }
 
-/// Response to `POST /admin/users/{user_id}/recovery-ticket`; `code` is shown only once.
+/// Body of `POST /account/device-link`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceLinkRequest {
+    pub device_secret: String,
+}
+
+impl fmt::Debug for DeviceLinkRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceLinkRequest")
+            .field("device_secret", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Body of `POST /account/link`, sent by the device being linked.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkDeviceRequest {
+    pub invite_code: String,
+    pub code: String,
+}
+
+impl fmt::Debug for LinkDeviceRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LinkDeviceRequest")
+            .field("invite_code", &"<redacted>")
+            .field("code", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Response to `POST /account/link`. The account keeps its recovery code.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkDeviceResponse {
+    pub user_id: String,
+    pub device_secret: String,
+    pub display_name: String,
+}
+
+impl fmt::Debug for LinkDeviceResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LinkDeviceResponse")
+            .field("user_id", &self.user_id)
+            .field("device_secret", &"<redacted>")
+            .field("display_name", &self.display_name)
+            .finish()
+    }
+}
+
+/// Response to `POST /admin/users/{user_id}/recovery-ticket` and `POST /account/device-link`;
+/// `code` is shown only once.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoveryTicketResponse {
     pub code: String,
@@ -228,6 +280,29 @@ pub struct DevicesResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_link_types_round_trip_and_redact_secrets() {
+        let ask = DeviceLinkRequest {
+            device_secret: "super-secret".to_owned(),
+        };
+        let link = LinkDeviceRequest {
+            invite_code: "super-secret".to_owned(),
+            code: "ABCDE-FGHJK-MNPQR-STVWX".to_owned(),
+        };
+        let done = LinkDeviceResponse {
+            user_id: "user-ana".to_owned(),
+            device_secret: "super-secret".to_owned(),
+            display_name: "Ana".to_owned(),
+        };
+        let json = serde_json::to_string(&(&ask, &link, &done)).unwrap();
+        let back: (DeviceLinkRequest, LinkDeviceRequest, LinkDeviceResponse) =
+            serde_json::from_str(&json).unwrap();
+        let dbg = format!("{back:?}");
+        assert_eq!(back, (ask, link, done));
+        assert!(!dbg.contains("super-secret"));
+        assert!(!dbg.contains("ABCDE"));
+    }
 
     #[test]
     fn account_types_round_trip_and_redact_secrets() {

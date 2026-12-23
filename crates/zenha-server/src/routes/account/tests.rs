@@ -1476,6 +1476,109 @@ async fn account_moderation_works_without_the_admin_password() {
 }
 
 #[tokio::test]
+async fn device_link_is_single_use_expires_and_keeps_the_recovery_code() {
+    let config = test_admin_config();
+    let store = seeded_store(&config.rooms);
+    let app = router(state_with(
+        config,
+        default_fake_dir(),
+        Some(store.clone()),
+        Duration::ZERO,
+    ));
+    let ana = register_user(&app, "ana", "Ana").await;
+    let post = async |uri: &str, body: serde_json::Value| {
+        let res = app
+            .clone()
+            .oneshot(json_req("POST", uri, None, &body.to_string()))
+            .await
+            .unwrap();
+        (res.status(), body_bytes(res).await)
+    };
+    let create = async |secret: &str| {
+        let (status, bytes) = post(
+            "/account/device-link",
+            serde_json::json!({ "device_secret": secret }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_slice::<RecoveryTicketResponse>(&bytes).unwrap()
+    };
+    let link = async |code: &str| {
+        post(
+            "/account/link",
+            serde_json::json!({ "invite_code": INVITE, "code": code }),
+        )
+        .await
+    };
+    let recover = async |code: &str| {
+        post(
+            "/account/recover",
+            serde_json::json!({ "invite_code": INVITE, "code": code, "display_name": "Ana" }),
+        )
+        .await
+    };
+
+    let (status, _) = post(
+        "/account/device-link",
+        serde_json::json!({ "device_secret": "unknown" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let replaced = create(&ana.device_secret).await;
+    let ticket = create(&ana.device_secret).await;
+    assert!(ticket.expires_at_unix_ms <= now_unix_ms() + zenha_protocol::DEVICE_LINK_TTL_MS);
+    assert_eq!(link(&replaced.code).await.0, StatusCode::UNAUTHORIZED);
+    // A link code must not work as a recovery code, which would rotate the saved one.
+    assert_eq!(recover(&ticket.code).await.0, StatusCode::UNAUTHORIZED);
+
+    let (status, bytes) = link(&ticket.code).await;
+    assert_eq!(status, StatusCode::OK);
+    let linked: zenha_protocol::LinkDeviceResponse = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!((&*linked.user_id, &*linked.display_name), ("ana", "Ana"));
+    assert_ne!(linked.device_secret, ana.device_secret);
+    assert_eq!(link(&ticket.code).await.0, StatusCode::UNAUTHORIZED);
+
+    let hash = |secret: &str| crate::secrets::hash_device_secret(secret);
+    for secret in [&ana.device_secret, &linked.device_secret] {
+        assert_eq!(
+            store.lookup_device_user(hash(secret)).await.unwrap(),
+            Some("ana".to_owned())
+        );
+    }
+
+    let code_hash = hash_recovery_code("ABCDE-FGHJK-MNPQR-STVWX").unwrap();
+    let now = now_unix_ms();
+    store
+        .create_device_link(hash(&ana.device_secret), code_hash.clone(), now, now - 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .link_device(code_hash, "late".to_owned(), "late".to_owned(), now)
+            .await
+            .unwrap(),
+        None
+    );
+
+    // Unlinking a device also cancels the link it may have created.
+    let pending = create(&linked.device_secret).await;
+    let (_, bytes) = post(
+        "/account/devices",
+        serde_json::json!({ "device_secret": ana.device_secret }),
+    )
+    .await;
+    let list: zenha_protocol::DevicesResponse = serde_json::from_slice(&bytes).unwrap();
+    let other = list.devices.iter().find(|d| !d.current).unwrap();
+    post(
+        "/account/devices",
+        serde_json::json!({ "device_secret": ana.device_secret, "unlink": other.id }),
+    )
+    .await;
+    assert_eq!(link(&pending.code).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn devices_are_scoped_to_the_account_and_unlink_rotates_recovery() {
     let config = test_admin_config();
     let store = seeded_store(&config.rooms);

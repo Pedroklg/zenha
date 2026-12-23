@@ -562,6 +562,7 @@ pub(super) fn apply_room_event(
         | UiEvent::AudioDevicesUpdated { .. }
         | UiEvent::AdminChanged { .. }
         | UiEvent::AccountReady { .. }
+        | UiEvent::DeviceLinkCreated { .. }
         | UiEvent::DevicesUpdated { .. }
         | UiEvent::RecoveryCodeRotated { .. }
         | UiEvent::AccountRecoveryRequired { .. }

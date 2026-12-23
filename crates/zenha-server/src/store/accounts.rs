@@ -337,6 +337,77 @@ impl ChatStore {
         .await
     }
 
+    /// Replaces the caller's pending device link. `None` for an unknown device secret.
+    pub async fn create_device_link(
+        &self,
+        secret_hash: String,
+        code_hash: String,
+        expires_at_unix_ms: u64,
+        now_unix_ms: u64,
+    ) -> Result<Option<String>, ChatStoreError> {
+        self.with_conn(move |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let found: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT user_id, last_name FROM devices WHERE secret_hash = ?1",
+                    params![secret_hash],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((user_id, name)) = found else {
+                return Ok(None);
+            };
+            tx.execute(
+                "DELETE FROM recovery_tickets
+                 WHERE expires_at_unix_ms <= ?1 OR (user_id = ?2 AND link_name IS NOT NULL)",
+                params![to_sql_ms(now_unix_ms), user_id],
+            )?;
+            tx.execute(
+                "INSERT INTO recovery_tickets (code_hash, user_id, expires_at_unix_ms, link_name)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![code_hash, user_id, to_sql_ms(expires_at_unix_ms), name],
+            )?;
+            tx.commit()?;
+            Ok(Some(user_id))
+        })
+        .await
+    }
+
+    /// Consumes a device link and adds the device, keeping the recovery code.
+    /// Returns `(user_id, display name)`, or `None` when the code is unknown, used or expired.
+    pub async fn link_device(
+        &self,
+        code_hash: String,
+        device_id: String,
+        secret_hash: String,
+        now_unix_ms: u64,
+    ) -> Result<Option<(String, String)>, ChatStoreError> {
+        self.with_conn(move |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let now_sql = to_sql_ms(now_unix_ms);
+            let linked: Option<(String, String)> = tx
+                .query_row(
+                    "DELETE FROM recovery_tickets
+                     WHERE code_hash = ?1 AND expires_at_unix_ms > ?2 AND link_name IS NOT NULL
+                     RETURNING user_id, link_name",
+                    params![code_hash, now_sql],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((user_id, name)) = linked else {
+                return Ok(None);
+            };
+            tx.execute(
+                "INSERT INTO devices (device_id, user_id, secret_hash, created_at_unix_ms, last_used_unix_ms, last_name)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+                params![device_id, user_id, secret_hash, now_sql, name],
+            )?;
+            tx.commit()?;
+            Ok(Some((user_id, name)))
+        })
+        .await
+    }
+
     /// Lists the caller's devices and optionally unlinks another one of them, which also
     /// replaces the recovery code the removed device may have saved.
     /// Returns `(devices, cached code still valid, removed)`, or `None` for an unknown secret.
@@ -525,7 +596,7 @@ fn recover_account_sync(
             let by_ticket: Option<String> = tx
                 .query_row(
                     "SELECT user_id FROM recovery_tickets
-                     WHERE code_hash = ?1 AND expires_at_unix_ms > ?2",
+                     WHERE code_hash = ?1 AND expires_at_unix_ms > ?2 AND link_name IS NULL",
                     params![code_hash, now_sql],
                     |row| row.get(0),
                 )
