@@ -94,6 +94,9 @@ impl App {
                 }
             }
         }
+        if let Some(text) = self.state.take_pending_copy() {
+            ctx.copy_text(text);
+        }
         let pending = self.state.take_pending_commands();
         self.send_commands(pending);
         if let Some(fetch) = self.state.take_personal_hook_fetch() {
@@ -372,9 +375,6 @@ impl App {
 
     pub(super) fn dispatch(&mut self, ctx: &egui::Context, actions: Vec<UserAction>) {
         let was_onboarding = matches!(self.state.screen, Screen::Onboarding);
-        if actions.contains(&UserAction::CopyInviteLink) {
-            ctx.copy_text(self.state.invite_link());
-        }
         if actions.contains(&UserAction::CopyPersonalHook)
             && let Some(url) = self.state.personal_hook_url()
         {

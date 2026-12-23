@@ -115,6 +115,15 @@ impl DemoSession {
                     },
                 );
             }
+            UiCommand::CreateRoomInvite { rooms } => {
+                self.schedule(
+                    Duration::ZERO,
+                    UiEvent::RoomInviteCreated {
+                        code: zenha_core::RoomKey(rooms.join(",")),
+                    },
+                );
+            }
+            UiCommand::AcceptRoomInvite { code } => self.accept_room_invite(&code),
             UiCommand::ManageDevices { cached, unlink } => {
                 self.handle_manage_devices(cached.is_some(), unlink.is_some());
             }

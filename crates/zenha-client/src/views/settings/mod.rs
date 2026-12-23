@@ -8,8 +8,8 @@ use crate::platform::settings::VoiceMode;
 use zenha_protocol::RoomSummary;
 
 use crate::state::{
-    AccountState, AdminState, AudioState, HotkeyState, MicLevelView, PersonalHookState,
-    SettingsConfirm, SettingsTab, UserAction,
+    AccountState, AdminState, AudioState, HotkeyState, InviteRooms, MicLevelView,
+    PersonalHookState, SettingsConfirm, SettingsTab, UserAction, invitable_rooms,
 };
 use crate::theme;
 
@@ -69,6 +69,7 @@ pub struct SettingsView<'a> {
     pub room_sounds: bool,
     pub muted_on_join: bool,
     pub invite_copied: bool,
+    pub invite_rooms: &'a InviteRooms,
     pub can_admin: bool,
     pub has_device_secret: bool,
     pub personal_hook: &'a PersonalHookState,
@@ -360,17 +361,51 @@ fn server_tab(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<
     ui.add_space(ROW_GAP);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = ROW_GAP;
-        if ui.button("Copiar link de convite").clicked() {
+        let copy = egui::Button::new("Copiar link de convite");
+        if ui.add_enabled(!view.invite_rooms.creating, copy).clicked() {
             actions.push(UserAction::CopyInviteLink);
         }
         if ui.button("Trocar servidor").clicked() {
             actions.push(UserAction::RequestChangeServer);
         }
     });
+    invite_rooms_controls(ui, view.invite_rooms, view.rooms, actions);
     if view.invite_copied {
         ui.add_space(CONTROL_GAP);
         ui.small(RichText::new("Link copiado.").color(theme::ACCENT_TEXT));
     }
 
     admin_section(ui, view.admin, view.rooms, actions);
+}
+
+fn invite_rooms_controls(
+    ui: &mut egui::Ui,
+    invite: &InviteRooms,
+    rooms: &[RoomSummary],
+    actions: &mut Vec<UserAction>,
+) {
+    let rooms = invitable_rooms(rooms);
+    if rooms.is_empty() {
+        return;
+    }
+    ui.add_space(ROW_GAP);
+    ui.label(RichText::new("Incluir salas privadas no convite").color(theme::TEXT_SECONDARY));
+    for room in rooms {
+        let mut selected = invite.selected.contains(&room.name);
+        let toggle = egui::Checkbox::new(&mut selected, room.display_title());
+        if ui.add_enabled(!invite.creating, toggle).changed() {
+            actions.push(UserAction::ToggleInviteRoom(room.name.clone()));
+        }
+    }
+    ui.small(
+        RichText::new(
+            "Quem entrar com o link vira membro das salas marcadas, sem precisar da senha. \
+             Vale por 7 dias ou até a senha da sala mudar.",
+        )
+        .color(theme::TEXT_SECONDARY),
+    );
+    if let Some(error) = &invite.error {
+        ui.add_space(CONTROL_GAP);
+        ui.small(RichText::new(error).color(theme::ERROR));
+    }
 }

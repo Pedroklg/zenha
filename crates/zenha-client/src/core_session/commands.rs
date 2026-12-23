@@ -50,6 +50,8 @@ pub(super) fn to_core(command: UiCommand) -> Command {
         UiCommand::Admin(action) => Command::Admin(action),
         UiCommand::RecoverAccount { code } => Command::RecoverAccount { code },
         UiCommand::CreateDeviceLink => Command::CreateDeviceLink,
+        UiCommand::CreateRoomInvite { rooms } => Command::CreateRoomInvite { rooms },
+        UiCommand::AcceptRoomInvite { code } => Command::AcceptRoomInvite { code },
         UiCommand::ManageDevices { cached, unlink } => Command::ManageDevices { cached, unlink },
         UiCommand::RotateRecoveryCode => Command::RotateRecoveryCode,
     }

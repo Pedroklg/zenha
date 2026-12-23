@@ -107,6 +107,7 @@ fn audio_harness(size: egui::Vec2, audio: AudioState) -> Harness<'static, AudioH
                         room_sounds: true,
                         muted_on_join: false,
                         invite_copied: false,
+                        invite_rooms: &InviteRooms::default(),
                         can_admin: true,
                         has_device_secret: false,
                         personal_hook: &state.personal_hook,
@@ -306,6 +307,7 @@ fn profile_account_section_supports_recovery_and_rotate_confirmation() {
                         room_sounds: true,
                         muted_on_join: false,
                         invite_copied: false,
+                        invite_rooms: &InviteRooms::default(),
                         can_admin: true,
                         has_device_secret: true,
                         personal_hook: &state.personal_hook,
@@ -386,5 +388,39 @@ fn profile_account_section_supports_recovery_and_rotate_confirmation() {
             .state()
             .actions
             .contains(&UserAction::ConfirmSettingsAction)
+    );
+}
+
+#[test]
+fn private_rooms_of_the_user_can_be_picked_for_the_invite() {
+    let vip = RoomSummary {
+        name: "vip".to_owned(),
+        title: "Sala VIP".to_owned(),
+        locked: true,
+        unlocked: true,
+        ..RoomSummary::default()
+    };
+    let closed = RoomSummary {
+        title: "Fechada".to_owned(),
+        unlocked: false,
+        ..vip.clone()
+    };
+    let mut harness = Harness::builder().build_ui_state(
+        move |ui, actions: &mut Vec<UserAction>| {
+            invite_rooms_controls(
+                ui,
+                &InviteRooms::default(),
+                &[vip.clone(), closed.clone()],
+                actions,
+            );
+        },
+        Vec::new(),
+    );
+    assert!(harness.query_by_label("Fechada").is_none());
+    harness.get_by_label("Sala VIP").click();
+    harness.run();
+    assert_eq!(
+        harness.state(),
+        &[UserAction::ToggleInviteRoom("vip".to_owned())]
     );
 }

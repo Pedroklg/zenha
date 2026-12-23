@@ -26,6 +26,13 @@ pub(super) fn describe(error: &SessionError) -> String {
         SessionError::RoomUnlockRateLimited => {
             "Muitas tentativas de senha. Espere um pouco e tente de novo.".to_owned()
         }
+        SessionError::RoomInviteRejected => {
+            "Salas do convite indisponíveis: o prazo acabou, a senha mudou ou o acesso foi retirado."
+                .to_owned()
+        }
+        SessionError::RoomInviteUnsupported => {
+            "Este servidor ainda não aceita salas no convite.".to_owned()
+        }
         SessionError::TokenServer(reason) => describe_token_server(reason),
         SessionError::Connection(reason) => describe_connection(reason),
         SessionError::InvalidInput(detail) => describe_invalid_input(detail),

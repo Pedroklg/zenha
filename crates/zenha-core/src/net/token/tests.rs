@@ -9,8 +9,8 @@ use zenha_protocol::{
 
 use super::errors::{
     admin_login_error, admin_status_error, avatar_status_error, chat_status_error,
-    recover_account_error, register_account_error, rotate_recovery_code_error, status_error,
-    token_status_error, unlock_status_error,
+    recover_account_error, register_account_error, room_invite_error, rotate_recovery_code_error,
+    status_error, token_status_error, unlock_status_error,
 };
 use super::{HttpTokenClient, INVITE_HEADER};
 use crate::api::SessionError;
@@ -98,6 +98,30 @@ fn room_lock_status_mapping() {
     );
     assert_eq!(
         unlock_status_error(StatusCode::UNAUTHORIZED, Some(INVALID_DEVICE_SECRET_ERROR)),
+        SessionError::DeviceSecretRejected
+    );
+}
+
+#[test]
+fn room_invite_errors_tell_an_old_server_from_a_refused_invite() {
+    for old in [StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED] {
+        assert_eq!(
+            room_invite_error(old, None),
+            SessionError::RoomInviteUnsupported
+        );
+    }
+    for refused in [
+        (StatusCode::NOT_FOUND, "room not found"),
+        (StatusCode::FORBIDDEN, "invalid room invite"),
+        (StatusCode::FORBIDDEN, ROOM_LOCKED_ERROR),
+    ] {
+        assert_eq!(
+            room_invite_error(refused.0, Some(refused.1)),
+            SessionError::RoomInviteRejected
+        );
+    }
+    assert_eq!(
+        room_invite_error(StatusCode::UNAUTHORIZED, Some(INVALID_DEVICE_SECRET_ERROR)),
         SessionError::DeviceSecretRejected
     );
 }

@@ -88,6 +88,8 @@ pub fn error_kind(error: &SessionError) -> &'static str {
         SessionError::RoomLocked(_) => "room_locked",
         SessionError::RoomPasswordRejected => "room_password_rejected",
         SessionError::RoomUnlockRateLimited => "room_unlock_rate_limited",
+        SessionError::RoomInviteRejected => "room_invite_rejected",
+        SessionError::RoomInviteUnsupported => "room_invite_unsupported",
         SessionError::Chat(_) => "chat",
         SessionError::Avatar(_) => "avatar",
         SessionError::AdminInvalidPassword => "admin_invalid_password",
@@ -395,6 +397,9 @@ impl BotEvent {
             | Event::RoomUnlocked { .. }
             | Event::AccountReady { .. }
             | Event::DeviceLinkCreated { .. }
+            | Event::RoomInviteCreated { .. }
+            | Event::RoomInviteAccepted
+            | Event::RoomInviteFailed(_)
             | Event::DevicesUpdated { .. }
             | Event::RecoveryCodeRotated { .. }
             | Event::AccountRecoveryRequired { .. }

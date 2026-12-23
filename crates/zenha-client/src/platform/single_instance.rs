@@ -8,7 +8,7 @@ use tokio::net::windows::named_pipe::{
 };
 use tokio::runtime::Runtime;
 
-const MAX_MESSAGE: u64 = 4096;
+const MAX_MESSAGE: u64 = 8192;
 const OPEN_RETRIES: u32 = 40;
 const OPEN_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(25);
 

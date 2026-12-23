@@ -57,6 +57,18 @@ pub trait TokenClient: Send + Sync + 'static {
     ) -> Result<zenha_protocol::RecoveryTicketResponse, SessionError> {
         Err(SessionError::AccountUnsupported)
     }
+    async fn create_room_invite(
+        &self,
+        _request: zenha_protocol::RoomInviteRequest,
+    ) -> Result<zenha_protocol::RoomInviteResponse, SessionError> {
+        Err(SessionError::RoomInviteUnsupported)
+    }
+    async fn accept_room_invite(
+        &self,
+        _request: zenha_protocol::AcceptRoomInviteRequest,
+    ) -> Result<zenha_protocol::AcceptRoomInviteResponse, SessionError> {
+        Err(SessionError::RoomInviteUnsupported)
+    }
     async fn rotate_recovery_code(
         &self,
         request: RotateRecoveryCodeRequest,
@@ -267,6 +279,30 @@ impl TokenClient for HttpTokenClient {
                 .post(self.url("/account/device-link"))
                 .json(&request),
             rotate_recovery_code_error,
+        )
+        .await
+    }
+
+    async fn create_room_invite(
+        &self,
+        request: zenha_protocol::RoomInviteRequest,
+    ) -> Result<zenha_protocol::RoomInviteResponse, SessionError> {
+        errors::send_account_request(
+            self.http.post(self.url("/room-invites")).json(&request),
+            errors::room_invite_error,
+        )
+        .await
+    }
+
+    async fn accept_room_invite(
+        &self,
+        request: zenha_protocol::AcceptRoomInviteRequest,
+    ) -> Result<zenha_protocol::AcceptRoomInviteResponse, SessionError> {
+        errors::send_account_request(
+            self.http
+                .post(self.url("/room-invites/accept"))
+                .json(&request),
+            errors::room_invite_error,
         )
         .await
     }

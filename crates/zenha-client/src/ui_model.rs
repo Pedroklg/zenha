@@ -77,6 +77,12 @@ pub enum UiCommand {
         code: String,
     },
     CreateDeviceLink,
+    CreateRoomInvite {
+        rooms: Vec<String>,
+    },
+    AcceptRoomInvite {
+        code: String,
+    },
     ManageDevices {
         cached: Option<RecoveryCode>,
         unlink: Option<String>,
@@ -160,6 +166,11 @@ impl fmt::Debug for UiCommand {
                 .field("code", &"<redacted>")
                 .finish(),
             Self::CreateDeviceLink => f.write_str("CreateDeviceLink"),
+            Self::CreateRoomInvite { rooms } => f
+                .debug_struct("CreateRoomInvite")
+                .field("rooms", rooms)
+                .finish(),
+            Self::AcceptRoomInvite { .. } => f.write_str("AcceptRoomInvite"),
             Self::ManageDevices { .. } => f.write_str("ManageDevices"),
             Self::RotateRecoveryCode => f.write_str("RotateRecoveryCode"),
         }
@@ -399,6 +410,15 @@ pub enum UiEvent {
     },
     DeviceLinkCreated {
         code: RecoveryCode,
+    },
+    RoomInviteCreated {
+        code: RoomKey,
+    },
+    RoomInviteAccepted,
+    RoomInviteFailed {
+        message: String,
+        /// Trying the same code again cannot work.
+        code_refused: bool,
     },
     DevicesUpdated {
         devices: Vec<zenha_protocol::LinkedDevice>,

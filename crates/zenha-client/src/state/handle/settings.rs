@@ -12,6 +12,7 @@ impl AppState {
         self.settings_confirm = None;
         self.name_draft.clone_from(&self.form.display_name);
         self.invite_copied = false;
+        self.invite_rooms.reset_selection();
         self.personal_hook.copied = false;
         self.request_personal_hook(false);
         self.admin.notice = None;

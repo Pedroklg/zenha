@@ -7,6 +7,7 @@ use zenha_protocol::{
 };
 
 use super::audio::{LobbyVoiceState, saved_volume_commands};
+use super::room_invite::{InviteRooms, PendingRoomInvite};
 use super::{AppState, Screen};
 use crate::cli::StartupLink;
 use crate::platform::settings::Settings;
@@ -227,8 +228,8 @@ impl AppState {
         }
     }
 
-    pub fn invite_link(&self) -> String {
-        crate::invite::format(self.form.server_url.trim(), &self.current_password())
+    pub fn invite_link(&self, rooms: Option<&str>) -> String {
+        crate::invite::format(self.form.server_url.trim(), &self.current_password(), rooms)
     }
 
     pub fn credentials(&self) -> Credentials {
@@ -278,6 +279,10 @@ impl AppState {
     }
 
     fn apply_invite(&mut self, invite: crate::invite::Invite) {
+        self.pending_room_invite = invite.rooms.map(|code| PendingRoomInvite {
+            server: invite.server.clone(),
+            code,
+        });
         self.form.server_url = invite.server.clone();
         self.form.invite_code = invite.password.clone();
         if invite.password.is_empty() {
@@ -338,6 +343,7 @@ impl AppState {
         self.account.reset_session();
         self.personal_hook.reset();
         self.invite_copied = false;
+        self.invite_rooms = InviteRooms::default();
         self.audio_configured = false;
         self.session_mic_sent = false;
         self.session_deafened = false;
@@ -354,6 +360,8 @@ impl AppState {
         if let Some(code) = recovery_code {
             self.account.busy = true;
             commands.push(UiCommand::RecoverAccount { code });
+        } else if self.has_device_secret() {
+            commands.extend(self.accept_pending_room_invite());
         }
         commands.extend(saved_volume_commands(&self.audio.participant_volumes));
         commands
@@ -401,6 +409,8 @@ impl AppState {
         self.onboarding.recovery_error = None;
         self.onboarding.password_visible = false;
         self.invite_copied = false;
+        self.invite_rooms = InviteRooms::default();
+        self.pending_room_invite = None;
         self.discard_pending_paste();
         self.screen = Screen::Onboarding;
         if was_in_room {
@@ -437,6 +447,7 @@ impl AppState {
         self.onboarding.link_pasted_server = None;
         self.onboarding.link_error = None;
         self.invite_copied = false;
+        self.invite_rooms = InviteRooms::default();
         let server = self.form.server_url.trim().to_owned();
         if !server.is_empty() {
             self.pending_credential_ops
@@ -586,7 +597,7 @@ mod tests {
     #[test]
     fn paste_invite_link_fills_server_and_password_preserving_name() {
         let mut state = AppState::new(&Settings::default(), None);
-        let link = crate::invite::format("https://voz.amigos.example", "café & 123");
+        let link = crate::invite::format("https://voz.amigos.example", "café & 123", None);
 
         state.handle_action(UserAction::ToggleInviteLink);
         assert!(state.onboarding.link_open);
@@ -621,10 +632,11 @@ mod tests {
         state.handle_action(UserAction::CopyInviteLink);
         assert!(state.invite_copied);
         assert_eq!(
-            crate::invite::parse(&state.invite_link()),
+            crate::invite::parse(&state.take_pending_copy().unwrap()),
             Some(crate::invite::Invite {
                 server: "http://localhost:8080".to_owned(),
                 password: "segredo-salvo".to_owned(),
+                rooms: None,
             })
         );
 
@@ -664,6 +676,7 @@ mod tests {
         state.apply_startup_link(StartupLink::Invite(crate::invite::Invite {
             server: "https://voz.exemplo.com".to_owned(),
             password: "segredo".to_owned(),
+            rooms: None,
         }));
         assert_eq!(state.screen, Screen::Onboarding);
         assert_eq!(state.form.server_url, "https://voz.exemplo.com");
@@ -681,6 +694,7 @@ mod tests {
         state.apply_startup_link(StartupLink::Invite(crate::invite::Invite {
             server: "https://novo.servidor.com".to_owned(),
             password: "nova".to_owned(),
+            rooms: None,
         }));
 
         assert_eq!(state.screen, Screen::Lobby);

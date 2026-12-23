@@ -273,6 +273,9 @@ impl Translator {
                 recovery_code,
             }],
             Event::DeviceLinkCreated { code, .. } => vec![UiEvent::DeviceLinkCreated { code }],
+            Event::RoomInviteCreated { code } => vec![UiEvent::RoomInviteCreated { code }],
+            Event::RoomInviteAccepted => vec![UiEvent::RoomInviteAccepted],
+            Event::RoomInviteFailed(error) => vec![room_invite_failed(&error)],
             Event::DevicesUpdated {
                 devices,
                 code_valid,
@@ -384,6 +387,9 @@ impl Translator {
                     | SessionError::Admin(_) => vec![UiEvent::AdminFailed {
                         message: describe(&error),
                     }],
+                    SessionError::RoomInviteRejected | SessionError::RoomInviteUnsupported => {
+                        vec![room_invite_failed(&error)]
+                    }
                     SessionError::NotInRoom => Vec::new(),
                     SessionError::Connection(_)
                     | SessionError::InvalidInput(_)
@@ -411,5 +417,15 @@ impl Translator {
             }
             None => Vec::new(),
         }
+    }
+}
+
+fn room_invite_failed(error: &SessionError) -> UiEvent {
+    UiEvent::RoomInviteFailed {
+        message: describe(error),
+        code_refused: matches!(
+            error,
+            SessionError::RoomInviteRejected | SessionError::RoomInviteUnsupported
+        ),
     }
 }

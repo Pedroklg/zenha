@@ -82,6 +82,12 @@ impl AppState {
                 recovery_code,
             } => self.on_account_ready(user_id, device_secret.0, recovery_code.0),
             UiEvent::DeviceLinkCreated { code } => self.on_device_link_created(&code.0),
+            UiEvent::RoomInviteCreated { code } => self.on_room_invite_created(&code.0),
+            UiEvent::RoomInviteAccepted => self.pending_room_invite = None,
+            UiEvent::RoomInviteFailed {
+                message,
+                code_refused,
+            } => self.on_room_invite_failed(message, code_refused),
             UiEvent::DevicesUpdated {
                 devices,
                 code_valid,
@@ -256,13 +262,15 @@ impl AppState {
         self.admin.people.loading = false;
         self.admin.set_error(message.clone());
         if !self.audio.open {
-            match &mut self.screen {
-                Screen::InRoom(room) => room.chat.set_notice(message),
-                Screen::Lobby | Screen::Connecting { .. } => {
-                    self.lobby_notice = Some(message);
-                }
-                Screen::Onboarding => {}
-            }
+            self.notify(message);
+        }
+    }
+
+    pub(super) fn notify(&mut self, message: String) {
+        match &mut self.screen {
+            Screen::InRoom(room) => room.chat.set_notice(message),
+            Screen::Lobby | Screen::Connecting { .. } => self.lobby_notice = Some(message),
+            Screen::Onboarding => {}
         }
     }
 

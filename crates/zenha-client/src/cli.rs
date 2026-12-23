@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn valid_invite_link_is_parsed() {
-        let link = invite::format("https://voz.exemplo.com", "segredo");
+        let link = invite::format("https://voz.exemplo.com", "segredo", None);
         let parsed = parse_args([&link]);
         assert_eq!(
             parsed,
@@ -154,6 +154,7 @@ mod tests {
                 debug: false,
                 diagnostics: false,
                 startup_link: StartupLink::Invite(Invite {
+                    rooms: None,
                     server: "https://voz.exemplo.com".to_owned(),
                     password: "segredo".to_owned(),
                 }),
@@ -224,7 +225,7 @@ mod tests {
                 startup_link: StartupLink::None,
             }
         );
-        let link = invite::format("https://voz.exemplo.com", "segredo");
+        let link = invite::format("https://voz.exemplo.com", "segredo", None);
         let parsed = parse_args(["--debug", link.as_str()]);
         assert!(parsed.debug && !parsed.diagnostics);
         assert!(matches!(parsed.startup_link, StartupLink::Invite(_)));
