@@ -13,7 +13,7 @@ export function Entry({
   link: EntryLink;
   current?: string;
   onCancel: () => void;
-  onEnter: (account: Account, recoveryCode?: string) => void;
+  onEnter: (account: Account, recoveryCode?: string, rooms?: string) => void;
 }) {
   const [mode, setMode] = useState<Mode>(link.link ? "link" : "new");
   const [error, setError] = useState<string>();
@@ -29,7 +29,8 @@ export function Entry({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const field = (name: string) => String(form.get(name) ?? "").trim();
-    const invite = knownInvite ?? parseEntry(field("invite")).invite ?? field("invite");
+    const typed = parseEntry(field("invite"));
+    const invite = knownInvite ?? typed.invite ?? field("invite");
     setBusy(true);
     setError(undefined);
     try {
@@ -56,6 +57,7 @@ export function Entry({
       onEnter(
         { userId: account.user_id, deviceSecret: account.device_secret, name, invite },
         account.recovery_code,
+        typed.rooms,
       );
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "invalid invite code") {

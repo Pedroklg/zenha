@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import {
+  createRoomInvite,
   type Device,
   devices as fetchDevices,
   newRecoveryCode,
@@ -9,7 +10,7 @@ import { canPickSpeaker } from "./cues.ts";
 import type { Session } from "./session.ts";
 import { chordLabel, chordOf, type ShortcutAction } from "./shortcuts.ts";
 import { type NoiseMode, useStore } from "./store.ts";
-import { inviteLink } from "./text.ts";
+import { invitableRooms, inviteLink } from "./text.ts";
 import { Avatar, CopyButton, Dialog } from "./ui.tsx";
 
 const lastUsed = new Intl.DateTimeFormat("pt-BR", { dateStyle: "medium" });
@@ -463,6 +464,68 @@ function Profile({
   );
 }
 
+function Invite({ session }: { session: Session }) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const [created, setCreated] = useState<{ key: string; code?: string; error?: string }>();
+  const [attempt, setAttempt] = useState(0);
+  const rooms = invitableRooms(session.rooms);
+  const chosen = rooms.map(({ name }) => name).filter((name) => picked.includes(name));
+  const key = chosen.join();
+  const current = created?.key === key ? created : undefined;
+
+  // The code is ready before the click: Safari only copies synchronously.
+  useEffect(() => {
+    if (!key) return;
+    let stale = false;
+    setCreated(undefined);
+    createRoomInvite(session.account, key.split(",")).then(
+      ({ code }) => stale || setCreated({ key, code }),
+      (failure) => stale || setCreated({ key, error: messageOf(failure) }),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [key, attempt]);
+
+  return (
+    <>
+      <h3>Convite</h3>
+      <p>Quem abrir o link entra neste servidor. Mande só para os seus amigos.</p>
+      {rooms.length > 0 && (
+        <>
+          <p>
+            Você pode incluir salas privadas: quem entrar com o link vira membro das salas marcadas,
+            sem precisar da senha. Vale por 7 dias ou até a senha da sala mudar.
+          </p>
+          {rooms.map(({ name, title }) => (
+            <Switch
+              key={name}
+              label={title || name}
+              checked={picked.includes(name)}
+              onChange={(on) =>
+                setPicked(on ? [...picked, name] : picked.filter((other) => other !== name))
+              }
+            />
+          ))}
+        </>
+      )}
+      {current?.error && (
+        <>
+          <Failure>{current.error}</Failure>
+          <button type="button" onClick={() => setAttempt(attempt + 1)}>
+            Tentar de novo
+          </button>
+        </>
+      )}
+      <CopyButton
+        text={inviteLink(location.origin, session.account.invite, current?.code)}
+        label="Copiar link"
+        disabled={chosen.length > 0 && !current?.code}
+      />
+    </>
+  );
+}
+
 function General({ session }: { session: Session }) {
   const { preferences } = session;
   const [hook, setHook] = useState<string>();
@@ -490,9 +553,7 @@ function General({ session }: { session: Session }) {
         onChange={(sounds) => session.updatePreferences({ sounds })}
       />
 
-      <h3>Convite</h3>
-      <p>Quem abrir o link entra neste servidor. Mande só para os seus amigos.</p>
-      <CopyButton text={inviteLink(location.origin, session.account.invite)} label="Copiar link" />
+      <Invite session={session} />
 
       <h3>Gamers Club</h3>
       {hook ? (

@@ -87,9 +87,11 @@ export class Session extends Store {
   watching?: string;
   notice?: string;
   rejected?: "invite" | "device";
+  pendingRooms?: string;
 
   #token = "";
   #attempt = 0;
+  #retryRooms = false;
   #loadingHistory?: number;
   #avatars = new Map<string, { version: string; url: string }>();
   #loadingAvatars = new Set<string>();
@@ -137,6 +139,7 @@ export class Session extends Store {
       this.roomsLoaded = true;
       this.#keepInvite(invite);
       this.changed();
+      if (this.#retryRooms) void this.acceptRooms();
     } catch (error) {
       if (invite !== this.account.invite) return;
       if (!this.roomsLoaded || (error instanceof api.ApiError && error.status === 401)) {
@@ -156,18 +159,36 @@ export class Session extends Store {
     return this.rooms.find((room) => room.name === name)?.title || name || "";
   }
 
-  setInvite(invite: string) {
+  setInvite(invite: string, rooms = this.pendingRooms) {
     this.account = { ...this.account, invite };
     this.rejected = undefined;
     saveAccount(this.account);
     this.changed();
     void this.refreshRooms();
+    void this.acceptRooms(rooms);
   }
 
   async unlock(room: string, password: string) {
     const { room: owner, room_key } = await api.unlockRoom(this.account, room, password);
     saveRoomKeys({ ...loadRoomKeys(), [owner]: room_key });
     await this.refreshRooms();
+  }
+
+  /** The code is kept until the server accepts or refuses it. */
+  async acceptRooms(code = this.pendingRooms) {
+    this.pendingRooms = code;
+    this.#retryRooms = false;
+    if (!code) return;
+    try {
+      await api.acceptRoomInvite(this.account, code);
+      this.pendingRooms = undefined;
+      await this.refreshRooms();
+    } catch (failure) {
+      if (!(failure instanceof api.ApiError)) throw failure;
+      if (failure.code === "invalid room invite") this.pendingRooms = undefined;
+      this.#retryRooms = failure.status === 0;
+      if (failure.status !== 0 && failure.status !== 401) this.setNotice(failure.message);
+    }
   }
 
   async join(name: string) {

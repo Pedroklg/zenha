@@ -59,6 +59,8 @@ function describe(status: number, code: string): string {
       return "Esse código não vale: ele já foi usado, expirou ou está errado.";
     case "invalid room password":
       return "Senha da sala incorreta.";
+    case "invalid room invite":
+      return "As salas deste convite não estão mais disponíveis: o prazo acabou ou a senha mudou.";
     case "room_locked":
       return "Esta sala tem senha.";
     case "room not found":
@@ -141,6 +143,16 @@ export const listRooms = async (account: Account, keys: Record<string, string>) 
 export const unlockRoom = (account: Account, room: string, password: string) =>
   json<{ room: string; room_key: string }>(`/rooms/${room}/unlock`, {
     body: { invite_code: account.invite, password, device_secret: account.deviceSecret },
+  });
+
+export const createRoomInvite = (account: Account, rooms: string[]) =>
+  json<{ code: string }>("/room-invites", {
+    body: { device_secret: account.deviceSecret, rooms },
+  });
+
+export const acceptRoomInvite = (account: Account, code: string) =>
+  json<{ rooms: string[] }>("/room-invites/accept", {
+    body: { invite_code: account.invite, device_secret: account.deviceSecret, code },
   });
 
 export const fetchToken = (account: Account, room: string, key?: string) =>

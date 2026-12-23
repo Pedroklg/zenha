@@ -1,3 +1,5 @@
+import type { RoomSummary } from "./api.ts";
+
 export const MAX_TEXT = 2000;
 const MAX_DATE_MS = 8.64e15;
 
@@ -76,7 +78,7 @@ export function summary(post: WebhookPost): Summary | undefined {
   return undefined;
 }
 
-export type Entry = { invite?: string; link?: string };
+export type Entry = { invite?: string; link?: string; rooms?: string };
 
 export function parseEntry(raw: string): Entry {
   const text = raw.trim();
@@ -87,11 +89,19 @@ export function parseEntry(raw: string): Entry {
   return {
     invite: params.get("senha") || undefined,
     link: params.get("vincular") || undefined,
+    rooms: params.get("salas") || undefined,
   };
 }
 
-export const inviteLink = (origin: string, invite: string) =>
-  `${origin}/#senha=${encodeURIComponent(invite)}`;
+export const inviteLink = (origin: string, invite: string, rooms?: string) =>
+  `${origin}/#senha=${encodeURIComponent(invite)}${rooms ? `&salas=${encodeURIComponent(rooms)}` : ""}`;
+
+export function invitableRooms(rooms: RoomSummary[]): RoomSummary[] {
+  const member = (room?: RoomSummary) => Boolean(room?.locked && room.unlocked);
+  return rooms.filter(
+    (room) => member(room) && !member(rooms.find(({ name }) => name === room.parent)),
+  );
+}
 
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png",
