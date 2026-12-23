@@ -94,11 +94,17 @@ export function Entry({
           </p>
         )}
         {mode === "link" && !link.link && (
-          <label>
-            Link de vínculo
-            <input name="link" required autoComplete="off" spellCheck={false} />
-            <small>No app do PC, abra Configurações e, em Conta, escolha “Vincular navegador ou celular”.</small>
-          </label>
+          <>
+            <ol>
+              <li>No app do PC, abra Configurações e vá em Dispositivos.</li>
+              <li>Clique em “Gerar link”.</li>
+              <li>No celular, leia o QR code com a câmera. No computador, copie o link e cole aqui.</li>
+            </ol>
+            <label>
+              Link de vínculo
+              <input name="link" required autoComplete="off" spellCheck={false} />
+            </label>
+          </>
         )}
         {mode !== "link" && !knownInvite && (
           <label>

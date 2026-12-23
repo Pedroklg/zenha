@@ -302,6 +302,13 @@ input[role="switch"]:checked::before {
 .entry p:not(.brand, .error) {
   color: var(--weak);
 }
+.entry ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--weak);
+}
 .entry button {
   min-height: 46px;
 }
