@@ -234,6 +234,8 @@ chmod 0644 "${COMPOSE_FILE}"
 
 cat <<'EOF' >"${CADDY_FILE}"
 {$TOKEN_DOMAIN} {$RTC_DOMAIN} {
+	encode
+
 	@internal path /internal/*
 	respond @internal 404
 

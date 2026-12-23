@@ -84,7 +84,7 @@ sequenceDiagram
 
 ## Audio
 
-1. The microphone is captured by the SDK's platform audio (Off mode) or by WASAPI plus RNNoise (Reduced) or DPDFNet-2 with automatic RNNoise fallback (Enhanced, default), then encoded to Opus.
+1. The microphone is captured by the SDK's platform audio (Off mode) or by WASAPI plus RNNoise (Reduced) or DPDFNet-2 with automatic RNNoise fallback (Enhanced, default), then encoded to Opus. The web app runs the same DPDFNet-2 model with ONNX Runtime Web in a worker and falls back to the browser's own suppression.
 2. LiveKit forwards the track without transcoding.
 3. Each receiver decodes, mixes and plays it.
 

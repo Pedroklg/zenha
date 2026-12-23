@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Account } from "./api.ts";
+import type { Shortcuts } from "./shortcuts.ts";
 
 export class Store {
   #listeners = new Set<() => void>();
@@ -22,10 +23,19 @@ export function useStore(store: Store) {
   useSyncExternalStore(store.subscribe, store.version);
 }
 
+export type NoiseMode = "enhanced" | "reduced" | "off";
+
 export type Preferences = {
   microphone?: string;
-  noiseSuppression: boolean;
+  speaker?: string;
+  noise: NoiseMode;
+  gate: boolean;
+  gateDb: number;
   echoCancellation: boolean;
+  pushToTalk: boolean;
+  shortcuts: Shortcuts;
+  mutedOnJoin: boolean;
+  sounds: boolean;
   volumes: Record<string, number>;
 };
 
@@ -48,8 +58,14 @@ export const forgetAccount = () => {
   localStorage.removeItem("zenha.room-keys");
 };
 export const loadPreferences = (): Preferences => ({
-  noiseSuppression: true,
+  noise: "enhanced",
+  gate: true,
+  gateDb: -45,
   echoCancellation: true,
+  pushToTalk: false,
+  shortcuts: {},
+  mutedOnJoin: false,
+  sounds: true,
   volumes: {},
   ...read<Partial<Preferences>>("zenha.preferences"),
 });

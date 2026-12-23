@@ -87,6 +87,9 @@ export function parseEntry(raw: string): Entry {
   };
 }
 
+export const inviteLink = (origin: string, invite: string) =>
+  `${origin}/#senha=${encodeURIComponent(invite)}`;
+
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",

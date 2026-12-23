@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use zenha_protocol::{AvatarUploadResponse, validate_avatar_version, validate_client_id};
 
@@ -115,11 +115,9 @@ pub(super) async fn get_avatar(
 
     Ok((
         [
-            (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static(cache_control),
-            ),
+            (header::CONTENT_TYPE, "image/png".to_owned()),
+            (header::CACHE_CONTROL, cache_control.to_owned()),
+            (header::ETAG, format!("\"{version}\"")),
         ],
         png,
     )
@@ -255,6 +253,10 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(
+            res.headers()[header::ETAG],
+            format!("\"{}\"", uploaded.version)
+        );
         assert_eq!(
             res.headers()[header::CACHE_CONTROL],
             "private, max-age=31536000, immutable"

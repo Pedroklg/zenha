@@ -3,6 +3,7 @@ WORKDIR /web
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY web/ ./
+COPY crates/zenha-core/third_party/dpdfnet /crates/zenha-core/third_party/dpdfnet
 RUN bun run build
 
 FROM rust:1.97-slim AS build
