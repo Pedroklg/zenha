@@ -1,8 +1,8 @@
 # Zenha
 
-Voice rooms for friends who play together on Windows. See who's online, talk while you play and join a Gamers Club match from the room chat.
+Voice rooms for friends who play together, on Windows or in the browser. See who's online, talk while you play and join a Gamers Club match from the room chat.
 
-**[Download for Windows x64](https://github.com/Pedroklg/zenha/releases/latest)** · [Gamers Club setup](#gamers-club) · [Host a server](docs/deploy.md) · [Build from source](#building-from-source)
+**[Download for Windows x64](https://github.com/Pedroklg/zenha/releases/latest)** · [Website](https://get-zenha.pgcs.dev) · [In the browser](#in-the-browser) · [Gamers Club setup](#gamers-club) · [Host a server](docs/deploy.md) · [Build from source](#building-from-source)
 
 ![A voice room with a live screen share available, Gamers Club lobby and match cards, and an image shared in chat](docs/images/chat.png)
 
@@ -28,6 +28,15 @@ Want to explore on your own? Run `zenha.exe --demo` to try simulated rooms, mess
 - **In-game controls** — Mute, deafen or talk with global hotkeys. Audio cues tell you when friends join or leave. Windows may block shortcuts if the game runs as administrator.
 - **Screen sharing** — Share a window or monitor at up to 1080p60 with app or system audio. Zenha uses GPU H.264 encoding and tries a direct connection to the first viewer, with server fallback.
 - **Chat** — Save messages, send files up to 50 MB and open [images in the built-in viewer](docs/images/image-viewer.png). Collapse chat while watching a stream and check the unread badge later.
+
+## In the browser
+
+Every Zenha server also serves a web app for computers and phones. Open the group's invite link in a browser and enter a room without installing anything. It has voice, chat, files and the screens your friends share.
+
+![The web app with fictional data: rooms on the left, a shared screen in the middle and chat on the right](docs/images/web.png)
+
+- **Same account** — In the Windows app, open **Configurações → Dispositivos** and select **Gerar link**. Scan the QR code with your phone or paste the link in the browser.
+- **Windows app only** — Hotkeys that work inside a game need the Windows app. To share your screen from the browser, use a computer.
 
 ## Light on the PC
 
