@@ -31,7 +31,7 @@ Plano e tasks: `docs/plan.md`. Arquitetura: `docs/architecture.md`. Decisões: `
 
 ## Versões de referência (crates.io, 2026-12-15)
 
-`livekit` 0.13.0 (fork `Pedroklg/rust-sdks`, branch `zenha-0.13.0`), `libwebrtc` 0.5.0, `eframe` 0.38.1, `windows` 0.101.0 (WASAPI direto em `zenha-core/src/audio/wasapi_sys.rs`, sem a crate `wasapi`).
+`livekit` 0.15.0 (fork `Pedroklg/rust-sdks`, branch `zenha-0.15.0`), `libwebrtc` 0.5.2, `eframe` 0.38.1, `windows` 0.101.0 (WASAPI direto em `zenha-core/src/audio/wasapi_sys.rs`, sem a crate `wasapi`).
 
 O SDK do LiveKit muda a API quase toda semana. Antes de usar uma função dele, confira a assinatura no código da versão fixada (`~/.cargo/registry/src/`) ou nos exemplos do repositório `livekit/rust-sdks`; não confie na memória.
 

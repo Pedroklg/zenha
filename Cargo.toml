@@ -27,7 +27,7 @@ egui_kittest = { version = "0.38", features = ["eframe"] }
 futures-util = { version = "0.3", default-features = false }
 http-body-util = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-livekit = { version = "=0.13.0", default-features = false, features = ["native", "rustls-tls-webpki-roots"] }
+livekit = { version = "=0.15.0", default-features = false, features = ["native", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -126,6 +126,6 @@ codegen-units = 16
 strip = "debuginfo"
 
 [patch.crates-io]
-webrtc-sys = { git = "https://github.com/Pedroklg/rust-sdks", rev = "831fb58968630db838c61ead771beca29fcb6265" }
-libwebrtc = { git = "https://github.com/Pedroklg/rust-sdks", rev = "831fb58968630db838c61ead771beca29fcb6265" }
-livekit = { git = "https://github.com/Pedroklg/rust-sdks", rev = "831fb58968630db838c61ead771beca29fcb6265" }
+webrtc-sys = { git = "https://github.com/Pedroklg/rust-sdks", rev = "5350ac15ca791d25fd3b4594cec6af6a14dbf1ae" }
+libwebrtc = { git = "https://github.com/Pedroklg/rust-sdks", rev = "5350ac15ca791d25fd3b4594cec6af6a14dbf1ae" }
+livekit = { git = "https://github.com/Pedroklg/rust-sdks", rev = "5350ac15ca791d25fd3b4594cec6af6a14dbf1ae" }
