@@ -42,7 +42,6 @@ pub(super) fn valid_settings() -> Settings {
         ptt_hotkey: None,
         close_to_tray: true,
         room_sounds: true,
-        dismissed_update_version: None,
         avatar_version: None,
         room_keys: Default::default(),
         chat_open: true,

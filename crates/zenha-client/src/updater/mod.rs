@@ -32,6 +32,13 @@ pub struct InstallerAsset {
     pub sha256: [u8; 32],
 }
 
+/// The latest release could not be read: no network, GitHub's hourly limit or an invalid answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckFailed;
+
+/// `Ok(None)` means the running version is the latest one.
+pub type CheckResult = Result<Option<AvailableUpdate>, CheckFailed>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AvailableUpdate {
     pub version: String,

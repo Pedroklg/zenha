@@ -13,7 +13,9 @@ use crate::platform::settings::VoiceMode;
 use crate::platform::tray::{NotificationAction, TrayNotification, gc_notification};
 #[cfg(windows)]
 use crate::platform::tray::{Tray, TrayAction};
-use crate::state::{AppState, Screen, UserAction, display_name_error, room_display_title};
+use crate::state::{
+    AppState, Screen, UpdatePhase, UserAction, display_name_error, room_display_title,
+};
 use crate::views;
 #[cfg(any(windows, test))]
 use crate::views::webhook_summary::Summary;
@@ -30,7 +32,7 @@ impl eframe::App for App {
         self.pump_session(ctx);
         self.sync_renderers();
         self.prune_avatars(ctx);
-        self.pump_update();
+        self.pump_update(ctx);
         self.pump_update_download(ctx);
         self.pump_demo_update(ctx);
         self.pump_personal_hook();
@@ -127,6 +129,7 @@ impl eframe::App for App {
         let show_password = self.state.show_password_field();
         let ptt_hint = self.state.push_to_talk_hint();
         let update_banner = self.state.visible_update_banner();
+        let update_check = self.state.update_check().clone();
         let had_update_dialog = self.state.is_update_confirming();
         let can_save_name = self.state.can_save_name();
         let has_device_secret = self.state.has_device_secret();
@@ -219,6 +222,10 @@ impl eframe::App for App {
                 hotkeys,
                 close_to_tray: *close_to_tray,
                 room_sounds: *room_sounds,
+                update_check: &update_check,
+                can_start_update: update_banner
+                    .as_ref()
+                    .is_some_and(|b| b.can_install && b.phase == UpdatePhase::Available),
                 muted_on_join: *muted_on_join,
                 invite_copied: *invite_copied,
                 invite_rooms,

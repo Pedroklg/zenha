@@ -3,12 +3,14 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use eframe::egui;
 use serde::Deserialize;
 
 use super::version::{next_demo_version, parse_semver};
 use super::{
-    AvailableUpdate, DEFAULT_RELEASES_REPO, InstallerAsset, MAX_INSTALLER_BYTES, USER_AGENT,
+    AvailableUpdate, CheckFailed, CheckResult, DEFAULT_RELEASES_REPO, InstallerAsset,
+    MAX_INSTALLER_BYTES, USER_AGENT,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -203,93 +205,56 @@ pub fn demo_available_update() -> AvailableUpdate {
     }
 }
 
-pub fn spawn_check(ctx: egui::Context) -> Option<mpsc::Receiver<AvailableUpdate>> {
+pub fn spawn_check(ctx: egui::Context, tx: mpsc::Sender<CheckResult>) {
     let repo = resolve_releases_repo(option_env!("ZENHA_RELEASES_REPO"));
-    let url = latest_release_url(repo);
-    let current_version = env!("CARGO_PKG_VERSION");
-
-    let (tx, rx) = mpsc::channel();
-    match std::thread::Builder::new()
+    let thread_tx = tx.clone();
+    let spawned = std::thread::Builder::new()
         .name("update-check".into())
         .spawn(move || {
-            if let Some(update) = fetch_latest_release(&url, repo, current_version)
-                && tx.send(update).is_ok()
-            {
+            let result = fetch_latest_release(repo).map_err(|err| {
+                tracing::info!(err = %format!("{err:#}"), "update check failed");
+                CheckFailed
+            });
+            if thread_tx.send(result).is_ok() {
                 ctx.request_repaint();
             }
-        }) {
-        Ok(_) => Some(rx),
-        Err(err) => {
-            tracing::debug!(%err, "could not spawn update check thread");
-            None
-        }
+        });
+    if let Err(err) = spawned {
+        tracing::info!(%err, "could not spawn update check thread");
+        let _ = tx.send(Err(CheckFailed));
     }
 }
 
-fn fetch_latest_release(url: &str, repo: &str, current_version: &str) -> Option<AvailableUpdate> {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
+fn fetch_latest_release(repo: &str) -> anyhow::Result<Option<AvailableUpdate>> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-    {
-        Ok(rt) => rt,
-        Err(err) => {
-            tracing::debug!(%err, "could not initialize runtime for update check");
-            return None;
-        }
-    };
-
+        .context("start the runtime")?;
     zenha_core::install_crypto_provider();
-    runtime.block_on(async {
-        let client = match reqwest::Client::builder()
+    let release: GitHubRelease = runtime.block_on(async {
+        reqwest::Client::builder()
             .https_only(true)
             .timeout(REQUEST_TIMEOUT)
             .build()
-        {
-            Ok(client) => client,
-            Err(err) => {
-                tracing::debug!(%err, "could not build update check http client");
-                return None;
-            }
-        };
-
-        let response = match client
-            .get(url)
+            .context("build the http client")?
+            .get(latest_release_url(repo))
             .header(reqwest::header::USER_AGENT, USER_AGENT)
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .send()
             .await
-        {
-            Ok(resp) => resp,
-            Err(err) => {
-                tracing::debug!(%err, "update check request failed");
-                return None;
-            }
-        };
-
-        let response = match response.error_for_status() {
-            Ok(resp) => resp,
-            Err(err) => {
-                tracing::debug!(%err, "update check returned non-success status");
-                return None;
-            }
-        };
-
-        let release: GitHubRelease = match response.json().await {
-            Ok(release) => release,
-            Err(err) => {
-                tracing::debug!(%err, "could not decode github release payload");
-                return None;
-            }
-        };
-
-        evaluate_release(
-            current_version,
-            repo,
-            &release.tag_name,
-            &release.html_url,
-            release.prerelease,
-            release.draft,
-            &release.assets,
-        )
-    })
+            .and_then(reqwest::Response::error_for_status)
+            .context("query the latest release")?
+            .json()
+            .await
+            .context("decode the release")
+    })?;
+    Ok(evaluate_release(
+        env!("CARGO_PKG_VERSION"),
+        repo,
+        &release.tag_name,
+        &release.html_url,
+        release.prerelease,
+        release.draft,
+        &release.assets,
+    ))
 }

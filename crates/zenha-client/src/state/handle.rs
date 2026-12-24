@@ -233,6 +233,10 @@ impl AppState {
                 self.pending_save = Some(self.settings_snapshot());
                 Vec::new()
             }
+            UserAction::CheckForUpdates => {
+                self.check_for_updates();
+                Vec::new()
+            }
             UserAction::StartUpdate => {
                 self.start_update();
                 Vec::new()
