@@ -9,7 +9,7 @@ use zenha_protocol::RoomSummary;
 
 use crate::state::{
     AccountState, AdminState, AudioState, HotkeyState, InviteRooms, MicLevelView,
-    PersonalHookState, SettingsConfirm, SettingsTab, UserAction, invitable_rooms,
+    PersonalHookState, SettingsConfirm, SettingsTab, UpdateCheck, UserAction, invitable_rooms,
 };
 use crate::theme;
 
@@ -69,6 +69,8 @@ pub struct SettingsView<'a> {
     pub hotkeys: &'a HotkeyState,
     pub close_to_tray: bool,
     pub room_sounds: bool,
+    pub update_check: &'a UpdateCheck,
+    pub can_start_update: bool,
     pub muted_on_join: bool,
     pub invite_copied: bool,
     pub invite_rooms: &'a InviteRooms,
@@ -354,6 +356,42 @@ fn general_tab(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<Use
     {
         actions.push(UserAction::SetRoomSounds(room_sounds));
     }
+    update_section(ui, view, actions);
+}
+
+fn update_section(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<UserAction>) {
+    section_heading(ui, "Atualizações", true);
+    ui.label(concat!("Versão instalada: ", env!("CARGO_PKG_VERSION")));
+    ui.add_space(ROW_GAP);
+    let checking = *view.update_check == UpdateCheck::Checking;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = ROW_GAP;
+        let check = egui::Button::new("Verificar atualizações");
+        if ui.add_enabled(!checking, check).clicked() {
+            actions.push(UserAction::CheckForUpdates);
+        }
+        if view.can_start_update && theme::accent_button_ui(ui, "Atualizar").clicked() {
+            actions.extend([UserAction::CloseSettings, UserAction::StartUpdate]);
+        }
+    });
+    let (text, color) = match view.update_check {
+        UpdateCheck::Idle => return,
+        UpdateCheck::Checking => ("Verificando…".to_owned(), theme::TEXT_SECONDARY),
+        UpdateCheck::UpToDate => (
+            "Você já está na versão mais recente.".to_owned(),
+            theme::TEXT_SECONDARY,
+        ),
+        UpdateCheck::Found(version) => (
+            format!("Nova versão {version} disponível."),
+            theme::ACCENT_TEXT,
+        ),
+        UpdateCheck::Failed => (
+            "Não foi possível verificar agora. Tente de novo daqui a alguns minutos.".to_owned(),
+            theme::ERROR,
+        ),
+    };
+    ui.add_space(CONTROL_GAP);
+    ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
 }
 
 fn server_tab(ui: &mut egui::Ui, view: &mut SettingsView<'_>, actions: &mut Vec<UserAction>) {

@@ -38,6 +38,14 @@ impl App {
         let update_effects = self.state.take_update_effects();
         for effect in update_effects {
             match effect {
+                UpdateEffect::Check => {
+                    if self.is_demo {
+                        self.state
+                            .finish_update_check(Ok(Some(updater::demo_available_update())));
+                    } else {
+                        updater::spawn_check(ctx.clone(), self.update_check_tx.clone());
+                    }
+                }
                 UpdateEffect::StartDownload { id, version, asset } => {
                     if self.is_demo {
                         self.demo_download = Some(DemoUpdateDownload {

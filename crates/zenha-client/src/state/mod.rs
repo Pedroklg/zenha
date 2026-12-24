@@ -44,7 +44,7 @@ use room_invite::PendingRoomInvite;
 pub use room_invite::{InviteRooms, invitable_rooms};
 pub use room_lock::{RoomPasswordDialog, SecretText, sidebar_order};
 pub use share::{LocalShare, SharePicker, ShareState, WatchState, aspect_fit};
-pub use update::{UpdateBanner, UpdateEffect, UpdatePhase};
+pub use update::{UpdateBanner, UpdateCheck, UpdateEffect, UpdatePhase};
 pub use user_action::UserAction;
 pub use webhooks::CreatedWebhookNotice;
 
@@ -243,7 +243,7 @@ impl AppState {
             session_deafened: false,
             last_refresh: None,
             pending_save: None,
-            update: UpdateState::with_dismissed(settings.dismissed_update_version.clone()),
+            update: UpdateState::default(),
             pending_update_effects: Vec::new(),
             pending_move_notice: None,
             pending_gc_notifications: Vec::new(),
@@ -332,7 +332,6 @@ impl AppState {
             ptt_hotkey: self.hotkeys.ptt.clone(),
             close_to_tray: self.close_to_tray,
             room_sounds: self.room_sounds,
-            dismissed_update_version: self.update.dismissed_version.clone(),
             avatar_version: self.avatar_version.clone(),
             room_keys: self.room_keys.clone(),
             chat_open: self.chat_open,

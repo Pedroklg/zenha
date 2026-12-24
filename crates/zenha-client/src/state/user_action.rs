@@ -97,6 +97,7 @@ pub enum UserAction {
     Watch(String),
     StopWatching,
     ToggleFullscreen,
+    CheckForUpdates,
     StartUpdate,
     ConfirmUpdate,
     CancelUpdateConfirm,

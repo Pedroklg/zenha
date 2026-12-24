@@ -28,7 +28,7 @@ use crate::platform::tray::Tray;
 use crate::state::{AppState, Screen};
 use crate::theme;
 use crate::ui_model::SessionPort;
-use crate::updater::{self, AvailableUpdate, UpdateDownloadEvent};
+use crate::updater::{self, CheckResult, UpdateDownloadEvent};
 use crate::views;
 
 #[cfg(any(windows, test))]
@@ -92,7 +92,9 @@ pub struct App {
     file_dialog_open: bool,
     personal_hook_tx: Sender<(u64, Result<String, String>)>,
     personal_hook_rx: Receiver<(u64, Result<String, String>)>,
-    update_rx: Option<Receiver<AvailableUpdate>>,
+    update_check_tx: Sender<CheckResult>,
+    update_check_rx: Receiver<CheckResult>,
+    next_update_check: Option<Instant>,
     update_download_tx: Sender<UpdateDownloadEvent>,
     update_download_rx: Receiver<UpdateDownloadEvent>,
     active_download: Option<updater::DownloadHandle>,
@@ -154,14 +156,11 @@ impl App {
         let (file_dialog_tx, file_dialog_rx) = channel();
         let (personal_hook_tx, personal_hook_rx) = channel();
         let (update_download_tx, update_download_rx) = channel();
-        let update_rx = if demo_flag {
-            state.set_can_auto_update(true);
+        let (update_check_tx, update_check_rx) = channel();
+        state.set_can_auto_update(demo_flag || updater::is_installed_exe());
+        if demo_flag {
             state.set_available_update(updater::demo_available_update());
-            None
-        } else {
-            state.set_can_auto_update(updater::is_installed_exe());
-            updater::spawn_check(ctx.clone())
-        };
+        }
         #[cfg(windows)]
         let forwarded_links = instance.map(|listener| {
             let _ = listener.ctx.set(ctx.clone());
@@ -198,7 +197,9 @@ impl App {
             file_dialog_open: false,
             personal_hook_tx,
             personal_hook_rx,
-            update_rx,
+            update_check_tx,
+            update_check_rx,
+            next_update_check: (!demo_flag).then(Instant::now),
             update_download_tx,
             update_download_rx,
             active_download: None,

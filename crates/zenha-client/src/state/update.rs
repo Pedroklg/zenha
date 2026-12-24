@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use super::{AppState, Screen};
 use crate::ui_model::UiCommand;
-use crate::updater::{AvailableUpdate, InstallerAsset, UpdateDownloadEvent, should_show_update};
+use crate::updater::{
+    AvailableUpdate, CheckFailed, CheckResult, InstallerAsset, UpdateDownloadEvent,
+    should_show_update,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum UpdatePhase {
@@ -19,6 +22,17 @@ pub enum UpdatePhase {
     Failed(String),
 }
 
+/// Result of the last query for a new version, shown in the settings.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UpdateCheck {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Found(String),
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateBanner {
     pub version: String,
@@ -29,6 +43,7 @@ pub struct UpdateBanner {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateEffect {
+    Check,
     StartDownload {
         id: u64,
         version: String,
@@ -45,7 +60,8 @@ pub enum UpdateEffect {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct UpdateState {
     pub(super) available: Option<AvailableUpdate>,
-    pub(super) dismissed_version: Option<String>,
+    dismissed_version: Option<String>,
+    check: UpdateCheck,
     pub(super) can_auto_update: bool,
     pub(super) phase: UpdatePhase,
     confirmed_in_room: bool,
@@ -54,13 +70,6 @@ pub(super) struct UpdateState {
 }
 
 impl UpdateState {
-    pub(super) fn with_dismissed(dismissed_version: Option<String>) -> Self {
-        Self {
-            dismissed_version,
-            ..Self::default()
-        }
-    }
-
     pub(super) fn on_left_room(&mut self) {
         self.confirmed_in_room = false;
         if matches!(self.phase, UpdatePhase::Confirming) {
@@ -72,6 +81,35 @@ impl UpdateState {
 impl AppState {
     pub fn set_can_auto_update(&mut self, can_auto_update: bool) {
         self.update.can_auto_update = can_auto_update;
+    }
+
+    pub fn update_check(&self) -> &UpdateCheck {
+        &self.update.check
+    }
+
+    pub fn begin_update_check(&mut self) {
+        if self.update.check != UpdateCheck::Checking {
+            self.update.check = UpdateCheck::Checking;
+            self.pending_update_effects.push(UpdateEffect::Check);
+        }
+    }
+
+    pub fn finish_update_check(&mut self, result: CheckResult) {
+        self.update.check = match result {
+            Ok(Some(update)) => {
+                let version = update.version.clone();
+                self.set_available_update(update);
+                UpdateCheck::Found(version)
+            }
+            Ok(None) => UpdateCheck::UpToDate,
+            Err(CheckFailed) => UpdateCheck::Failed,
+        };
+    }
+
+    /// Check asked by the user: also brings back a notice closed in this run.
+    pub(super) fn check_for_updates(&mut self) {
+        self.update.dismissed_version = None;
+        self.begin_update_check();
     }
 
     pub fn set_available_update(&mut self, update: AvailableUpdate) {
@@ -245,7 +283,6 @@ impl AppState {
         self.update.confirmed_in_room = false;
         if let Some(update) = &self.update.available {
             self.update.dismissed_version = Some(update.version.clone());
-            self.pending_save = Some(self.settings_snapshot());
         }
     }
 
@@ -294,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn available_update_dismisses_and_reappears_for_newer_version() {
+    fn dismissed_update_reappears_for_newer_version_manual_check_or_restart() {
         let mut state =
             AppState::new_with_build_default(&valid_settings(), Some("segredo".to_owned()), None);
         assert_eq!(state.visible_update(), None);
@@ -309,21 +346,56 @@ mod tests {
 
         state.handle_action(UserAction::DismissUpdate);
         assert_eq!(state.visible_update(), None);
-        let saved = state.take_pending_save().unwrap();
-        assert_eq!(saved.dismissed_update_version.as_deref(), Some("0.2.0"));
+        state.begin_update_check();
+        state.finish_update_check(Ok(Some(v2.clone())));
+        assert_eq!(state.visible_update(), None);
 
-        let mut reloaded =
-            AppState::new_with_build_default(&saved, Some("segredo".to_owned()), None);
-        reloaded.set_available_update(v2);
-        assert_eq!(reloaded.visible_update(), None);
+        state.handle_action(UserAction::CheckForUpdates);
+        state.finish_update_check(Ok(Some(v2.clone())));
+        assert_eq!(state.visible_update(), Some(&v2));
+
+        state.handle_action(UserAction::DismissUpdate);
+        let mut restarted = AppState::new_with_build_default(
+            &state.settings_snapshot(),
+            Some("segredo".to_owned()),
+            None,
+        );
+        restarted.set_available_update(v2.clone());
+        assert_eq!(restarted.visible_update(), Some(&v2));
 
         let v3 = AvailableUpdate {
             version: "0.3.0".to_owned(),
             url: "https://github.com/Pedroklg/zenha/releases/tag/v0.3.0".to_owned(),
             installer: None,
         };
-        reloaded.set_available_update(v3.clone());
-        assert_eq!(reloaded.visible_update(), Some(&v3));
+        state.set_available_update(v3.clone());
+        assert_eq!(state.visible_update(), Some(&v3));
+    }
+
+    #[test]
+    fn update_check_runs_once_at_a_time_and_reports_its_result() {
+        let mut state = state_with_code();
+        assert_eq!(state.update_check(), &UpdateCheck::Idle);
+
+        state.begin_update_check();
+        state.handle_action(UserAction::CheckForUpdates);
+        assert_eq!(state.update_check(), &UpdateCheck::Checking);
+        assert_eq!(state.take_update_effects(), vec![UpdateEffect::Check]);
+
+        state.finish_update_check(Err(CheckFailed));
+        assert_eq!(state.update_check(), &UpdateCheck::Failed);
+
+        state.handle_action(UserAction::CheckForUpdates);
+        assert_eq!(state.take_update_effects(), vec![UpdateEffect::Check]);
+        state.finish_update_check(Ok(None));
+        assert_eq!(state.update_check(), &UpdateCheck::UpToDate);
+
+        state.begin_update_check();
+        state.finish_update_check(Ok(Some(installable_update("0.2.0"))));
+        assert_eq!(
+            state.update_check(),
+            &UpdateCheck::Found("0.2.0".to_owned())
+        );
     }
 
     #[test]

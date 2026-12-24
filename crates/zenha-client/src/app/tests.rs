@@ -845,6 +845,46 @@ fn demo_settings_shows_gamers_club_personal_url_and_copy_copies_it() {
 }
 
 #[test]
+fn settings_check_for_updates_brings_back_a_closed_notice_and_starts_it() {
+    let mut harness = demo_harness(egui::Vec2::new(1280.0, 720.0), demo::SELF_NAME);
+    harness.run_steps(2);
+    harness.get_by_label("Dispensar").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Atualizar").is_none());
+
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .dispatch(&ctx, vec![UserAction::OpenSettings]);
+    harness.run_steps(3);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Geral")
+        .click();
+    harness.run_steps(2);
+    harness.get_by_label("Verificar atualizações").click();
+    harness.run_steps(2);
+    let app = &harness.state().state;
+    assert!(matches!(
+        app.update_check(),
+        crate::state::UpdateCheck::Found(_)
+    ));
+    assert!(app.visible_update_banner().is_some());
+
+    harness
+        .query_all_by_label("Atualizar")
+        .last()
+        .expect("button in the settings")
+        .click();
+    harness.run_steps(2);
+    let app = &harness.state().state;
+    assert!(!app.audio.open);
+    assert!(matches!(
+        app.visible_update_banner().map(|b| b.phase),
+        Some(crate::state::UpdatePhase::Downloading { .. })
+    ));
+}
+
+#[test]
 fn demo_invite_link_is_copied_with_and_without_private_rooms() {
     let mut harness = demo_harness(egui::Vec2::new(1280.0, 1500.0), demo::SELF_NAME);
     harness.run_steps(2);

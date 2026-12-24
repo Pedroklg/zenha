@@ -1,7 +1,6 @@
 //! Draining the async channels: session, update, forwarded links, saves and pasted images.
 
 use std::path::PathBuf;
-use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -13,6 +12,10 @@ use crate::ui_model::UiEvent;
 use crate::updater::{self, UpdateDownloadEvent};
 
 use super::{App, FileDialogResult};
+
+// GitHub allows 60 anonymous queries per hour for the whole network.
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const UPDATE_RETRY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 impl App {
     pub(super) fn pump_session(&mut self, ctx: &egui::Context) {
@@ -42,19 +45,26 @@ impl App {
         self.flush_state_effects(ctx);
     }
 
-    pub(super) fn pump_update(&mut self) {
-        let Some(rx) = &self.update_rx else {
+    pub(super) fn pump_update(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        if let Ok(result) = self.update_check_rx.try_recv() {
+            let wait = if result.is_ok() {
+                UPDATE_CHECK_INTERVAL
+            } else {
+                UPDATE_RETRY_INTERVAL
+            };
+            self.next_update_check = Some(now + wait);
+            self.state.finish_update_check(result);
+        }
+        let Some(due) = self.next_update_check else {
             return;
         };
-        match rx.try_recv() {
-            Ok(update) => {
-                self.state.set_available_update(update);
-                self.update_rx = None;
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.update_rx = None;
-            }
-            Err(TryRecvError::Empty) => {}
+        if due > now {
+            ctx.request_repaint_after(due - now);
+        } else {
+            self.next_update_check = None;
+            self.state.begin_update_check();
+            self.flush_state_effects(ctx);
         }
     }
 

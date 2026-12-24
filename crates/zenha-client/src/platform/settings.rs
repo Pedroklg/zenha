@@ -190,7 +190,6 @@ pub struct Settings {
     pub ptt_hotkey: Option<String>,
     pub close_to_tray: bool,
     pub room_sounds: bool,
-    pub dismissed_update_version: Option<String>,
     /// Version of the profile photo uploaded to the server; absent means no photo.
     pub avatar_version: Option<String>,
     /// Keys of already-unlocked password-protected rooms, by server and room.
@@ -291,7 +290,6 @@ impl Default for Settings {
             ptt_hotkey: None,
             close_to_tray: true,
             room_sounds: true,
-            dismissed_update_version: None,
             avatar_version: None,
             room_keys: RoomKeys::default(),
             chat_open: true,
@@ -514,7 +512,6 @@ mod tests {
             ptt_hotkey: Some("F9".to_owned()),
             close_to_tray: false,
             room_sounds: false,
-            dismissed_update_version: Some("0.2.0".to_owned()),
             avatar_version: Some("0123456789abcdef".to_owned()),
             room_keys: RoomKeys::default(),
             chat_open: false,
@@ -846,25 +843,6 @@ mod tests {
         assert_eq!(
             load(&path).avatar_version.as_deref(),
             Some("0123456789abcdef")
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn dismissed_update_version_defaults_to_none_and_round_trips() {
-        let dir = temp_dir("dismissed-update");
-        let path = dir.join(FILE_NAME);
-        std::fs::write(&path, r#"{"display_name":"Ana"}"#).unwrap();
-        assert_eq!(load(&path).dismissed_update_version, None);
-
-        let settings = Settings {
-            dismissed_update_version: Some("0.3.1".to_owned()),
-            ..Settings::default()
-        };
-        save(&path, &settings).unwrap();
-        assert_eq!(
-            load(&path).dismissed_update_version.as_deref(),
-            Some("0.3.1")
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
