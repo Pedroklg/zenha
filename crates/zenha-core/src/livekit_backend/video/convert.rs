@@ -67,7 +67,9 @@ fn scale_bgra_bilinear(
         let Some(dst_row) = dst.get_mut(dy * dst_row_bytes..(dy + 1) * dst_row_bytes) else {
             return;
         };
-        for (&(x0, x1, wx0, wx1), dst_px) in x_map.iter().zip(dst_row.chunks_exact_mut(4)) {
+        for (&(x0, x1, wx0, wx1), dst_px) in
+            x_map.iter().zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+        {
             let (Some(p00), Some(p01), Some(p10), Some(p11)) = (
                 row0.get(x0..x0 + 4),
                 row0.get(x1..x1 + 4),

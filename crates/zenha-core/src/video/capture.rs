@@ -176,7 +176,12 @@ impl TestPatternSource {
         let marker_half = h / 12 + 1;
 
         if band_top > 0 {
-            for (x, pixel) in out[..row_bytes].chunks_exact_mut(4).enumerate() {
+            for (x, pixel) in out[..row_bytes]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
                 let bar = ((x + scroll) % w) * BARS.len() / w;
                 let [r, g, b] = BARS[bar];
                 pixel[0] = b;
@@ -192,7 +197,9 @@ impl TestPatternSource {
         if band_top < h {
             let band_start = band_top * row_bytes;
             for (x, pixel) in out[band_start..band_start + row_bytes]
-                .chunks_exact_mut(4)
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
                 .enumerate()
             {
                 let [r, g, b] = if x.abs_diff(marker) < marker_half {
@@ -315,7 +322,12 @@ pub fn bgra_to_rgba(frame: &BgraFrame<'_>, out: &mut [u8]) {
     for y in 0..h {
         let src = &frame.data[y * frame.stride..y * frame.stride + w * 4];
         let dst = &mut out[y * w * 4..(y + 1) * w * 4];
-        for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+        for (s, d) in src
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<4>().0.iter_mut())
+        {
             d[0] = s[2];
             d[1] = s[1];
             d[2] = s[0];
@@ -347,7 +359,7 @@ pub fn bgra_to_rgba_scaled(frame: &BgraFrame<'_>, dst_w: u32, dst_h: u32, out: &
         let Some(dst_row) = out.get_mut(dy * dw * 4..(dy + 1) * dw * 4) else {
             return;
         };
-        for (dx, d) in dst_row.chunks_exact_mut(4).enumerate() {
+        for (dx, d) in dst_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let sx = (((dx as u64 * src_w) / dw as u64).min(src_w - 1) as usize) * 4;
             let Some(s) = src_row.get(sx..sx + 4) else {
                 continue;
@@ -435,7 +447,7 @@ mod tests {
         let b = TestPatternSource::render(64, 36, 5);
         assert_eq!(a.len(), 64 * 36 * 4);
         assert_ne!(a, b);
-        assert!(a.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(a.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 
     #[test]

@@ -101,7 +101,9 @@ fn select_side_device_index(ids: &[String], test_id: &str, default_id: &str) -> 
 
 fn bytes_to_f32_le(bytes: &VecDeque<u8>) -> Vec<f32> {
     let raw: Vec<u8> = bytes.iter().copied().collect();
-    raw.chunks_exact(BYTES_PER_F32)
+    raw.as_chunks::<BYTES_PER_F32>()
+        .0
+        .iter()
         .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         .collect()
 }

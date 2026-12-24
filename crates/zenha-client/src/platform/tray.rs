@@ -237,7 +237,7 @@ mod tests {
         let rgba = icon_rgba(ICON_SIZE).expect("decode icon");
         assert_eq!(rgba.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
         assert_eq!(rgba[3], 0);
-        assert!(rgba.chunks_exact(4).any(|px| px[3] == 255));
+        assert!(rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 255));
     }
 
     #[test]

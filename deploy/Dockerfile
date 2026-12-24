@@ -6,7 +6,7 @@ COPY web/ ./
 COPY crates/zenha-core/third_party/dpdfnet /crates/zenha-core/third_party/dpdfnet
 RUN bun run build
 
-FROM rust:1.97-slim AS build
+FROM rust:1.100-slim AS build
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked --package zenha-server

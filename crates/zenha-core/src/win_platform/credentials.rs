@@ -153,7 +153,9 @@ fn decode_utf16le_password(bytes: &[u8]) -> Result<String, String> {
         return Err("stored credential has invalid UTF-16 byte length".to_owned());
     }
     let mut units: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
         .collect();
     let result = String::from_utf16(&units)

@@ -20,7 +20,7 @@ pub fn frame_stats(frame: &VideoFrame) -> Option<FrameStats> {
     if !frame.is_valid() {
         return None;
     }
-    let pixels = frame.rgba.chunks_exact(4);
+    let pixels = frame.rgba.as_chunks::<4>().0.iter();
     let count = pixels.len() as f64;
     let mut sum = [0.0f64; 3];
     let (mut luma_sum, mut luma_square_sum) = (0.0f64, 0.0f64);
@@ -71,7 +71,7 @@ pub fn pacing(arrivals: &[f64]) -> (f64, f64, u32) {
 pub fn expected_pattern_mean(width: u32, height: u32) -> [f64; 3] {
     let bgra = TestPatternSource::render(width, height, 0);
     let mut sum = [0.0f64; 3];
-    for pixel in bgra.chunks_exact(4) {
+    for pixel in bgra.as_chunks::<4>().0 {
         sum[0] += f64::from(pixel[2]);
         sum[1] += f64::from(pixel[1]);
         sum[2] += f64::from(pixel[0]);
@@ -124,7 +124,9 @@ mod tests {
         let (w, h) = (160, 90);
         let bgra = TestPatternSource::render(w, h, 37);
         let rgba = bgra
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| [p[2], p[1], p[0], 255])
             .collect();
         let stats = frame_stats(&VideoFrame {

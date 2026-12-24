@@ -360,8 +360,8 @@ fn base64url_decode(input: &str) -> Result<Vec<u8>, TokenError> {
         return Err(TokenError::Malformed);
     }
     let mut out = Vec::with_capacity((bytes.len() * 3) / 4);
-    let mut chunks = bytes.chunks_exact(4);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<4>();
+    for chunk in chunks {
         let a = decode_b64url_byte(chunk[0])?;
         let b = decode_b64url_byte(chunk[1])?;
         let c = decode_b64url_byte(chunk[2])?;
@@ -370,7 +370,7 @@ fn base64url_decode(input: &str) -> Result<Vec<u8>, TokenError> {
         out.push((b << 4) | (c >> 2));
         out.push((c << 6) | d);
     }
-    match chunks.remainder() {
+    match remainder {
         [] => {}
         [c0, c1] => {
             let a = decode_b64url_byte(*c0)?;

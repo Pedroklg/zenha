@@ -154,10 +154,8 @@ fn read_wav(path: &Path) -> Result<Vec<i16>, Box<dyn Error>> {
                 return Err("odd number of bytes in 16-bit PCM data chunk".into());
             }
             let mut pcm = Vec::with_capacity(chunk.len() / 2);
-            for pair in chunk.chunks_exact(2) {
-                if let [lo, hi] = *pair {
-                    pcm.push(i16::from_le_bytes([lo, hi]));
-                }
+            for pair in chunk.as_chunks::<2>().0 {
+                pcm.push(i16::from_le_bytes(*pair));
             }
             samples = Some(pcm);
         }
@@ -230,7 +228,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut gate_open_frames = 0u64;
 
     let start = Instant::now();
-    for frame in samples.chunks_exact_mut(DENOISE_FRAME) {
+    for frame in samples.as_chunks_mut::<DENOISE_FRAME>().0 {
         let speech = denoiser.process(frame);
         if speech.is_some_and(|p| p >= SPEECH_THRESHOLD) {
             speech_frames += 1;

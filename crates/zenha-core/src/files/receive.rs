@@ -157,7 +157,7 @@ impl FileReceiver {
     pub fn try_acquire(&self) -> Option<ReceiveSlot> {
         let taken = self
             .active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_CONCURRENT_RECEIVES).then_some(n + 1)
             })
             .is_ok();
