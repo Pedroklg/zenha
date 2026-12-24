@@ -80,7 +80,7 @@ impl SharedDpdfnet {
             ));
         }
         let mut init_values = Vec::with_capacity(STATE_LEN);
-        for chunk in INIT_STATE_BYTES.chunks_exact(4) {
+        for chunk in INIT_STATE_BYTES.as_chunks::<4>().0 {
             init_values.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
         }
         let init_state = Tensor::from_shape(&[STATE_LEN], &init_values)
@@ -200,7 +200,12 @@ impl DpdfnetDenoiser {
             let spec_slice = plain
                 .as_slice_mut::<f32>()
                 .map_err(|err| DpdfnetError::Inference(err.to_string()))?;
-            for (dst, c) in spec_slice.chunks_exact_mut(2).zip(self.spectrum.iter()) {
+            for (dst, c) in spec_slice
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(self.spectrum.iter())
+            {
                 dst[0] = c.re;
                 dst[1] = c.im;
             }
@@ -244,7 +249,11 @@ impl DpdfnetDenoiser {
                 out_slice.len()
             )));
         }
-        for (bin, pair) in self.spectrum.iter_mut().zip(out_slice.chunks_exact(2)) {
+        for (bin, pair) in self
+            .spectrum
+            .iter_mut()
+            .zip(out_slice.as_chunks::<2>().0.iter())
+        {
             *bin = Complex::new(pair[0], pair[1]);
         }
         // `realfft` validates that DC and Nyquist imaginary parts are strictly zero.
@@ -401,7 +410,9 @@ mod tests {
     fn decode_f32_le(bytes: &[u8]) -> Vec<f32> {
         assert_eq!(bytes.len() % 4, 0);
         bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect()
     }
@@ -415,7 +426,7 @@ mod tests {
 
         let mut denoiser = DpdfnetDenoiser::new().expect("load DPDFNet model");
         let mut actual_f32 = Vec::with_capacity(expected.len());
-        for chunk in input.chunks_exact(HOP) {
+        for chunk in input.as_chunks::<HOP>().0 {
             let mut frame = [0.0f32; HOP];
             frame.copy_from_slice(chunk);
             if denoiser.process_f32(&mut frame).expect("process f32 frame") {
@@ -437,7 +448,7 @@ mod tests {
         // (1 LSB = 1/32768 ~= 3.05e-5) amplified modestly through the network.
         let mut denoiser_i16 = DpdfnetDenoiser::new().expect("load DPDFNet model");
         let mut actual_i16 = Vec::with_capacity(expected.len());
-        for (idx, chunk) in input.chunks_exact(HOP).enumerate() {
+        for (idx, chunk) in input.as_chunks::<HOP>().0.iter().enumerate() {
             let mut frame = [0i16; HOP];
             for (dst, &s) in frame.iter_mut().zip(chunk.iter()) {
                 *dst = (s * PCM_SCALE).round().clamp(-32_768.0, 32_767.0) as i16;

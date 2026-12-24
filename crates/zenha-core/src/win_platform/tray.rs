@@ -479,7 +479,12 @@ fn create_icon_from_rgba(rgba: &[u8], size: u32) -> Result<HICON, String> {
 
     // SAFETY: `bits` points to `size * size * 4` writable bytes (`rgba.len()`) owned by `color_bmp`.
     let dst = unsafe { std::slice::from_raw_parts_mut(bits.cast::<u8>(), rgba.len()) };
-    for (src_px, dst_px) in rgba.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+    for (src_px, dst_px) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<4>().0.iter_mut())
+    {
         dst_px[0] = src_px[2];
         dst_px[1] = src_px[1];
         dst_px[2] = src_px[0];

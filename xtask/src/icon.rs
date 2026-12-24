@@ -93,7 +93,12 @@ mod tests {
         let last = rgba.len() - 4;
         assert_eq!(&rgba[last..last + 4], &[0, 0, 0, 0]);
 
-        assert!(rgba.chunks_exact(4).any(|px| px[3] > 0 && px[3] < 255));
+        assert!(
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[3] > 0 && px[3] < 255)
+        );
     }
 
     #[test]

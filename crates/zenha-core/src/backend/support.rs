@@ -33,7 +33,12 @@ pub(crate) fn drain_f32_le_to_i16(
         scratch[first..needed].copy_from_slice(&back[..needed - first]);
         &scratch[..needed]
     };
-    for (chunk, slot) in src.chunks_exact(PCM_F32_BYTES).zip(out.iter_mut()) {
+    for (chunk, slot) in src
+        .as_chunks::<PCM_F32_BYTES>()
+        .0
+        .iter()
+        .zip(out.iter_mut())
+    {
         let value =
             f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]).clamp(-1.0, 1.0) * 32767.0;
         *slot = value.round() as i16;

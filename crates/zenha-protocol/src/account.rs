@@ -303,7 +303,12 @@ pub fn format_recovery_code(canonical: &str) -> Option<String> {
         return None;
     }
     let mut out = String::with_capacity(RECOVERY_CODE_CHARS + 3);
-    for (idx, chunk) in bytes.chunks_exact(RECOVERY_CODE_GROUP_LEN).enumerate() {
+    for (idx, chunk) in bytes
+        .as_chunks::<RECOVERY_CODE_GROUP_LEN>()
+        .0
+        .iter()
+        .enumerate()
+    {
         if idx > 0 {
             out.push('-');
         }
