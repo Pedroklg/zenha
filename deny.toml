@@ -61,6 +61,6 @@ allow-registry = [
     "https://github.com/rust-lang/crates.io-index",
 ]
 allow-git = [
-    # Fork pinned by rev (branch zenha-0.13.0): AudioTrack::set_volume + transceiver.stop() on unpublish.
+    # Fork pinned by rev (branch zenha-0.15.0): AudioTrack::set_volume + transceiver.stop() on unpublish.
     "https://github.com/Pedroklg/rust-sdks",
 ]
