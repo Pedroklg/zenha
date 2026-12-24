@@ -6,7 +6,7 @@ ENV_FILE="${ZENHA_DIR}/.env"
 LIVEKIT_FILE="${ZENHA_DIR}/livekit.yaml"
 COMPOSE_FILE="${ZENHA_DIR}/docker-compose.yml"
 CADDY_FILE="${ZENHA_DIR}/Caddyfile"
-LIVEKIT_IMAGE="livekit/livekit-server:v1.14.0"
+LIVEKIT_IMAGE="livekit/livekit-server:v1.14.1"
 DEFAULT_ZENHA_IMAGE="ghcr.io/pedroklg/zenha-token-server:latest"
 
 for arg in "$@"; do
@@ -191,7 +191,7 @@ fi
 cat <<'EOF' >"${COMPOSE_FILE}"
 services:
   livekit:
-    image: livekit/livekit-server:v1.14.0
+    image: livekit/livekit-server:v1.14.1
     command: --config /etc/livekit.yaml
     network_mode: host
     restart: unless-stopped
