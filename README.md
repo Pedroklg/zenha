@@ -2,7 +2,7 @@
 
 Voice rooms for friends who play together, on Windows or in the browser. See who's online, talk while you play and join a Gamers Club match from the room chat.
 
-**[Download for Windows x64](https://github.com/Pedroklg/zenha/releases/latest)** · [Website](https://get-zenha.pgcs.dev) · [In the browser](#in-the-browser) · [Gamers Club setup](#gamers-club) · [Host a server](docs/deploy.md) · [Build from source](#building-from-source)
+**[Download for Windows x64](https://github.com/Pedroklg/zenha/releases/latest)** · [Website](https://get-zenha.pgcs.dev) · [Open in the browser](https://zenha.pgcs.dev) · [Gamers Club setup](#gamers-club) · [Host a server](docs/deploy.md) · [Build from source](#building-from-source)
 
 ![A voice room with a live screen share available, Gamers Club lobby and match cards, and an image shared in chat](docs/images/chat.png)
 
@@ -31,7 +31,7 @@ Want to explore on your own? Run `zenha.exe --demo` to try simulated rooms, mess
 
 ## In the browser
 
-Every Zenha server also serves a web app for computers and phones. Open the group's invite link in a browser and enter a room without installing anything. It has voice, chat, files and the screens your friends share.
+Every Zenha server also serves a web app for computers and phones, like [this one](https://zenha.pgcs.dev). Open the group's invite link in a browser and enter a room without installing anything. It has voice, chat, files and the screens your friends share.
 
 ![The web app with fictional data: rooms on the left, a shared screen in the middle and chat on the right](docs/images/web.png)
 
