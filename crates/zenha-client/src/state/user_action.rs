@@ -130,9 +130,6 @@ pub enum UserAction {
     OpenKickParticipant {
         identity: String,
     },
-    CreateWebhook,
-    OpenRevokeWebhook(String),
-    DismissCreatedWebhook,
     CopyPersonalHook,
     RetryPersonalHook,
     CopyRecoveryCode,

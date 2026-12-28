@@ -413,21 +413,6 @@ impl DemoSession {
                     self.schedule(Duration::ZERO, UiEvent::AdminInviteRotated);
                 }
             }
-            AdminAction::ListWebhooks => {
-                if self.require_global_admin() {
-                    self.list_webhooks();
-                }
-            }
-            AdminAction::CreateWebhook { room, name } => {
-                if self.require_global_admin() {
-                    self.create_webhook(room, name);
-                }
-            }
-            AdminAction::DeleteWebhook { id } => {
-                if self.require_global_admin() {
-                    self.delete_webhook(id);
-                }
-            }
             AdminAction::ListUsers => {
                 if self.require_global_admin() {
                     let users = self.demo_users.clone();

@@ -22,7 +22,6 @@ pub use self::rooms::{
     CreateRoomOutcome, DeleteRoomCheck, DeleteRoomOutcome, RoomRecord, RoomUpdate,
     UpdateRoomOutcome,
 };
-pub use self::webhooks::token_hash;
 #[cfg(test)]
 pub use self::webhooks::{PERSONAL_WEBHOOK_DEDUP_WINDOW_MS, webhook_post_dedup_key};
 

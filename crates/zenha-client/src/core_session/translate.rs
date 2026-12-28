@@ -304,9 +304,6 @@ impl Translator {
             Event::AdminRoomUpdated(room) => vec![UiEvent::AdminRoomUpdated(room)],
             Event::AdminRoomDeleted { id } => vec![UiEvent::AdminRoomDeleted { id }],
             Event::AdminInviteRotated => vec![UiEvent::AdminInviteRotated],
-            Event::AdminWebhooks(webhooks) => vec![UiEvent::AdminWebhooks(webhooks)],
-            Event::AdminWebhookCreated(created) => vec![UiEvent::AdminWebhookCreated(created)],
-            Event::AdminWebhookDeleted { id } => vec![UiEvent::AdminWebhookDeleted { id }],
             Event::AdminUsers(users) => vec![UiEvent::AdminUsers(users)],
             Event::AdminRoomModerators { .. } | Event::AdminRoomMembers { .. } => Vec::new(),
             Event::AdminRoomModeratorAdded { room, user_id } => {

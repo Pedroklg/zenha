@@ -645,13 +645,11 @@ async fn broadcast_rooms_changed(state: &AppState) {
 }
 
 mod accounts;
-mod webhooks;
 
 pub(super) use self::accounts::{
     admin_add_room_role, admin_create_recovery_ticket, admin_list_room_role, admin_list_users,
     admin_remove_room_role, admin_unlink_user_devices,
 };
-pub(super) use self::webhooks::{admin_create_webhook, admin_delete_webhook, admin_list_webhooks};
 
 #[cfg(test)]
 mod tests;

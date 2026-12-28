@@ -7,13 +7,12 @@ mod room;
 mod share;
 #[cfg(test)]
 mod tests;
-mod webhooks;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use zenha_core::{DeviceSecret, RecoveryCode};
-use zenha_protocol::{AdminUser, AdminWebhook, VoiceState};
+use zenha_protocol::{AdminUser, VoiceState};
 
 use crate::core_session::TestFeed;
 use crate::ui_model::{Credentials, ParticipantView, SessionPort, UiCommand, UiEvent};
@@ -136,8 +135,6 @@ pub struct DemoSession {
     demo_users: Vec<AdminUser>,
     ticket_counter: u64,
     recovery_counter: u64,
-    webhooks: Vec<AdminWebhook>,
-    webhook_counter: u64,
     participants: Vec<ParticipantView>,
     muted: bool,
     noise_gate: Option<i8>,
@@ -224,8 +221,6 @@ impl DemoSession {
             demo_users: Self::initial_demo_users(),
             ticket_counter: 0,
             recovery_counter: 0,
-            webhooks: Self::demo_webhooks(),
-            webhook_counter: 0,
             participants: Vec::new(),
             muted: false,
             noise_gate: None,

@@ -117,9 +117,6 @@ impl AppState {
                 }
             }
             UiEvent::AdminInviteRotated => self.on_admin_invite_rotated(),
-            UiEvent::AdminWebhooks(webhooks) => self.on_webhooks_listed(webhooks),
-            UiEvent::AdminWebhookCreated(created) => self.on_webhook_created(created),
-            UiEvent::AdminWebhookDeleted { id } => self.on_webhook_deleted(&id),
             UiEvent::AdminUsers(users) => self.on_admin_users_listed(users),
             UiEvent::AdminRoomModeratorAdded { room, user_id } => {
                 self.on_admin_room_moderator_changed(&room, &user_id, true);
@@ -190,15 +187,12 @@ impl AppState {
             self.admin.is_global_admin = is_admin;
             self.admin.moderated_rooms = moderated_rooms;
             self.admin.error = None;
-            if self.audio.open && is_admin {
-                if let Some(command) = self.request_webhooks() {
-                    self.pending_commands.push(command);
-                }
-                if self.admin.tab == AdminTab::People
-                    && let Some(command) = self.request_admin_users(false)
-                {
-                    self.pending_commands.push(command);
-                }
+            if self.audio.open
+                && is_admin
+                && self.admin.tab == AdminTab::People
+                && let Some(command) = self.request_admin_users(false)
+            {
+                self.pending_commands.push(command);
             }
         } else {
             self.admin.reset();
@@ -258,7 +252,6 @@ impl AppState {
     }
 
     fn on_admin_failed(&mut self, message: String) {
-        self.admin.webhooks.creating = false;
         self.admin.people.loading = false;
         self.admin.set_error(message.clone());
         if !self.audio.open {

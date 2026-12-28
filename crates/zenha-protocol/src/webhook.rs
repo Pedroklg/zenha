@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ValidationError, check_len, deserialize_null_default, validate_room_name};
+use crate::{ValidationError, check_len, deserialize_null_default};
 
 /// Server message on topic `webhook` carrying a [`WebhookPost`].
 ///
@@ -14,7 +14,6 @@ pub const WEBHOOK_TOPIC: &str = "webhook";
 pub const MAX_WEBHOOK_BODY_BYTES: usize = 16 * 1024;
 pub const MAX_WEBHOOK_NAME_LEN: usize = 32;
 pub const MAX_WEBHOOK_ID_LEN: usize = 32;
-pub const MAX_WEBHOOKS_COUNT: usize = 20;
 pub const MAX_WEBHOOK_EMBEDS: usize = 4;
 pub const MAX_WEBHOOK_FIELDS: usize = 10;
 pub const MAX_WEBHOOK_TITLE_LEN: usize = 256;
@@ -25,7 +24,7 @@ pub const WEBHOOK_POST_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 /// Most recent integration posts returned with a room history.
 pub const MAX_HISTORY_WEBHOOK_POSTS: usize = 50;
 
-/// Body accepted by `POST /hooks/{id}/{token}`: the subset of a Discord webhook the client shows.
+/// Body accepted by `POST /hooks/u/{identity}/{sig}`: the subset of a Discord webhook the client shows.
 /// Unknown fields (`color`, `image`, `username`, ...) are ignored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct DiscordWebhookBody {
@@ -59,7 +58,7 @@ pub struct DiscordField {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebhookPost {
     pub id: String,
-    /// Name of the webhook set by the administrator, never taken from the request body.
+    /// Integration name set by the server, never taken from the request body.
     pub name: String,
     pub sent_at_unix_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,52 +176,6 @@ impl WebhookPost {
         }
         Ok(())
     }
-}
-
-/// Webhook as listed by the administrator. The token is never part of it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AdminWebhook {
-    pub id: String,
-    pub room: String,
-    pub name: String,
-    pub created_at_unix_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CreateWebhookRequest {
-    pub room: String,
-    pub name: String,
-}
-
-impl CreateWebhookRequest {
-    pub fn validate(&self) -> Result<(), ValidationError> {
-        validate_room_name(&self.room)?;
-        validate_webhook_name(&self.name)
-    }
-}
-
-/// Response to `POST /admin/webhooks`, the only time the token is revealed.
-///
-/// The server sends `url` as a path (`/hooks/{id}/{token}`); the client joins it with the server
-/// address before showing it.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CreatedWebhook {
-    pub webhook: AdminWebhook,
-    pub url: String,
-}
-
-impl fmt::Debug for CreatedWebhook {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CreatedWebhook")
-            .field("webhook", &self.webhook)
-            .field("url", &"<redacted>")
-            .finish()
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WebhooksResponse {
-    pub webhooks: Vec<AdminWebhook>,
 }
 
 /// Request to `POST /personal-hook` asking for the caller's personal Gamers Club webhook path.
@@ -366,29 +319,6 @@ mod tests {
         let post = post(LOBBY).unwrap();
         let json = serde_json::to_string(&post).unwrap();
         assert_eq!(serde_json::from_str::<WebhookPost>(&json).unwrap(), post);
-        let created = CreatedWebhook {
-            webhook: AdminWebhook {
-                id: "abc".to_owned(),
-                room: "geral".to_owned(),
-                name: "GC".to_owned(),
-                created_at_unix_ms: 1,
-            },
-            url: "/hooks/abc/secret".to_owned(),
-        };
-        let json = serde_json::to_string(&created).unwrap();
-        assert_eq!(
-            serde_json::from_str::<CreatedWebhook>(&json).unwrap(),
-            created
-        );
-        assert!(!format!("{created:?}").contains("secret"));
-        let list = WebhooksResponse {
-            webhooks: vec![created.webhook.clone()],
-        };
-        let json = serde_json::to_string(&list).unwrap();
-        assert_eq!(
-            serde_json::from_str::<WebhooksResponse>(&json).unwrap(),
-            list
-        );
     }
 
     #[test]

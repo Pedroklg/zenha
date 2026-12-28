@@ -339,10 +339,10 @@ Clients up to v0.3.0 can also sign in with an admin password. To set or rotate i
 
 Authorization for account-bound JWTs is checked against SQLite on every request, so role grants and revocations take effect immediately without a new login. Global administrators can:
 
-- Create (up to 50), rename, reorder and delete rooms, and set a room's password or parent room: `POST /admin/rooms`, `PATCH` and `DELETE /admin/rooms/{id}`. The last room cannot be deleted; deleting a room removes its LiveKit room, saved chat, webhooks, moderators and members. Clients get `rooms.changed`.
+- Create (up to 50), rename, reorder and delete rooms, and set a room's password or parent room: `POST /admin/rooms`, `PATCH` and `DELETE /admin/rooms/{id}`. The last room cannot be deleted; deleting a room removes its LiveKit room, saved chat, Gamers Club posts, moderators and members. Clients get `rooms.changed`.
 - Moderate any participant or saved message: `POST /admin/rooms/{room}/participants/{identity}/` `mute`, `stop-share`, `kick` or `move`, and `DELETE /admin/rooms/{room}/chat/{id}`. Room moderators can run these same actions only in the rooms they moderate, and may only move a participant to a public room or a locked room where the target is already a member.
 - Manage users, roles, memberships and recovery: `GET /admin/users`, `GET`/`PUT`/`DELETE` `/admin/rooms/{room}/moderators` (and `/{user_id}`), `GET`/`PUT`/`DELETE` `/admin/rooms/{room}/members` (and `/{user_id}`), `POST /admin/users/{user_id}/recovery-ticket` (24-hour single-use code), and `DELETE /admin/users/{user_id}/devices`.
-- Manage incoming webhooks (`GET`/`POST /admin/webhooks`, `DELETE /admin/webhooks/{id}`) and rotate the invite code: `POST /admin/invite` (8 to 128 characters). The new Argon2 hash is stored in `chat.db` and overrides `ZENHA_INVITE_CODE_HASH`, also across restarts.
+- Rotate the invite code: `POST /admin/invite` (8 to 128 characters). The new Argon2 hash is stored in `chat.db` and overrides `ZENHA_INVITE_CODE_HASH`, also across restarts.
 
 ### Accounts transition (`ZENHA_REQUIRE_ACCOUNT`)
 

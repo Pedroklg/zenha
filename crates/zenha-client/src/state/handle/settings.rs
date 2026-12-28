@@ -17,7 +17,6 @@ impl AppState {
         self.request_personal_hook(false);
         self.admin.notice = None;
         let mut commands = vec![UiCommand::RefreshAudioDevices];
-        commands.extend(self.request_webhooks());
         if self.admin.tab == AdminTab::People {
             commands.extend(self.request_admin_users(false));
         }
@@ -48,7 +47,6 @@ impl AppState {
         self.personal_hook.copied = false;
         self.admin.error = None;
         self.admin.notice = None;
-        self.admin.webhooks.close_session();
         self.admin.people.close_session();
         self.account.error = None;
         self.account.notice = None;
