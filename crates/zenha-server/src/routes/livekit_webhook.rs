@@ -5,6 +5,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use serde::Deserialize;
 
+use super::admin::broadcast_rooms_changed;
 use super::{ApiError, AppState};
 
 #[derive(Deserialize)]
@@ -73,6 +74,12 @@ pub(super) async fn handle_livekit_webhook(
                     room = %room_name,
                     "refreshed room in occupants cache"
                 );
+                if matches!(
+                    payload.event.as_str(),
+                    "participant_joined" | "participant_left" | "participant_connection_aborted"
+                ) {
+                    broadcast_rooms_changed(&state).await;
+                }
             }
             Err(err) => {
                 tracing::warn!(
@@ -99,9 +106,9 @@ mod tests {
     use axum::http::{Request, StatusCode, header};
     use sha2::{Digest, Sha256};
     use tower::ServiceExt;
-    use zenha_protocol::RoomsResponse;
+    use zenha_protocol::{ROOMS_CHANGED_TOPIC, RoomsResponse};
 
-    use crate::directory::{FakeDirectory, OccupantsCache};
+    use crate::directory::{FakeDirectory, ModerationCall, OccupantsCache};
     use crate::token::{Claims, base64_standard_encode, sign_claims};
 
     use super::super::router;
@@ -255,6 +262,40 @@ mod tests {
             vec!["caio".to_owned()]
         );
         assert!(dir.participants_calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn joining_or_leaving_tells_every_active_room_but_muting_does_not() {
+        let dir = default_fake_dir();
+        let app = cached_app(dir.clone(), Duration::from_secs(60));
+        let post = async |event: &str| {
+            let body = format!(r#"{{"event":"{event}","room":{{"name":"geral"}}}}"#);
+            let auth = sign_webhook(API_SECRET, API_KEY, body.as_bytes(), 300);
+            let res = app
+                .clone()
+                .oneshot(webhook_request(Some(&auth), &body))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        };
+        let told = || -> Vec<String> {
+            dir.calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    ModerationCall::SendData { room, topic, .. }
+                        if topic == ROOMS_CHANGED_TOPIC =>
+                    {
+                        Some(room)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        post("track_muted").await;
+        assert!(told().is_empty());
+        post("participant_left").await;
+        assert_eq!(told(), vec!["afk".to_owned(), "geral".to_owned()]);
     }
 
     #[tokio::test]

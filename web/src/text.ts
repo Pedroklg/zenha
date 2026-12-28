@@ -131,6 +131,18 @@ export function roomList(
   });
 }
 
+export const withoutPerson = (rooms: RoomSummary[], left: string, person: string): RoomSummary[] =>
+  rooms.map((room) => {
+    const index = room.name === left ? room.participants.indexOf(person) : -1;
+    if (index < 0) return room;
+    return {
+      ...room,
+      participants: room.participants.filter((_, at) => at !== index),
+      voice: room.voice?.filter((_, at) => at !== index),
+      participant_count: room.participant_count - 1,
+    };
+  });
+
 export const peopleIn = (rooms: RoomSummary[]) =>
   rooms.reduce((sum, { participant_count }) => sum + participant_count, 0);
 

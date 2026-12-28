@@ -171,9 +171,8 @@ pub(super) fn rooms_list(
                         }
                     });
                 }
-                let names: Vec<&str> = occupants.iter().map(|(name, _)| name.as_str()).collect();
-                for (idx, (name, voice)) in occupants.iter().enumerate() {
-                    let live = unique_live(is_current, name, &names, view.participants);
+                for (idx, (name, voice, live)) in occupants.iter().enumerate() {
+                    let live = *live;
                     let menu = occupant_menu(is_current, idx, live, summary, &view);
                     let row_id = menu.as_ref().map_or_else(
                         || egui::IdSalt::new(("occupant_row_anon", &summary.name, idx, name)),
@@ -182,7 +181,7 @@ pub(super) fn rooms_list(
                     let occupant = Occupant {
                         name,
                         voice: *voice,
-                        speaking: is_occupant_speaking(is_current, name, view.participants),
+                        speaking: live.is_some_and(|p| p.speaking),
                         sharing: live.is_some_and(|p| is_sharing(&view, &p.identity)),
                         live,
                     };
@@ -510,66 +509,31 @@ fn occupant_menu<'a>(
         .map(|id| menu(id, None, None))
 }
 
-/// The live participant behind a listed name, only when the name is unique on both sides.
-fn unique_live<'a>(
-    is_current_room: bool,
-    name: &str,
-    listed_names: &[&str],
-    participants: &'a [ParticipantView],
-) -> Option<&'a ParticipantView> {
-    if !is_current_room
-        || listed_names
-            .iter()
-            .filter(|listed| **listed == name)
-            .count()
-            != 1
-    {
-        return None;
-    }
-    let mut matches = participants.iter().filter(|p| p.name == name);
-    let found = matches.next()?;
-    matches.next().is_none().then_some(found)
-}
-
-fn is_occupant_speaking(
-    is_current_room: bool,
-    name: &str,
-    current_participants: &[ParticipantView],
-) -> bool {
-    is_current_room
-        && current_participants
-            .iter()
-            .any(|p| p.name == name && p.speaking)
-}
-
-/// A locked room the server hides is still listed for whoever is inside it, from the live participants.
-/// In the current room the live microphone and headphones state wins over the last `/rooms` poll.
-fn visible_occupants(
+/// The current room follows the live participants; the others follow the last `/rooms` poll.
+fn visible_occupants<'a>(
     summary: &RoomSummary,
     is_current: bool,
-    participants: &[ParticipantView],
-) -> Vec<(String, VoiceState)> {
-    let live_voice = |p: &ParticipantView| VoiceState {
-        muted: p.muted,
-        deafened: p.deafened,
-    };
-    if is_current && summary.locked && summary.participants.is_empty() {
-        return participants
+    participants: &'a [ParticipantView],
+) -> Vec<(String, VoiceState, Option<&'a ParticipantView>)> {
+    if is_current && !participants.is_empty() {
+        let mut live: Vec<_> = participants
             .iter()
-            .map(|p| (p.name.clone(), live_voice(p)))
+            .map(|p| {
+                let voice = VoiceState {
+                    muted: p.muted,
+                    deafened: p.deafened,
+                };
+                (p.name.clone(), voice, Some(p))
+            })
             .collect();
+        live.sort_by_cached_key(|(name, ..)| name.to_lowercase());
+        return live;
     }
     summary
         .participants
         .iter()
         .enumerate()
-        .map(|(idx, name)| {
-            let live = participants
-                .iter()
-                .find(|p| is_current && p.name == *name)
-                .map(live_voice);
-            (name.clone(), live.unwrap_or_else(|| summary.voice_of(idx)))
-        })
+        .map(|(idx, name)| (name.clone(), summary.voice_of(idx), None))
         .collect()
 }
 
@@ -589,117 +553,56 @@ mod tests {
     }
 
     #[test]
-    fn occupant_speaking_is_true_only_in_current_room_when_speaking() {
-        let list = vec![ParticipantView {
-            identity: "id-ana".to_owned(),
-            name: "Ana".to_owned(),
-            muted: false,
-            deafened: false,
-            speaking: true,
-            avatar_version: None,
-        }];
-        assert!(is_occupant_speaking(true, "Ana", &list));
-        assert!(!is_occupant_speaking(false, "Ana", &list));
-        assert!(!is_occupant_speaking(true, "Bruno", &list));
-    }
-
-    #[test]
-    fn locked_room_lists_live_participants_only_for_whoever_is_inside() {
-        let hidden = RoomSummary {
-            name: "vip".to_owned(),
-            participant_count: 2,
-            locked: true,
-            ..RoomSummary::default()
-        };
-        let live = vec![
-            participant("id-self", "Lucas"),
-            participant("id-ana", "Ana"),
-        ];
-        let names = |occupants: Vec<(String, VoiceState)>| -> Vec<String> {
-            occupants.into_iter().map(|(name, _)| name).collect()
-        };
-        assert_eq!(
-            names(visible_occupants(&hidden, true, &live)),
-            vec!["Lucas", "Ana"]
-        );
-        assert!(visible_occupants(&hidden, false, &live).is_empty());
-        let open = RoomSummary {
-            participants: vec!["Bia".to_owned()],
-            ..hidden.clone()
-        };
-        assert_eq!(names(visible_occupants(&open, true, &live)), vec!["Bia"]);
-    }
-
-    #[test]
-    fn occupant_voice_comes_from_the_live_list_in_the_current_room_and_the_poll_elsewhere() {
+    fn current_room_lists_the_live_participants_and_the_others_the_poll() {
         let off = VoiceState {
             muted: true,
             deafened: true,
         };
         let summary = RoomSummary {
             name: "geral".to_owned(),
-            participants: vec!["Ana".to_owned(), "Bia".to_owned()],
+            participants: vec!["Bia".to_owned(), "Saiu".to_owned()],
             voice: vec![VoiceState::default(), off],
+            participant_count: 2,
             ..RoomSummary::default()
         };
-        let mut ana = participant("id-ana", "Ana");
+        let mut ana = participant("id-ana", "ana");
         ana.deafened = true;
-        let live = vec![ana, participant("id-bia", "Bia")];
-        let voices = |is_current| -> Vec<VoiceState> {
-            visible_occupants(&summary, is_current, &live)
+        let live = vec![participant("id-bia", "Bia"), ana];
+        let shown = |summary: &RoomSummary, is_current, live: &[ParticipantView]| {
+            visible_occupants(summary, is_current, live)
                 .into_iter()
-                .map(|(_, voice)| voice)
-                .collect()
+                .map(|(name, voice, live)| (name, voice, live.map(|p| p.identity.clone())))
+                .collect::<Vec<_>>()
         };
-        assert_eq!(
-            voices(false),
-            vec![VoiceState::default(), off],
-            "another room uses the polled state"
-        );
-        assert_eq!(
-            voices(true),
-            vec![
-                VoiceState {
-                    muted: false,
-                    deafened: true
-                },
-                VoiceState::default()
-            ],
-            "the current room uses the live state"
-        );
-        let old_server = RoomSummary {
+
+        let deafened = VoiceState {
+            muted: false,
+            deafened: true,
+        };
+        let current = vec![
+            ("ana".to_owned(), deafened, Some("id-ana".to_owned())),
+            (
+                "Bia".to_owned(),
+                VoiceState::default(),
+                Some("id-bia".to_owned()),
+            ),
+        ];
+        assert_eq!(shown(&summary, true, &live), current);
+        let polled = vec![
+            ("Bia".to_owned(), VoiceState::default(), None),
+            ("Saiu".to_owned(), off, None),
+        ];
+        assert_eq!(shown(&summary, false, &live), polled);
+        assert_eq!(shown(&summary, true, &[]), polled, "still connecting");
+
+        let hidden = RoomSummary {
+            participants: Vec::new(),
             voice: Vec::new(),
-            ..summary.clone()
+            locked: true,
+            ..summary
         };
-        assert!(
-            visible_occupants(&old_server, false, &live)
-                .iter()
-                .all(|(_, voice)| *voice == VoiceState::default())
-        );
-    }
-
-    #[test]
-    fn unique_live_matches_one_name_in_the_current_room_and_skips_duplicates() {
-        let ana = participant("id-ana", "Ana");
-        let two_anas = vec![ana.clone(), participant("id-ana-2", "Ana")];
-        let live = vec![participant("id-self", "Lucas"), ana];
-        let found = |current, name, listed: &[&str], live: &[ParticipantView]| {
-            unique_live(current, name, listed, live).map(|p| p.identity.clone())
-        };
-
-        let listed = ["Lucas", "Ana"];
-        assert_eq!(
-            found(true, "Ana", &listed, &live).as_deref(),
-            Some("id-ana")
-        );
-        assert_eq!(
-            found(true, "Lucas", &listed, &live).as_deref(),
-            Some("id-self")
-        );
-        assert!(found(false, "Ana", &listed, &live).is_none());
-        assert!(found(true, "Bruno", &listed, &live).is_none());
-        assert!(found(true, "Ana", &["Ana", "Ana"], &live).is_none());
-        assert!(found(true, "Ana", &["Ana"], &two_anas).is_none());
+        assert_eq!(shown(&hidden, true, &live), current);
+        assert!(shown(&hidden, false, &live).is_empty());
     }
 
     #[test]

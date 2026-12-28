@@ -618,7 +618,7 @@ fn map_moderation_result<T>(
     })
 }
 
-async fn broadcast_rooms_changed(state: &AppState) {
+pub(super) async fn broadcast_rooms_changed(state: &AppState) {
     let Ok(payload) = serde_json::to_vec(&RoomsChanged {}).map_err(map_signal_err) else {
         return;
     };

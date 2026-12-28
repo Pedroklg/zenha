@@ -9,6 +9,7 @@ import {
   segments,
   summary,
   validTime,
+  withoutPerson,
 } from "./text.ts";
 
 describe("segments", () => {
@@ -143,4 +144,18 @@ test("only private rooms the user is in can be added, without the ones a parent 
     "vip",
     "solta",
   ]);
+});
+
+test("leaving a room takes only one person off that room", () => {
+  const room = (name: string) => ({
+    name,
+    participants: ["Ana", "Bia", "Bia"],
+    voice: [{}, { muted: true }, {}],
+    participant_count: 3,
+  });
+  expect(withoutPerson([room("geral"), room("jogos")], "geral", "Bia")).toEqual([
+    { name: "geral", participants: ["Ana", "Bia"], voice: [{}, {}], participant_count: 2 },
+    room("jogos"),
+  ]);
+  expect(withoutPerson([room("geral")], "geral", "Caio")).toEqual([room("geral")]);
 });
