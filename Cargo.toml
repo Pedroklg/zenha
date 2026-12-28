@@ -126,6 +126,6 @@ codegen-units = 16
 strip = "debuginfo"
 
 [patch.crates-io]
-webrtc-sys = { git = "https://github.com/Pedroklg/rust-sdks", rev = "5350ac15ca791d25fd3b4594cec6af6a14dbf1ae" }
-libwebrtc = { git = "https://github.com/Pedroklg/rust-sdks", rev = "5350ac15ca791d25fd3b4594cec6af6a14dbf1ae" }
-livekit = { git = "https://github.com/Pedroklg/rust-sdks", rev = "5350ac15ca791d25fd3b4594cec6af6a14dbf1ae" }
+webrtc-sys = { git = "https://github.com/Pedroklg/rust-sdks", rev = "e2579e137d5cb43e5cb4cd9bda66e402531fbf36" }
+libwebrtc = { git = "https://github.com/Pedroklg/rust-sdks", rev = "e2579e137d5cb43e5cb4cd9bda66e402531fbf36" }
+livekit = { git = "https://github.com/Pedroklg/rust-sdks", rev = "e2579e137d5cb43e5cb4cd9bda66e402531fbf36" }
