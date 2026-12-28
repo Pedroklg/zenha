@@ -774,8 +774,6 @@ async fn role_authorization_matrix_live_updates_mod_moves_and_rooms_identities()
         ("PATCH", "/admin/rooms/geral", r#"{"title":"Geral 2"}"#),
         ("DELETE", "/admin/rooms/afk", ""),
         ("POST", "/admin/invite", r#"{"new_code":"new-invite-1234"}"#),
-        ("GET", "/admin/webhooks", ""),
-        ("POST", "/admin/webhooks", r#"{"room":"geral","name":"GC"}"#),
         ("GET", "/admin/users", ""),
         ("POST", "/admin/users/target/recovery-ticket", ""),
         ("DELETE", "/admin/users/target/devices", ""),
@@ -843,17 +841,6 @@ async fn role_authorization_matrix_live_updates_mod_moves_and_rooms_identities()
             .status(),
         StatusCode::NO_CONTENT
     );
-    let created_hook = app
-        .clone()
-        .oneshot(json_req(
-            "POST",
-            "/admin/webhooks",
-            Some(&admin_auth),
-            r#"{"room":"geral","name":"GC"}"#,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(created_hook.status(), StatusCode::CREATED);
 
     // 404 cases on missing room or missing user for admin account routes.
     for (method, uri) in [

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rusqlite::Connection;
 use zenha_protocol::{
     AdminRoom, CHAT_HISTORY_PAGE, ChatMessage, MAX_HISTORY_WEBHOOK_POSTS, MAX_ROOM_NAME_LEN,
-    MAX_ROOMS_COUNT, MAX_WEBHOOKS_COUNT, WEBHOOK_POST_TTL_MS, WebhookEmbed, WebhookPost,
+    MAX_ROOMS_COUNT, WEBHOOK_POST_TTL_MS, WebhookEmbed, WebhookPost,
 };
 
 use super::messages::clamp_sent_at;
@@ -729,103 +729,18 @@ async fn migration_keeps_recovery_tickets_from_v0_3() {
 }
 
 #[tokio::test]
-async fn webhooks_create_list_get_and_delete() {
-    let store = ChatStore::open_in_memory().unwrap();
-    let created = store
-        .create_webhook(
-            "w1".to_owned(),
-            "geral".to_owned(),
-            "GC".to_owned(),
-            "hash1".to_owned(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (created.id.as_str(), created.room.as_str()),
-        ("w1", "geral")
-    );
-    assert!(created.created_at_unix_ms > 0);
-    assert_eq!(store.list_webhooks().await.unwrap(), vec![created]);
-
-    let record = store.get_webhook("w1".to_owned()).await.unwrap().unwrap();
-    assert_eq!(
-        (
-            record.room.as_str(),
-            record.name.as_str(),
-            record.token_hash.as_str()
-        ),
-        ("geral", "GC", "hash1")
-    );
-    assert!(
-        store
-            .get_webhook("nope".to_owned())
-            .await
-            .unwrap()
-            .is_none()
-    );
-
-    assert!(store.delete_webhook("w1".to_owned()).await.unwrap());
-    assert!(!store.delete_webhook("w1".to_owned()).await.unwrap());
-    assert!(store.list_webhooks().await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn webhook_quota_is_enforced() {
-    let store = ChatStore::open_in_memory().unwrap();
-    for i in 0..MAX_WEBHOOKS_COUNT {
-        let made = store
-            .create_webhook(
-                format!("w{i}"),
-                "geral".to_owned(),
-                "GC".to_owned(),
-                "h".to_owned(),
-            )
-            .await
-            .unwrap();
-        assert!(made.is_some());
-    }
-    let over = store
-        .create_webhook(
-            "extra".to_owned(),
-            "geral".to_owned(),
-            "GC".to_owned(),
-            "h".to_owned(),
-        )
-        .await
-        .unwrap();
-    assert!(over.is_none());
-    assert_eq!(
-        store.list_webhooks().await.unwrap().len(),
-        MAX_WEBHOOKS_COUNT
-    );
-}
-
-#[tokio::test]
-async fn deleting_a_room_removes_its_webhooks() {
+async fn deleting_a_room_removes_its_integration_posts() {
     let store = ChatStore::open_in_memory().unwrap();
     store
         .seed_rooms_if_empty_sync(&["geral".to_owned(), "jogos".to_owned()])
         .unwrap();
     for (id, room) in [("a", "geral"), ("b", "jogos")] {
-        store
-            .create_webhook(
-                id.to_owned(),
-                room.to_owned(),
-                "GC".to_owned(),
-                "h".to_owned(),
-            )
-            .await
-            .unwrap();
         save_post(&store, room, id, &format!("post-{id}"), 1_000).await;
     }
     assert_eq!(
         store.commit_delete_room("geral".to_owned()).await.unwrap(),
         DeleteRoomOutcome::Deleted
     );
-    let left = store.list_webhooks().await.unwrap();
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0].id, "b");
     assert!(post_ids(&store, "geral", 1_000).await.is_empty());
     assert_eq!(post_ids(&store, "jogos", 1_000).await, vec!["post-b"]);
 }
@@ -845,7 +760,7 @@ fn stored_post(id: &str, sent_at_unix_ms: u64) -> (WebhookPost, String) {
 async fn save_post(store: &ChatStore, room: &str, webhook: &str, id: &str, at: u64) {
     let (post, json) = stored_post(id, at);
     store
-        .save_webhook_post(room.to_owned(), webhook.to_owned(), post, json)
+        .save_personal_webhook_post(room.to_owned(), webhook.to_owned(), post, json)
         .await
         .unwrap();
 }
@@ -881,58 +796,15 @@ async fn webhook_posts_are_kept_for_the_ttl_oldest_first() {
     assert_eq!(remaining, 1);
 }
 
-async fn save_link(store: &ChatStore, webhook: &str, id: &str, at: u64, url: Option<&str>) -> bool {
-    let (mut post, _) = stored_post(id, at);
-    post.embeds = vec![WebhookEmbed {
-        url: url.map(str::to_owned),
-        ..WebhookEmbed::default()
-    }];
-    let json = serde_json::to_string(&post).unwrap();
-    store
-        .save_webhook_post("jogos".to_owned(), webhook.to_owned(), post, json)
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 async fn repeated_webhook_ids_report_no_insertion_even_without_links() {
     let store = ChatStore::open_in_memory().unwrap();
     for expected in [true, false] {
         assert_eq!(
-            save_link(&store, "w1", "regular", 1000, None).await,
-            expected
-        );
-        assert_eq!(
             save_personal(&store, "room", "sender", "personal", 1000, None, None).await,
             expected
         );
     }
-}
-
-#[tokio::test]
-async fn webhook_post_repeating_the_last_link_is_skipped() {
-    let store = ChatStore::open_in_memory().unwrap();
-    let lobby = Some("https://gamersclub.com.br/j/1/a");
-    assert!(save_link(&store, "w1", "a", 1_000, lobby).await);
-    assert!(!save_link(&store, "w1", "b", 2_000, lobby).await);
-    assert!(save_link(&store, "w2", "c", 2_500, lobby).await);
-    assert!(save_link(&store, "w1", "d", 3_000, None).await);
-    assert!(save_link(&store, "w1", "e", 4_000, None).await);
-    assert!(save_link(&store, "w1", "f", 5_000, lobby).await);
-    assert!(
-        save_link(
-            &store,
-            "w1",
-            "g",
-            6_000,
-            Some("https://gamersclub.com.br/j/2/b")
-        )
-        .await
-    );
-    assert_eq!(
-        post_ids(&store, "jogos", 6_000).await,
-        vec!["a", "c", "d", "e", "f", "g"]
-    );
 }
 
 #[tokio::test]
@@ -945,24 +817,6 @@ async fn webhook_posts_are_capped_to_the_most_recent() {
     let ids = post_ids(&store, "geral", 2_000).await;
     assert_eq!(ids.len(), MAX_HISTORY_WEBHOOK_POSTS);
     assert_eq!(ids.first().map(String::as_str), Some("p005"));
-}
-
-#[tokio::test]
-async fn webhook_posts_go_away_with_their_webhook() {
-    let store = ChatStore::open_in_memory().unwrap();
-    store
-        .create_webhook(
-            "w1".to_owned(),
-            "geral".to_owned(),
-            "GC".to_owned(),
-            "h".to_owned(),
-        )
-        .await
-        .unwrap();
-    save_post(&store, "geral", "w1", "a", 1_000).await;
-    save_post(&store, "geral", "w2", "b", 1_000).await;
-    assert!(store.delete_webhook("w1".to_owned()).await.unwrap());
-    assert_eq!(post_ids(&store, "geral", 1_000).await, vec!["b"]);
 }
 
 async fn save_personal(
@@ -1072,6 +926,40 @@ fn webhook_post_dedup_key_prefers_embed_url_then_gc_match_link() {
         webhook_post_dedup_key(&post).as_deref(),
         Some("https://gamersclub.com.br/j/1/a")
     );
+}
+
+#[tokio::test]
+async fn migration_keeps_room_webhooks_and_their_posts_from_v0_4() {
+    let temp = TempDb::new();
+    let (_, post_json) = stored_post("old", 1_000);
+    {
+        let conn = Connection::open(&temp.path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE webhooks (
+                 id TEXT PRIMARY KEY, room TEXT NOT NULL, name TEXT NOT NULL,
+                 token_hash TEXT NOT NULL, created_at_unix_ms INTEGER NOT NULL
+             );
+             INSERT INTO webhooks VALUES ('w1', 'geral', 'GC', 'hash', 1);
+             CREATE TABLE webhook_posts (
+                 id TEXT PRIMARY KEY, room TEXT NOT NULL, webhook_id TEXT NOT NULL,
+                 post_json TEXT NOT NULL, created_at_unix_ms INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO webhook_posts VALUES ('old', 'geral', 'w1', ?1, 1000)",
+            [post_json],
+        )
+        .unwrap();
+    }
+    let store = ChatStore::open(&temp.path).unwrap();
+    assert_eq!(post_ids(&store, "geral", 1_000).await, vec!["old"]);
+    // The previous server version still finds its webhooks after a rollback.
+    let kept: i64 = store
+        .with_conn(|conn| Ok(conn.query_row("SELECT COUNT(*) FROM webhooks", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert_eq!(kept, 1);
 }
 
 #[tokio::test]

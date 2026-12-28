@@ -4,12 +4,11 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use zenha_protocol::{
-    AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser, AdminWebhook,
+    AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser,
     AvatarUploadResponse, ChatHistoryResponse, ChatMessage, CreateRoomRequest,
-    CreateWebhookRequest, CreatedWebhook, MoveParticipantRequest, RecoverAccountRequest,
-    RecoveryCodeResponse, RecoveryTicketResponse, RegisterAccountRequest, RoomSummary,
-    RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest, TokenResponse, UnlockRoomRequest,
-    UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest,
+    MoveParticipantRequest, RecoverAccountRequest, RecoveryCodeResponse, RecoveryTicketResponse,
+    RegisterAccountRequest, RoomSummary, RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest,
+    TokenResponse, UnlockRoomRequest, UnlockRoomResponse, UpdateInviteRequest, UpdateRoomRequest,
 };
 
 use super::TokenClient;
@@ -164,22 +163,6 @@ impl TokenClient for UnavailableTokenClient {
         _jwt: &str,
         _request: UpdateInviteRequest,
     ) -> Result<(), SessionError> {
-        Err(SessionError::TokenServer("not signed in".to_owned()))
-    }
-
-    async fn admin_list_webhooks(&self, _jwt: &str) -> Result<Vec<AdminWebhook>, SessionError> {
-        Err(SessionError::TokenServer("not signed in".to_owned()))
-    }
-
-    async fn admin_create_webhook(
-        &self,
-        _jwt: &str,
-        _request: &CreateWebhookRequest,
-    ) -> Result<CreatedWebhook, SessionError> {
-        Err(SessionError::TokenServer("not signed in".to_owned()))
-    }
-
-    async fn admin_delete_webhook(&self, _jwt: &str, _id: &str) -> Result<(), SessionError> {
         Err(SessionError::TokenServer("not signed in".to_owned()))
     }
 

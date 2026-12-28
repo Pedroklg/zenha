@@ -23,7 +23,6 @@ mod people;
 mod profile;
 #[cfg(test)]
 mod tests;
-mod webhooks;
 
 use admin::admin_section;
 use audio::audio_tab;

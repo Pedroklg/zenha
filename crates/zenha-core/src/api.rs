@@ -3,8 +3,8 @@ use std::fmt;
 use std::path::PathBuf;
 
 use zenha_protocol::{
-    AdminRoom, AdminUser, AdminWebhook, ChatMessage, CreatedWebhook, RecoveryTicketResponse,
-    RoomSummary, SavedChatMessage, WebhookPost,
+    AdminRoom, AdminUser, ChatMessage, RecoveryTicketResponse, RoomSummary, SavedChatMessage,
+    WebhookPost,
 };
 
 use crate::audio::cue::Cue;
@@ -204,14 +204,6 @@ pub enum AdminAction {
     RotateInvite {
         new_code: String,
     },
-    ListWebhooks,
-    CreateWebhook {
-        room: String,
-        name: String,
-    },
-    DeleteWebhook {
-        id: String,
-    },
     ListUsers,
     AddRoomModerator {
         room: String,
@@ -305,13 +297,6 @@ impl fmt::Debug for AdminAction {
                 .debug_struct("RotateInvite")
                 .field("new_code", &"<redacted>")
                 .finish(),
-            Self::ListWebhooks => f.write_str("ListWebhooks"),
-            Self::CreateWebhook { room, name } => f
-                .debug_struct("CreateWebhook")
-                .field("room", room)
-                .field("name", name)
-                .finish(),
-            Self::DeleteWebhook { id } => f.debug_struct("DeleteWebhook").field("id", id).finish(),
             Self::ListUsers => f.write_str("ListUsers"),
             Self::AddRoomModerator { room, user_id } => f
                 .debug_struct("AddRoomModerator")
@@ -697,14 +682,6 @@ pub enum Event {
     },
     /// Invite code updated via administrative action.
     AdminInviteRotated,
-    /// Webhooks listed via administrative action.
-    AdminWebhooks(Vec<AdminWebhook>),
-    /// Webhook created; `url` is absolute and shown only this once.
-    AdminWebhookCreated(CreatedWebhook),
-    /// Webhook revoked via administrative action.
-    AdminWebhookDeleted {
-        id: String,
-    },
     /// Registered accounts listed via administrative action.
     AdminUsers(Vec<AdminUser>),
     /// Room moderators listed via administrative action.

@@ -9,7 +9,6 @@ use zenha_protocol::{
 };
 
 use super::room_lock::{SecretText, room_password_error};
-use super::webhooks::WebhooksState;
 use super::{AppState, Screen};
 use crate::ui_model::UiCommand;
 
@@ -93,10 +92,6 @@ pub enum AdminDialog {
         identity: String,
         name: String,
     },
-    RevokeWebhook {
-        id: String,
-        name: String,
-    },
     UnlinkUserDevices {
         user_id: String,
         name: String,
@@ -113,7 +108,6 @@ pub struct AdminState {
     pub error: Option<String>,
     pub notice: Option<String>,
     pub dialog: Option<AdminDialog>,
-    pub webhooks: WebhooksState,
     pub people: PeopleState,
 }
 
@@ -152,7 +146,6 @@ impl fmt::Debug for AdminState {
             .field("error", &self.error)
             .field("notice", &self.notice)
             .field("dialog", &self.dialog)
-            .field("webhooks", &self.webhooks)
             .field("people", &self.people)
             .finish()
     }
@@ -402,12 +395,6 @@ impl AppState {
                     return Vec::new();
                 }
                 vec![UiCommand::Admin(AdminAction::DeleteRoom { id })]
-            }
-            AdminDialog::RevokeWebhook { id, .. } => {
-                if !self.admin.is_global_admin() {
-                    return Vec::new();
-                }
-                vec![UiCommand::Admin(AdminAction::DeleteWebhook { id })]
             }
             AdminDialog::UnlinkUserDevices { user_id, .. } => {
                 if !self.admin.is_global_admin() {

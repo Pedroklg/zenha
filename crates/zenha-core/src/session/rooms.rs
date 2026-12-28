@@ -573,12 +573,11 @@ mod tests {
         use tokio::sync::Notify;
         use zenha_protocol::{
             AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser,
-            AdminWebhook, AvatarUploadResponse, ChatHistoryResponse, ChatMessage,
-            CreateRoomRequest, CreateWebhookRequest, CreatedWebhook, MoveParticipantRequest,
-            RecoverAccountRequest, RecoveryCodeResponse, RecoveryTicketResponse,
-            RegisterAccountRequest, RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest,
-            TokenResponse, UnlockRoomRequest, UnlockRoomResponse, UpdateInviteRequest,
-            UpdateRoomRequest,
+            AvatarUploadResponse, ChatHistoryResponse, ChatMessage, CreateRoomRequest,
+            MoveParticipantRequest, RecoverAccountRequest, RecoveryCodeResponse,
+            RecoveryTicketResponse, RegisterAccountRequest, RotateRecoveryCodeRequest,
+            SaveChatRequest, TokenRequest, TokenResponse, UnlockRoomRequest, UnlockRoomResponse,
+            UpdateInviteRequest, UpdateRoomRequest,
         };
 
         use crate::net::token::TokenClient;
@@ -754,25 +753,6 @@ mod tests {
                 request: UpdateInviteRequest,
             ) -> Result<(), SessionError> {
                 self.inner.admin_rotate_invite(jwt, request).await
-            }
-
-            async fn admin_list_webhooks(
-                &self,
-                jwt: &str,
-            ) -> Result<Vec<AdminWebhook>, SessionError> {
-                self.inner.admin_list_webhooks(jwt).await
-            }
-
-            async fn admin_create_webhook(
-                &self,
-                jwt: &str,
-                request: &CreateWebhookRequest,
-            ) -> Result<CreatedWebhook, SessionError> {
-                self.inner.admin_create_webhook(jwt, request).await
-            }
-
-            async fn admin_delete_webhook(&self, jwt: &str, id: &str) -> Result<(), SessionError> {
-                self.inner.admin_delete_webhook(jwt, id).await
             }
 
             async fn admin_list_users(&self, jwt: &str) -> Result<Vec<AdminUser>, SessionError> {

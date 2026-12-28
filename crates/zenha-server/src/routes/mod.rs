@@ -197,11 +197,6 @@ pub fn router(state: AppState) -> Router {
             delete(admin::admin_delete_chat),
         )
         .route("/admin/invite", post(admin::admin_rotate_invite))
-        .route(
-            "/admin/webhooks",
-            get(admin::admin_list_webhooks).post(admin::admin_create_webhook),
-        )
-        .route("/admin/webhooks/{id}", delete(admin::admin_delete_webhook))
         .route("/admin/users", get(admin::admin_list_users))
         .route(
             "/admin/users/{user_id}/recovery-ticket",
@@ -230,13 +225,6 @@ pub fn router(state: AppState) -> Router {
             put(admin::admin_add_room_role)
                 .delete(admin::admin_remove_room_role)
                 .layer(axum::Extension(RoomRole::Member)),
-        )
-        .route(
-            "/hooks/{id}/{token}",
-            post(hooks::post_hook)
-                .options(hooks::hook_preflight)
-                .layer(DefaultBodyLimit::max(MAX_WEBHOOK_BODY_BYTES))
-                .layer(axum::middleware::map_response(hooks::allow_any_origin)),
         )
         .route(
             "/hooks/u/{identity}/{sig}",
@@ -306,8 +294,6 @@ enum ApiError {
     AvatarNotFound,
     #[error("webhook not found")]
     WebhookNotFound,
-    #[error("maximum webhook limit reached")]
-    WebhookLimitReached,
     #[error("message id already exists")]
     MessageConflict,
     #[error("account_already_claimed")]
@@ -368,7 +354,6 @@ impl IntoResponse for ApiError {
             Self::MessageConflict
             | Self::AccountAlreadyClaimed
             | Self::RoomLimitReached
-            | Self::WebhookLimitReached
             | Self::CannotDeleteLastRoom => StatusCode::CONFLICT,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,

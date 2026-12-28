@@ -6,10 +6,7 @@ use std::sync::Arc;
 use zenha_core::{
     AccountRecoveryReason, AdminAction, DeviceSecret, RecoveryCode, RemovalReason, RoomKey,
 };
-use zenha_protocol::{
-    AdminRoom, AdminUser, AdminWebhook, CreatedWebhook, RecoveryTicketResponse, RoomSummary,
-    WebhookPost,
-};
+use zenha_protocol::{AdminRoom, AdminUser, RecoveryTicketResponse, RoomSummary, WebhookPost};
 
 use crate::platform::settings::NoiseMode;
 
@@ -457,11 +454,6 @@ pub enum UiEvent {
     },
     CommandFailed {
         message: String,
-    },
-    AdminWebhooks(Vec<AdminWebhook>),
-    AdminWebhookCreated(CreatedWebhook),
-    AdminWebhookDeleted {
-        id: String,
     },
     AdminUsers(Vec<AdminUser>),
     AdminRoomModeratorAdded {

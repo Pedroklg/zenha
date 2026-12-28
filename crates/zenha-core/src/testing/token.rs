@@ -4,12 +4,11 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use zenha_protocol::{
-    AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser, AdminWebhook,
+    AccountResponse, AdminLoginRequest, AdminLoginResponse, AdminRoom, AdminUser,
     AvatarUploadResponse, ChatHistoryResponse, ChatMessage, CreateRoomRequest,
-    CreateWebhookRequest, CreatedWebhook, MoveParticipantRequest, RecoverAccountRequest,
-    RecoveryCodeResponse, RecoveryTicketResponse, RegisterAccountRequest, RoomSummary,
-    RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest, UnlockRoomRequest,
-    UpdateInviteRequest, UpdateRoomRequest,
+    MoveParticipantRequest, RecoverAccountRequest, RecoveryCodeResponse, RecoveryTicketResponse,
+    RegisterAccountRequest, RoomSummary, RotateRecoveryCodeRequest, SaveChatRequest, TokenRequest,
+    UnlockRoomRequest, UpdateInviteRequest, UpdateRoomRequest,
 };
 
 use crate::api::SessionError;
@@ -61,17 +60,6 @@ pub enum AdminTokenCall {
     RotateInvite {
         jwt: String,
         request: UpdateInviteRequest,
-    },
-    ListWebhooks {
-        jwt: String,
-    },
-    CreateWebhook {
-        jwt: String,
-        request: CreateWebhookRequest,
-    },
-    DeleteWebhook {
-        jwt: String,
-        id: String,
     },
     ListUsers {
         jwt: String,
@@ -147,8 +135,6 @@ pub(super) struct TokenState {
     pub(super) admin_login_results: VecDeque<Result<AdminLoginResponse, SessionError>>,
     pub(super) admin_room_results: VecDeque<Result<AdminRoom, SessionError>>,
     pub(super) admin_unit_results: VecDeque<Result<(), SessionError>>,
-    pub(super) admin_webhook_list_results: VecDeque<Result<Vec<AdminWebhook>, SessionError>>,
-    pub(super) admin_webhook_created_results: VecDeque<Result<CreatedWebhook, SessionError>>,
     pub(super) admin_users_results: VecDeque<Result<Vec<AdminUser>, SessionError>>,
     pub(super) admin_room_users_results: VecDeque<Result<Vec<String>, SessionError>>,
     pub(super) admin_recovery_ticket_results:
@@ -214,8 +200,6 @@ impl FakeTokenClient {
                 admin_login_results: VecDeque::new(),
                 admin_room_results: VecDeque::new(),
                 admin_unit_results: VecDeque::new(),
-                admin_webhook_list_results: VecDeque::new(),
-                admin_webhook_created_results: VecDeque::new(),
                 admin_users_results: VecDeque::new(),
                 admin_room_users_results: VecDeque::new(),
                 admin_recovery_ticket_results: VecDeque::new(),
@@ -378,18 +362,6 @@ impl FakeTokenClient {
 
     pub fn push_admin_unit_result(&self, result: Result<(), SessionError>) {
         lock(&self.state).admin_unit_results.push_back(result);
-    }
-
-    pub fn push_admin_webhook_list_result(&self, result: Result<Vec<AdminWebhook>, SessionError>) {
-        lock(&self.state)
-            .admin_webhook_list_results
-            .push_back(result);
-    }
-
-    pub fn push_admin_webhook_created_result(&self, result: Result<CreatedWebhook, SessionError>) {
-        lock(&self.state)
-            .admin_webhook_created_results
-            .push_back(result);
     }
 
     pub fn set_avatar_bytes(&self, identity: &str, version: &str, bytes: Vec<u8>) {

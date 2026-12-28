@@ -272,15 +272,6 @@ impl AppState {
             #[cfg(test)]
             UserAction::RotateInvite => self.rotate_invite(),
             UserAction::RequestRotateInvite => self.request_rotate_invite(),
-            UserAction::CreateWebhook => self.create_webhook(),
-            UserAction::OpenRevokeWebhook(id) => {
-                self.open_revoke_webhook(id);
-                Vec::new()
-            }
-            UserAction::DismissCreatedWebhook => {
-                self.admin.webhooks.created = None;
-                Vec::new()
-            }
             UserAction::CopyPersonalHook => {
                 self.copy_personal_hook();
                 Vec::new()

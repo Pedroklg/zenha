@@ -1,7 +1,6 @@
 //! Admin section of the settings.
 
 use super::people::people_section;
-use super::webhooks::webhooks_section;
 use super::*;
 use crate::state::{AdminTab, room_display_title};
 
@@ -58,7 +57,6 @@ pub(super) fn admin_section(
                         actions.push(UserAction::RequestRotateInvite);
                     }
                 });
-                webhooks_section(ui, admin, rooms, actions);
             }
             AdminTab::People => {
                 people_section(ui, admin, rooms, actions);
@@ -290,6 +288,5 @@ mod tests {
         assert!(harness.query_by_label("Moderador em: Geral").is_some());
         assert!(harness.query_by_label("Pessoas").is_none());
         assert!(harness.query_by_label("Trocar convite").is_none());
-        assert!(harness.query_by_label("Webhooks").is_none());
     }
 }

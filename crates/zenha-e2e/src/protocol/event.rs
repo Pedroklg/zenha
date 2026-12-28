@@ -403,9 +403,6 @@ impl BotEvent {
             | Event::DevicesUpdated { .. }
             | Event::RecoveryCodeRotated { .. }
             | Event::AccountRecoveryRequired { .. }
-            | Event::AdminWebhooks(_)
-            | Event::AdminWebhookCreated(_)
-            | Event::AdminWebhookDeleted { .. }
             | Event::AdminUsers(_)
             | Event::AdminRoomModerators { .. }
             | Event::AdminRoomModeratorAdded { .. }

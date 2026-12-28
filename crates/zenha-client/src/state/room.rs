@@ -574,9 +574,6 @@ pub(super) fn apply_room_event(
         | UiEvent::AdminRoomUpdated(_)
         | UiEvent::AdminRoomDeleted { .. }
         | UiEvent::AdminInviteRotated
-        | UiEvent::AdminWebhooks(_)
-        | UiEvent::AdminWebhookCreated(_)
-        | UiEvent::AdminWebhookDeleted { .. }
         | UiEvent::AdminUsers(_)
         | UiEvent::AdminRoomModeratorAdded { .. }
         | UiEvent::AdminRoomModeratorRemoved { .. }
