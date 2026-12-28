@@ -18,15 +18,9 @@ pub(super) enum MicMeterView {
     Message(&'static str),
 }
 
-pub(super) fn mic_meter_view(
-    in_room: bool,
-    mic_muted: bool,
-    mic_level: Option<MicLevelView>,
-) -> MicMeterView {
+pub(super) fn mic_meter_view(in_room: bool, mic_level: Option<MicLevelView>) -> MicMeterView {
     if !in_room {
         MicMeterView::Message("Entre em uma sala para ver o nível do microfone.")
-    } else if mic_muted {
-        MicMeterView::Message("Microfone desligado.")
     } else if let Some(level) = mic_level {
         MicMeterView::Level(level)
     } else {
@@ -34,8 +28,13 @@ pub(super) fn mic_meter_view(
     }
 }
 
-pub(super) fn gate_status_label(gate_open: bool) -> &'static str {
-    if gate_open { "Passando" } else { "Cortado" }
+pub(super) fn gate_status_label(gate_open: bool, mic_muted: bool) -> &'static str {
+    match (gate_open, mic_muted) {
+        (true, false) => "Passando",
+        (false, false) => "Cortado",
+        (true, true) => "Mutado: sua voz passaria",
+        (false, true) => "Mutado: seria cortado",
+    }
 }
 
 /// Position on the meter, from 0 at the floor to 1 at 0 dB. Level and threshold share it.
@@ -94,14 +93,14 @@ pub(super) fn sensitivity_control(
 ) {
     let enabled = audio.noise_gate.is_some();
     let current = clamp_gate_db(audio.noise_gate.unwrap_or(GATE_DEFAULT_DB));
-    let meter = mic_meter_view(in_room, mic_muted, audio.mic_level);
+    let meter = mic_meter_view(in_room, audio.mic_level);
     egui::Frame::new()
         .fill(theme::PANEL_DARK)
         .corner_radius(egui::CornerRadius::same(BLOCK_RADIUS))
         .inner_margin(egui::Margin::same(BLOCK_MARGIN))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            block_header(ui, meter);
+            block_header(ui, meter, mic_muted);
             ui.add_space(ROW_GAP);
             gate_track(ui, current, enabled, meter, actions);
             ui.add_space(CONTROL_GAP);
@@ -109,7 +108,7 @@ pub(super) fn sensitivity_control(
         });
 }
 
-fn block_header(ui: &mut egui::Ui, meter: MicMeterView) {
+fn block_header(ui: &mut egui::Ui, meter: MicMeterView, mic_muted: bool) {
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = BLOCK_ROW_HEIGHT;
         ui.horizontal(|ui| {
@@ -121,7 +120,7 @@ fn block_header(ui: &mut egui::Ui, meter: MicMeterView) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (text, color) = match meter {
                     MicMeterView::Level(level) => (
-                        gate_status_label(level.gate_open),
+                        gate_status_label(level.gate_open, mic_muted),
                         if level.gate_open {
                             theme::SPEAKING
                         } else {

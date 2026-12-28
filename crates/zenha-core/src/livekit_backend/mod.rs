@@ -177,6 +177,11 @@ impl VoicePlayer {
 }
 
 impl Flags {
+    /// Muted or deafened: nothing from the microphone may leave.
+    fn silenced(&self) -> bool {
+        self.microphone_muted.load(Ordering::Relaxed) || self.output_muted.load(Ordering::Relaxed)
+    }
+
     fn stream_output(&self) -> Option<String> {
         self.stream_output
             .lock()
