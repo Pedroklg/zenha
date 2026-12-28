@@ -165,7 +165,60 @@ pub fn room_display_title<'a>(rooms: &'a [RoomSummary], room_id: &'a str) -> &'a
         .map_or(room_id, RoomSummary::display_title)
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct JustLeft {
+    room: String,
+    identity: String,
+    name: String,
+}
+
+impl JustLeft {
+    pub(super) fn remove_from(&self, rooms: &mut [RoomSummary]) {
+        let Some(room) = rooms.iter_mut().find(|r| r.name == self.room) else {
+            return;
+        };
+        let len = room.participants.len();
+        let found = if len > 0 && room.identities.len() == len {
+            room.identities.iter().position(|id| *id == self.identity)
+        } else {
+            room.participants.iter().position(|name| *name == self.name)
+        };
+        let Some(idx) = found else {
+            return;
+        };
+        room.participants.remove(idx);
+        if room.voice.len() == len {
+            room.voice.remove(idx);
+        }
+        if room.identities.len() == len {
+            room.identities.remove(idx);
+        }
+        room.participant_count = room.participant_count.saturating_sub(1);
+    }
+}
+
 impl AppState {
+    /// Takes this person off the room being left, without waiting for the server.
+    pub(super) fn forget_self_in_room(&mut self) {
+        let Screen::InRoom(state) = &self.screen else {
+            return;
+        };
+        let Some(me) = state
+            .participants
+            .iter()
+            .find(|p| p.identity == state.local_identity)
+        else {
+            return;
+        };
+        let left = JustLeft {
+            room: state.room.clone(),
+            identity: me.identity.clone(),
+            name: me.name.clone(),
+        };
+        left.remove_from(&mut self.rooms);
+        self.just_left = Some(left);
+    }
+
     pub(super) fn sync_room_missing_device_notice(&mut self) {
         let notice = self.audio.missing_device_notice();
         if let Screen::InRoom(room) = &mut self.screen {
@@ -290,6 +343,7 @@ impl AppState {
             self.admin.dialog = None;
         }
         let leave_cue = self.self_left_cue();
+        self.forget_self_in_room();
         if let Screen::InRoom(room) = &self.screen {
             self.lobby_voice = room.voice_state();
             self.session_mic_sent = room.mic_sent;
@@ -324,6 +378,7 @@ impl AppState {
             self.admin.dialog = None;
         }
         let leave_cue = self.self_left_cue();
+        self.forget_self_in_room();
         let discarded = if let Screen::InRoom(state) = &mut self.screen {
             state.status = ConnectionStatus::Connecting;
             state.reset_for_room(room.clone())
@@ -387,6 +442,7 @@ impl AppState {
                     self.pending_paste_deletes.push(path);
                 }
                 self.sync_room_missing_device_notice();
+                self.last_refresh = None;
                 if is_new_room {
                     self.pending_commands.extend(self.room_cue(Cue::SelfJoined));
                 }
@@ -598,6 +654,9 @@ pub(super) fn apply_room_event(
 
 #[cfg(test)]
 mod tests {
+    use zenha_core::RemovalReason;
+    use zenha_protocol::VoiceState;
+
     use super::*;
     use crate::state::UserAction;
     use crate::state::test_support::{
@@ -762,6 +821,89 @@ mod tests {
         assert_eq!(room(&state).status, ConnectionStatus::Reconnecting);
         state.apply_event(UiEvent::Reconnected);
         assert_eq!(room(&state).status, ConnectionStatus::Connected);
+    }
+
+    fn in_geral_with_ana() -> (AppState, Vec<RoomSummary>) {
+        let mut state = state_with_code();
+        state.handle_action(UserAction::SubmitOnboarding);
+        state.handle_action(UserAction::JoinRoom("geral".to_owned()));
+        let mut pedro = person("pedro");
+        pedro.name = "Pedro".to_owned();
+        state.apply_event(UiEvent::Joined {
+            room: "geral".to_owned(),
+            local_identity: "pedro".to_owned(),
+            participants: vec![pedro, person("ana")],
+        });
+        let listed = vec![RoomSummary {
+            name: "geral".to_owned(),
+            participants: vec!["Ana".to_owned(), "Pedro".to_owned()],
+            voice: vec![VoiceState::default(); 2],
+            participant_count: 2,
+            ..RoomSummary::default()
+        }];
+        state.apply_event(UiEvent::RoomsUpdated(listed.clone()));
+        (state, listed)
+    }
+
+    fn listed_in_geral(state: &AppState) -> (Vec<&str>, usize, usize) {
+        let room = &state.rooms[0];
+        (
+            room.participants.iter().map(String::as_str).collect(),
+            room.voice.len(),
+            room.participant_count,
+        )
+    }
+
+    #[test]
+    fn leaving_or_switching_takes_me_off_the_old_room_at_once() {
+        for action in [
+            UserAction::Leave,
+            UserAction::SwitchRoom("jogos".to_owned()),
+        ] {
+            let (mut state, listed) = in_geral_with_ana();
+            state.handle_action(action);
+            assert_eq!(listed_in_geral(&state), (vec!["Ana"], 1, 1));
+
+            state.apply_event(UiEvent::RoomsUpdated(listed.clone()));
+            assert_eq!(
+                listed_in_geral(&state),
+                (vec!["Ana"], 1, 1),
+                "one list from before the server noticed"
+            );
+            state.apply_event(UiEvent::RoomsUpdated(listed));
+            assert_eq!(
+                listed_in_geral(&state),
+                (vec!["Ana", "Pedro"], 2, 2),
+                "after that the server is right"
+            );
+        }
+    }
+
+    #[test]
+    fn joining_on_another_device_keeps_me_in_the_list() {
+        let (mut state, _) = in_geral_with_ana();
+        state.apply_event(UiEvent::RemovedFromRoom {
+            reason: RemovalReason::JoinedElsewhere,
+        });
+        assert_eq!(listed_in_geral(&state), (vec!["Ana", "Pedro"], 2, 2));
+    }
+
+    #[test]
+    fn leaving_and_switching_ask_for_the_rooms_again() {
+        let now = Instant::now();
+        let (mut state, _) = in_geral_with_ana();
+        state.mark_refreshed(now);
+        state.handle_action(UserAction::SwitchRoom("jogos".to_owned()));
+        state.apply_event(UiEvent::Joined {
+            room: "jogos".to_owned(),
+            local_identity: "pedro".to_owned(),
+            participants: vec![person("pedro")],
+        });
+        assert_eq!(state.poll_refresh(now), Some(UiCommand::RefreshRooms));
+
+        state.handle_action(UserAction::Leave);
+        state.apply_event(UiEvent::Left);
+        assert_eq!(state.poll_refresh(now), Some(UiCommand::RefreshRooms));
     }
 
     #[test]

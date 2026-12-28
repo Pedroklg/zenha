@@ -38,6 +38,7 @@ pub use audio::{
 pub use chat::{ChatEntry, ChatState, ImageViewer, PendingPastedImage};
 pub use onboarding::{CredentialOp, LoginErrors, LoginForm, OnboardingState, display_name_error};
 pub use personal_hook::{PersonalHookFetch, PersonalHookPhase, PersonalHookState};
+use room::JustLeft;
 pub use room::{ConnectionStatus, RoomState, room_display_title};
 use room_invite::PendingRoomInvite;
 pub use room_invite::{InviteRooms, invitable_rooms};
@@ -159,6 +160,8 @@ pub struct AppState {
     session_mic_sent: bool,
     session_deafened: bool,
     last_refresh: Option<Instant>,
+    /// The next room list may still be from before the server saw this person leave.
+    just_left: Option<JustLeft>,
     pending_save: Option<Settings>,
     update: UpdateState,
     pending_update_effects: Vec<UpdateEffect>,
@@ -240,6 +243,7 @@ impl AppState {
             session_mic_sent: false,
             session_deafened: false,
             last_refresh: None,
+            just_left: None,
             pending_save: None,
             update: UpdateState::default(),
             pending_update_effects: Vec::new(),

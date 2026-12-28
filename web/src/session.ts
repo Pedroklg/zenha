@@ -21,7 +21,7 @@ import {
   savePreferences,
   saveRoomKeys,
 } from "./store.ts";
-import { MAX_TEXT, safeMime, validTime, type WebhookPost } from "./text.ts";
+import { MAX_TEXT, safeMime, validTime, type WebhookPost, withoutPerson } from "./text.ts";
 import { Speakers, voiceLevel } from "./voice/speakers.ts";
 import { Voice } from "./voice/voice.ts";
 import type { Failure } from "./voice/voice.worker.ts";
@@ -94,6 +94,8 @@ export class Session extends Store {
   #token = "";
   #attempt = 0;
   #retryRooms = false;
+  /** The next room list may still be from before the server saw this person leave. */
+  #justLeft?: string;
   #loadingHistory?: number;
   #avatars = new Map<string, { version: string; url: string }>();
   #loadingAvatars = new Set<string>();
@@ -138,7 +140,9 @@ export class Session extends Store {
   async refreshRooms() {
     const { invite } = this.account;
     try {
-      this.rooms = await api.listRooms(this.account, loadRoomKeys());
+      const rooms = await api.listRooms(this.account, loadRoomKeys());
+      this.rooms = this.#justLeft ? withoutPerson(rooms, this.#justLeft, this.account.name) : rooms;
+      this.#justLeft = undefined;
       this.roomsLoaded = true;
       this.#keepInvite(invite);
       this.changed();
@@ -194,8 +198,16 @@ export class Session extends Store {
     }
   }
 
+  #forgetSelfInRoom() {
+    // On another device the same account is still in the room.
+    if (!this.roomName || this.status === "elsewhere") return;
+    this.#justLeft = this.roomName;
+    this.rooms = withoutPerson(this.rooms, this.roomName, this.account.name);
+  }
+
   async join(name: string) {
     const attempt = ++this.#attempt;
+    this.#forgetSelfInRoom();
     await this.#close();
     if (attempt !== this.#attempt) return;
     this.roomName = name;
@@ -217,6 +229,7 @@ export class Session extends Store {
   async leave() {
     if (this.room) this.#cue("self_left");
     this.#attempt += 1;
+    this.#forgetSelfInRoom();
     this.status = "lobby";
     this.roomName = undefined;
     this.changed();

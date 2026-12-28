@@ -74,6 +74,8 @@ impl AppState {
             }
             UiEvent::Left => {
                 self.pending_move_notice = None;
+                self.forget_self_in_room();
+                self.last_refresh = None;
                 self.leave_to_lobby();
             }
             UiEvent::AccountReady {
@@ -152,6 +154,9 @@ impl AppState {
 
     fn on_rooms_updated(&mut self, mut rooms: Vec<RoomSummary>) {
         if !matches!(self.screen, Screen::Onboarding) {
+            if let Some(left) = self.just_left.take() {
+                left.remove_from(&mut rooms);
+            }
             for room in &mut rooms {
                 sort_room_occupants(room);
             }
@@ -236,6 +241,11 @@ impl AppState {
 
     fn on_removed_from_room(&mut self, reason: RemovalReason) {
         self.pending_move_notice = None;
+        // On another device the same account is still in the room.
+        if reason != RemovalReason::JoinedElsewhere {
+            self.forget_self_in_room();
+        }
+        self.last_refresh = None;
         if !matches!(self.screen, Screen::Onboarding | Screen::Lobby) {
             self.leave_to_lobby();
         }
