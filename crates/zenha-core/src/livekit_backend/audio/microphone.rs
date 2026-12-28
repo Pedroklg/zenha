@@ -91,8 +91,7 @@ impl LocalSpeaker {
     }
 
     fn silenced(&self) -> bool {
-        self.flags.microphone_muted.load(Ordering::Relaxed)
-            || self.flags.output_muted.load(Ordering::Relaxed)
+        self.flags.silenced()
     }
 
     fn report(&mut self, voice: bool) {
@@ -329,9 +328,7 @@ impl EchoCanceller {
         let render = apm.clone();
         let reference =
             ShareAudioCapture::start(AudioScope::Process(std::process::id()), move |frame| {
-                if flags.microphone_muted.load(Ordering::Relaxed)
-                    || flags.output_muted.load(Ordering::Relaxed)
-                {
+                if flags.silenced() && !flags.mic_meter.load(Ordering::Relaxed) {
                     return;
                 }
                 let mut frame = frame.to_vec();
@@ -366,16 +363,67 @@ impl EchoCanceller {
     }
 }
 
+/// Cleans each captured frame and queues it for sending. While silenced nothing is queued, and
+/// the frame is only processed if the interface is showing the level.
+fn frame_handler(
+    mut speaker: LocalSpeaker,
+    mut denoiser: MicDenoiser,
+    gate_profile: GateProfile,
+    canceller: Option<EchoCanceller>,
+    mut leak: Option<EchoTest>,
+    mut tone: Option<ToneGenerator>,
+    tx: mpsc::Sender<Vec<i16>>,
+) -> impl FnMut(&mut [i16]) {
+    let mut apm = AudioProcessingModule::new(false, true, true, false);
+    let mut gate = NoiseGate::with_profile(gate_profile);
+    let mut meter = LevelMeter::default();
+    move |frame: &mut [i16]| {
+        let silenced = speaker.silenced();
+        let metering = speaker.flags.mic_meter.load(Ordering::Relaxed);
+        if silenced && !metering {
+            speaker.report(false);
+            return;
+        }
+        if let Some(leak) = &mut leak {
+            leak.replace_microphone(frame);
+        }
+        if let Some(canceller) = &canceller {
+            canceller.process(frame);
+        }
+        if let Some(leak) = &mut leak {
+            leak.measure(frame);
+        }
+        let speech = denoiser.process(frame, &mut gate);
+        if let Err(err) = apm.process_stream(frame, CAPTURE_SAMPLE_RATE as i32, 1) {
+            tracing::debug!(%err, "gain control failed for a frame");
+        }
+        let threshold = gate_threshold(speaker.flags.noise_gate.load(Ordering::Relaxed));
+        let reading = gate.process(frame, threshold, speech);
+        speaker.report(enhanced_voice(reading, threshold));
+        if let Some((level_db, gate_open)) = meter.push_if(reading, metering) {
+            let _ = speaker.events.send(BackendEvent::MicLevel {
+                level_db,
+                gate_open,
+            });
+        }
+        if silenced {
+            return;
+        }
+        if let Some(tone) = &mut tone {
+            tone.fill(frame);
+        }
+        // A full queue means the sender stalled; dropping keeps the delay bounded.
+        let _ = tx.try_send(frame.to_vec());
+    }
+}
+
 /// Own capture, gain control and neural noise suppression, pushed as a manual audio source.
 async fn publish_enhanced(
     room: &Room,
     input: Option<String>,
     mode: NoiseSuppression,
-    mut speaker: LocalSpeaker,
+    speaker: LocalSpeaker,
 ) -> Option<EnhancedMic> {
-    let events = speaker.events.clone();
-    let noise_gate = speaker.flags.noise_gate.clone();
-    let mic_meter = speaker.flags.mic_meter.clone();
     let echo_test = echo_test_gain();
     let echo = echo_test.is_some() || speaker.flags.echo_cancellation.load(Ordering::SeqCst);
     let source = NativeAudioSource::new(
@@ -403,7 +451,7 @@ async fn publish_enhanced(
     }
 
     // Build and optimize the neural model off the real-time capture thread.
-    let (mut denoiser, gate_profile) = blocking(move || MicDenoiser::build(mode))
+    let (denoiser, gate_profile) = blocking(move || MicDenoiser::build(mode))
         .await
         .unwrap_or_else(|err| {
             tracing::warn!(
@@ -416,51 +464,14 @@ async fn publish_enhanced(
         });
 
     let (tx, mut rx) = mpsc::channel::<Vec<i16>>(ENHANCED_BACKLOG_FRAMES);
-    let mut tone = enhanced_test_tone();
+    let tone = enhanced_test_tone();
     if tone.is_some() {
         tracing::info!("enhanced microphone replaced by the diagnostic tone");
     }
     let capture = MicCapture::start(input, move || {
-        let mut apm = AudioProcessingModule::new(false, true, true, false);
         let canceller = echo.then(|| EchoCanceller::start(Arc::clone(&speaker.flags)));
-        let mut leak = echo_test.map(EchoTest::start);
-        let mut gate = NoiseGate::with_profile(gate_profile);
-        let mut meter = LevelMeter::default();
-        move |frame: &mut [i16]| {
-            if speaker.silenced() {
-                speaker.report(false);
-                return;
-            }
-            if let Some(leak) = &mut leak {
-                leak.replace_microphone(frame);
-            }
-            if let Some(canceller) = &canceller {
-                canceller.process(frame);
-            }
-            if let Some(leak) = &mut leak {
-                leak.measure(frame);
-            }
-            let speech = denoiser.process(frame, &mut gate);
-            if let Err(err) = apm.process_stream(frame, CAPTURE_SAMPLE_RATE as i32, 1) {
-                tracing::debug!(%err, "gain control failed for a frame");
-            }
-            let threshold = gate_threshold(noise_gate.load(Ordering::Relaxed));
-            let reading = gate.process(frame, threshold, speech);
-            speaker.report(enhanced_voice(reading, threshold));
-            if let Some((level_db, gate_open)) =
-                meter.push_if(reading, mic_meter.load(Ordering::Relaxed))
-            {
-                let _ = events.send(BackendEvent::MicLevel {
-                    level_db,
-                    gate_open,
-                });
-            }
-            if let Some(tone) = &mut tone {
-                tone.fill(frame);
-            }
-            // A full queue means the sender stalled; dropping keeps the delay bounded.
-            let _ = tx.try_send(frame.to_vec());
-        }
+        let leak = echo_test.map(EchoTest::start);
+        frame_handler(speaker, denoiser, gate_profile, canceller, leak, tone, tx)
     });
     let pump = tokio::spawn(async move {
         while let Some(samples) = rx.recv().await {
@@ -570,13 +581,88 @@ async fn tone_loop(source: NativeAudioSource, hz: f64, amplitude: f64) {
 
 #[cfg(test)]
 mod tests {
-    use livekit::webrtc::native::apm::AudioProcessingModule;
+    use super::*;
 
     const FRAME: usize = 480;
 
     fn rms(samples: &[i16]) -> f64 {
         let sum: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
         (sum / samples.len().max(1) as f64).sqrt()
+    }
+
+    /// Feeds one second of a loud tone and returns the frames sent and the levels reported.
+    fn run_microphone(flags: Flags) -> (usize, Vec<i8>) {
+        let (events, mut reported) = mpsc::unbounded_channel();
+        let (tx, mut sent) = mpsc::channel(100);
+        let speaker = LocalSpeaker {
+            speech: LocalSpeech::default(),
+            identity: "me".to_owned(),
+            events,
+            flags: Arc::new(flags),
+        };
+        let mut handle = frame_handler(
+            speaker,
+            MicDenoiser::Rnnoise(Box::default()),
+            GateProfile::RNNOISE,
+            None,
+            None,
+            None,
+            tx,
+        );
+        let mut voice = ToneGenerator::new(300.0, 0.5, CAPTURE_SAMPLE_RATE);
+        for _ in 0..100 {
+            let mut frame = vec![0i16; FRAME];
+            voice.fill(&mut frame);
+            handle(&mut frame);
+        }
+        let frames = std::iter::from_fn(|| sent.try_recv().ok()).count();
+        let levels = std::iter::from_fn(|| reported.try_recv().ok())
+            .filter_map(|event| match event {
+                BackendEvent::MicLevel { level_db, .. } => Some(level_db),
+                BackendEvent::SpeakingChanged { speaking, .. } => {
+                    assert!(!speaking || frames > 0, "a silenced microphone spoke");
+                    None
+                }
+                _ => None,
+            })
+            .collect();
+        (frames, levels)
+    }
+
+    #[test]
+    fn a_silenced_microphone_reports_its_level_but_sends_nothing() {
+        for (muted, deafened) in [(true, false), (false, true), (true, true)] {
+            let (frames, levels) = run_microphone(Flags {
+                microphone_muted: muted.into(),
+                output_muted: deafened.into(),
+                mic_meter: Arc::new(true.into()),
+                ..Flags::default()
+            });
+            assert_eq!(frames, 0, "muted {muted}, deafened {deafened}");
+            assert!(
+                levels.iter().any(|&db| db > -60),
+                "muted {muted}, deafened {deafened}: {levels:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_silenced_microphone_stays_idle_while_the_meter_is_off() {
+        let (frames, levels) = run_microphone(Flags {
+            microphone_muted: true.into(),
+            ..Flags::default()
+        });
+        assert_eq!((frames, levels.len()), (0, 0));
+    }
+
+    #[test]
+    fn an_open_microphone_sends_every_frame_and_reports_its_level() {
+        let (frames, levels) = run_microphone(Flags {
+            mic_meter: Arc::new(true.into()),
+            ..Flags::default()
+        });
+        assert_eq!(frames, 100);
+        assert!(!levels.is_empty());
     }
 
     /// Simulated room: the microphone hears the played sound 40 ms later at a third of its level.
