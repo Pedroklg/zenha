@@ -1,5 +1,6 @@
 use super::mic::{
-    MicMeterView, gate_db_at, meter_fraction, mic_meter_view, step_gate_db, threshold_marker_x,
+    MicMeterView, gate_db_at, gate_status_label, meter_fraction, mic_meter_view, step_gate_db,
+    threshold_marker_x,
 };
 use super::*;
 use crate::platform::settings::NoiseMode;
@@ -15,35 +16,35 @@ fn meter_maps_minus_70_to_0_db_onto_the_bar() {
 }
 
 #[test]
-fn mic_meter_view_selects_message_or_level_by_room_and_mute_state() {
+fn mic_meter_view_selects_message_or_level() {
     let level = MicLevelView {
         level_db: -35,
         gate_open: true,
     };
     assert_eq!(
-        mic_meter_view(false, false, None),
+        mic_meter_view(false, None),
         MicMeterView::Message("Entre em uma sala para ver o nível do microfone.")
     );
     assert_eq!(
-        mic_meter_view(false, true, Some(level)),
+        mic_meter_view(false, Some(level)),
         MicMeterView::Message("Entre em uma sala para ver o nível do microfone.")
     );
     assert_eq!(
-        mic_meter_view(true, true, None),
-        MicMeterView::Message("Microfone desligado.")
-    );
-    assert_eq!(
-        mic_meter_view(true, true, Some(level)),
-        MicMeterView::Message("Microfone desligado.")
-    );
-    assert_eq!(
-        mic_meter_view(true, false, None),
+        mic_meter_view(true, None),
         MicMeterView::Message("Aguardando sinal do microfone…")
     );
     assert_eq!(
-        mic_meter_view(true, false, Some(level)),
+        mic_meter_view(true, Some(level)),
         MicMeterView::Level(level)
     );
+}
+
+#[test]
+fn gate_status_says_what_would_happen_while_muted() {
+    assert_eq!(gate_status_label(true, false), "Passando");
+    assert_eq!(gate_status_label(false, false), "Cortado");
+    assert_eq!(gate_status_label(true, true), "Mutado: sua voz passaria");
+    assert_eq!(gate_status_label(false, true), "Mutado: seria cortado");
 }
 
 #[test]

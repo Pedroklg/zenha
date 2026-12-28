@@ -805,14 +805,14 @@ fn settings_mic_meter_messages_for_lobby_waiting_and_muted_states() {
             gate_open: true,
         });
     harness.run_steps(2);
-    assert!(harness.query_by_label("Microfone desligado.").is_some());
+    assert!(harness.query_by_label("Mutado: sua voz passaria").is_some());
     assert!(harness.query_by_label("Passando").is_none());
 
     harness
         .state_mut()
         .dispatch(&ctx, vec![UserAction::ToggleMute]);
     harness.run_steps(2);
-    assert!(harness.query_by_label("Microfone desligado.").is_none());
+    assert!(harness.query_by_label("Mutado: sua voz passaria").is_none());
     assert!(harness.query_by_label("Passando").is_some());
 }
 
