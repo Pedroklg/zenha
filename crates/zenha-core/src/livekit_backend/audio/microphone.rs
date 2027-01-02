@@ -14,6 +14,7 @@ use livekit::webrtc::stats::RtcStats;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::time::MissedTickBehavior;
 
+use super::devices::set_engine_capture;
 use super::{EnhancedMic, Microphone, Selection};
 use crate::api::NoiseSuppression;
 use crate::audio::dpdfnet::{BudgetGuard, DpdfnetDenoiser};
@@ -56,10 +57,12 @@ pub(in crate::livekit_backend) async fn publish_selected_microphone(
         )
         .await
         {
+            set_engine_capture(false).await;
             return Microphone::Enhanced { _mic: mic };
         }
         tracing::warn!("enhanced microphone unavailable, falling back to the platform one");
     }
+    set_engine_capture(true).await;
     match publish_microphone(room, audio).await {
         Some(track) => Microphone::Platform {
             _speech: watch_speech(track, LocalSpeaker::new(room, events, flags)),

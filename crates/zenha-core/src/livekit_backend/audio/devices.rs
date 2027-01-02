@@ -8,6 +8,7 @@ use livekit::webrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 
 use crate::api::{AudioDevice, NoiseSuppression, SessionError};
 use crate::backend::support::{audio_device, unique_devices};
+use crate::livekit_backend::room::blocking;
 
 use super::Selection;
 
@@ -165,6 +166,18 @@ pub(in crate::livekit_backend) fn stop_engine_output() {
     factory.enable_builtin_aec(false);
     if !(factory.init_playout() && factory.start_playout()) {
         tracing::warn!("could not start the engine's silent voice clock");
+    }
+}
+
+/// The engine opens the microphone for any published voice, even one the app captures itself.
+pub(super) async fn set_engine_capture(enabled: bool) {
+    let switched = blocking(move || {
+        LkRuntime::instance()
+            .pc_factory()
+            .set_adm_recording_enabled(enabled);
+    });
+    if let Err(err) = switched.await {
+        tracing::warn!(%err, enabled, "could not switch the engine's microphone capture");
     }
 }
 
