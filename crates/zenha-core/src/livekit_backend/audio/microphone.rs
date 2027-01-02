@@ -19,7 +19,9 @@ use super::{EnhancedMic, Microphone, Selection};
 use crate::api::NoiseSuppression;
 use crate::audio::dpdfnet::{BudgetGuard, DpdfnetDenoiser};
 use crate::audio::mic_capture::{CAPTURE_SAMPLE_RATE, MicCapture};
-use crate::audio::noise::{Denoiser, GateProfile, NoiseGate, RnnoiseDenoiser};
+use crate::audio::noise::{
+    Denoiser, GateProfile, GateReading, NoiseGate, QuietWatch, RnnoiseDenoiser, level_db,
+};
 use crate::audio::share_audio::{
     AudioScope, SHARE_AUDIO_CHANNELS, SHARE_AUDIO_SAMPLE_RATE, ShareAudioCapture,
 };
@@ -366,19 +368,78 @@ impl EchoCanceller {
     }
 }
 
+const INITIAL_GAIN_DB: f32 = 15.0;
+const GAIN_MARGIN_DB: f32 = 2.0;
+const GAIN_SMOOTHING: f32 = 0.1;
+const GAIN_FLOOR_DB: f32 = -75.0;
+
+/// Noise suppression, gain control and gate, in the order the published audio goes through them.
+struct Cleaner {
+    denoiser: MicDenoiser,
+    apm: AudioProcessingModule,
+    gate: NoiseGate,
+    quiet: QuietWatch,
+    gain_db: f32,
+}
+
+impl Cleaner {
+    fn new(denoiser: MicDenoiser, gate_profile: GateProfile) -> Self {
+        Self {
+            denoiser,
+            apm: AudioProcessingModule::new(false, true, true, false),
+            gate: NoiseGate::with_profile(gate_profile),
+            quiet: QuietWatch::default(),
+            gain_db: INITIAL_GAIN_DB,
+        }
+    }
+
+    /// `exact` keeps the denoiser running even when nothing would pass the gate.
+    fn process(&mut self, frame: &mut [i16], threshold: Option<f32>, exact: bool) -> GateReading {
+        let limit_db = self.rest_limit_db(threshold.filter(|_| !exact));
+        if self.quiet.rest(frame, limit_db) {
+            frame.fill(0);
+            return GateReading::CLOSED;
+        }
+        if let Some(mut skipped) = self.quiet.take_skipped() {
+            self.clean(&mut skipped, threshold);
+        }
+        self.clean(frame, threshold)
+    }
+
+    /// Captured level that could open the closed gate once the gain control raises it.
+    fn rest_limit_db(&self, threshold: Option<f32>) -> Option<f32> {
+        let may_rest = !self.gate.is_open() && matches!(self.denoiser, MicDenoiser::Dpdfnet { .. });
+        threshold
+            .filter(|_| may_rest)
+            .map(|threshold| threshold - self.gain_db - GAIN_MARGIN_DB)
+    }
+
+    fn clean(&mut self, frame: &mut [i16], threshold: Option<f32>) -> GateReading {
+        let speech = self.denoiser.process(frame, &mut self.gate);
+        let before = level_db(frame);
+        if let Err(err) = self
+            .apm
+            .process_stream(frame, CAPTURE_SAMPLE_RATE as i32, 1)
+        {
+            tracing::debug!(%err, "gain control failed for a frame");
+        }
+        if before > GAIN_FLOOR_DB {
+            self.gain_db += (level_db(frame) - before - self.gain_db) * GAIN_SMOOTHING;
+        }
+        self.gate.process(frame, threshold, speech)
+    }
+}
+
 /// Cleans each captured frame and queues it for sending. While silenced nothing is queued, and
 /// the frame is only processed if the interface is showing the level.
 fn frame_handler(
     mut speaker: LocalSpeaker,
-    mut denoiser: MicDenoiser,
-    gate_profile: GateProfile,
+    mut cleaner: Cleaner,
     canceller: Option<EchoCanceller>,
     mut leak: Option<EchoTest>,
     mut tone: Option<ToneGenerator>,
     tx: mpsc::Sender<Vec<i16>>,
 ) -> impl FnMut(&mut [i16]) {
-    let mut apm = AudioProcessingModule::new(false, true, true, false);
-    let mut gate = NoiseGate::with_profile(gate_profile);
     let mut meter = LevelMeter::default();
     move |frame: &mut [i16]| {
         let silenced = speaker.silenced();
@@ -396,12 +457,8 @@ fn frame_handler(
         if let Some(leak) = &mut leak {
             leak.measure(frame);
         }
-        let speech = denoiser.process(frame, &mut gate);
-        if let Err(err) = apm.process_stream(frame, CAPTURE_SAMPLE_RATE as i32, 1) {
-            tracing::debug!(%err, "gain control failed for a frame");
-        }
         let threshold = gate_threshold(speaker.flags.noise_gate.load(Ordering::Relaxed));
-        let reading = gate.process(frame, threshold, speech);
+        let reading = cleaner.process(frame, threshold, metering);
         speaker.report(enhanced_voice(reading, threshold));
         if let Some((level_db, gate_open)) = meter.push_if(reading, metering) {
             let _ = speaker.events.send(BackendEvent::MicLevel {
@@ -474,7 +531,8 @@ async fn publish_enhanced(
     let capture = MicCapture::start(input, move || {
         let canceller = echo.then(|| EchoCanceller::start(Arc::clone(&speaker.flags)));
         let leak = echo_test.map(EchoTest::start);
-        frame_handler(speaker, denoiser, gate_profile, canceller, leak, tone, tx)
+        let cleaner = Cleaner::new(denoiser, gate_profile);
+        frame_handler(speaker, cleaner, canceller, leak, tone, tx)
     });
     let pump = tokio::spawn(async move {
         while let Some(samples) = rx.recv().await {
@@ -605,8 +663,7 @@ mod tests {
         };
         let mut handle = frame_handler(
             speaker,
-            MicDenoiser::Rnnoise(Box::default()),
-            GateProfile::RNNOISE,
+            Cleaner::new(MicDenoiser::Rnnoise(Box::default()), GateProfile::RNNOISE),
             None,
             None,
             None,
@@ -702,5 +759,24 @@ mod tests {
             reduction_db > 20.0,
             "echo only reduced by {reduction_db:.1} dB"
         );
+    }
+
+    #[test]
+    fn the_denoiser_only_rests_below_what_the_gain_could_lift_over_the_gate() {
+        let build = |mode| {
+            let (denoiser, profile) = MicDenoiser::build(mode);
+            Cleaner::new(denoiser, profile)
+        };
+        let mut cleaner = build(NoiseSuppression::Enhanced);
+        cleaner.gain_db = 30.0;
+        assert_eq!(cleaner.rest_limit_db(Some(-45.0)), Some(-77.0));
+        assert_eq!(cleaner.rest_limit_db(None), None);
+
+        cleaner.gate.process(&mut [3000; 480], Some(-45.0), None);
+        assert!(cleaner.gate.is_open());
+        assert_eq!(cleaner.rest_limit_db(Some(-45.0)), None);
+
+        let light = build(NoiseSuppression::Reduced);
+        assert_eq!(light.rest_limit_db(Some(-45.0)), None);
     }
 }

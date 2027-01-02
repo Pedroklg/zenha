@@ -170,6 +170,13 @@ pub struct GateReading {
     pub open: bool,
 }
 
+impl GateReading {
+    pub const CLOSED: Self = Self {
+        level_db: SILENCE_DB,
+        open: false,
+    };
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GateProfile {
     /// Consecutive frames meeting the open condition before a closed gate opens.
@@ -222,6 +229,10 @@ impl NoiseGate {
             delay: [[0; DENOISE_FRAME]; MAX_LOOKAHEAD_FRAMES],
             head: 0,
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     pub fn profile(&self) -> GateProfile {
@@ -318,13 +329,48 @@ impl NoiseGate {
     }
 }
 
+/// Resting earlier leaves the denoiser's state unsettled, and it then cuts parts of a whisper.
+const QUIET_AFTER_FRAMES: u32 = 500;
+
+/// Tells when a costly denoiser can rest because no frame is loud enough to open the gate.
+#[derive(Default)]
+pub struct QuietWatch {
+    quiet_frames: u32,
+    skipped: Option<[i16; DENOISE_FRAME]>,
+}
+
+impl QuietWatch {
+    /// True when the denoiser may skip this frame. A level of `limit_db` could open the gate;
+    /// `None` never rests.
+    pub fn rest(&mut self, frame: &[i16], limit_db: Option<f32>) -> bool {
+        let Ok(frame) = <&[i16; DENOISE_FRAME]>::try_from(frame) else {
+            return false;
+        };
+        if limit_db.is_none_or(|limit| level_db(frame) >= limit) {
+            self.quiet_frames = 0;
+            return false;
+        }
+        if self.quiet_frames < QUIET_AFTER_FRAMES {
+            self.quiet_frames += 1;
+            return false;
+        }
+        self.skipped = Some(*frame);
+        true
+    }
+
+    /// The last frame skipped, which must go through the denoiser before the next one.
+    pub fn take_skipped(&mut self) -> Option<[i16; DENOISE_FRAME]> {
+        self.skipped.take()
+    }
+}
+
 impl Default for NoiseGate {
     fn default() -> Self {
         Self::new()
     }
 }
 
-fn level_db(frame: &[i16]) -> f32 {
+pub fn level_db(frame: &[i16]) -> f32 {
     let energy: f32 = frame.iter().map(|s| f32::from(*s).powi(2)).sum();
     let rms = (energy / frame.len() as f32).sqrt();
     if rms <= 0.0 {
@@ -594,5 +640,39 @@ mod tests {
             }
         );
         assert!(frame.iter().all(|s| *s == 5));
+    }
+
+    fn rested(watch: &mut QuietWatch, frame: &[i16], limit_db: Option<f32>, count: u32) -> u32 {
+        (0..count)
+            .map(|_| u32::from(watch.rest(frame, limit_db)))
+            .sum()
+    }
+
+    #[test]
+    fn quiet_watch_rests_after_a_long_silence_and_wakes_at_once() {
+        let quiet = [30i16; DENOISE_FRAME];
+        let voice = [300i16; DENOISE_FRAME];
+        let limit = Some(-50.0);
+        let mut watch = QuietWatch::default();
+        assert_eq!(rested(&mut watch, &quiet, limit, QUIET_AFTER_FRAMES), 0);
+        assert_eq!(rested(&mut watch, &quiet, limit, 50), 50);
+        assert!(!watch.rest(&voice, limit));
+        assert_eq!(watch.take_skipped(), Some(quiet));
+        assert_eq!(watch.take_skipped(), None);
+        assert_eq!(rested(&mut watch, &quiet, limit, QUIET_AFTER_FRAMES), 0);
+        assert!(watch.rest(&quiet, limit));
+        assert!(!watch.rest(&quiet, None));
+    }
+
+    #[test]
+    fn quiet_watch_never_rests_while_a_frame_could_open_the_gate() {
+        let quiet = [30i16; DENOISE_FRAME];
+        let mut watch = QuietWatch::default();
+        assert_eq!(rested(&mut watch, &quiet, None, 1200), 0);
+        assert_eq!(rested(&mut watch, &quiet, Some(-70.0), 1200), 0);
+        for _ in 0..10 {
+            assert_eq!(rested(&mut watch, &quiet, Some(-50.0), 400), 0);
+            assert!(!watch.rest(&[300; DENOISE_FRAME], Some(-50.0)));
+        }
     }
 }
