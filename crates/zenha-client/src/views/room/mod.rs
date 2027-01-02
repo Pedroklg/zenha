@@ -313,17 +313,13 @@ pub fn show_lobby(
 }
 
 fn local_display_name<'a>(participants: &'a [ParticipantView], local_identity: &'a str) -> &'a str {
+    let fallback = if local_identity.is_empty() {
+        "Você"
+    } else {
+        local_identity
+    };
     participants
         .iter()
         .find(|p| !local_identity.is_empty() && p.identity == local_identity)
-        .map_or_else(
-            || {
-                if local_identity.is_empty() {
-                    "Você"
-                } else {
-                    local_identity
-                }
-            },
-            |p| p.name.as_str(),
-        )
+        .map_or(fallback, |p| p.name.as_str())
 }
