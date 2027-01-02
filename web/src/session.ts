@@ -654,7 +654,11 @@ export class Session extends Store {
   }
 
   async toggleMuted() {
-    if (this.deafened) return;
+    if (this.deafened) {
+      this.#mutedBeforeDeafen = false;
+      this.toggleDeafened();
+      return;
+    }
     this.muted = this.listenOnly ? false : !this.muted;
     void playCue(this.muted ? "muted" : "unmuted", this.preferences.speaker);
     this.changed();

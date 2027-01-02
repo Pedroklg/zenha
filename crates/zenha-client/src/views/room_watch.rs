@@ -143,19 +143,14 @@ pub(super) fn fullscreen_watch(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
 
-                    let mute_tip = if state.muted {
+                    let mute_tip = if state.deafened {
+                        "Ligar microfone e fone"
+                    } else if state.muted {
                         "Ligar microfone"
                     } else {
                         "Desligar microfone"
                     };
-                    let mute_resp = ui.add_enabled_ui(!state.deafened, |ui| {
-                        icons::icon_button(ui, 28.0, icons::mic, state.muted, mute_tip)
-                    });
-                    if mute_resp
-                        .inner
-                        .on_disabled_hover_text("Ligue o fone para mexer no microfone")
-                        .clicked()
-                    {
+                    if icons::icon_button(ui, 28.0, icons::mic, state.muted, mute_tip).clicked() {
                         actions.push(UserAction::ToggleMute);
                     }
 

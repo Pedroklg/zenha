@@ -93,7 +93,7 @@ pub(crate) fn tray_menu_layout(
         },
         Some(voice) => TrayMenuLayout {
             mute: MenuItemSpec {
-                enabled: !voice.deafened,
+                enabled: true,
                 checked: voice.muted || voice.deafened,
             },
             deafen: supports_deafen.then_some(MenuItemSpec {
@@ -938,7 +938,7 @@ mod tests {
             ),
             TrayMenuLayout {
                 mute: MenuItemSpec {
-                    enabled: false,
+                    enabled: true,
                     checked: true,
                 },
                 deafen: Some(MenuItemSpec {

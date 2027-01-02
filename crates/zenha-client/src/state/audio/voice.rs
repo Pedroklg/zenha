@@ -29,14 +29,10 @@ impl LobbyVoiceState {
 
 pub(in crate::state) fn toggle_mute_fields(
     muted: &mut bool,
-    deafened: bool,
     mic_sent: &mut bool,
     ptt_active: bool,
     mode: VoiceMode,
 ) -> Vec<UiCommand> {
-    if deafened {
-        return Vec::new();
-    }
     *muted = !*muted;
     let cue = if *muted { Cue::Muted } else { Cue::Unmuted };
     let effective = *muted || (mode == VoiceMode::PushToTalk && !ptt_active);
@@ -100,9 +96,18 @@ impl AppState {
             .flatten()
     }
 
+    /// While deafened, asking for the microphone turns the sound back on too.
     pub(in crate::state) fn toggle_mute(&mut self) -> Vec<UiCommand> {
         let mode = self.audio.voice_mode;
         match &mut self.screen {
+            Screen::InRoom(room) if room.deafened => {
+                room.muted_before_deafen = false;
+                self.toggle_deafen()
+            }
+            Screen::Lobby if self.lobby_voice.deafened => {
+                self.lobby_voice.muted_before_deafen = false;
+                self.toggle_deafen()
+            }
             Screen::InRoom(room) => {
                 let commands = room.toggle_mute(mode);
                 self.session_mic_sent = room.mic_sent;
@@ -110,7 +115,6 @@ impl AppState {
             }
             Screen::Lobby => toggle_mute_fields(
                 &mut self.lobby_voice.muted,
-                self.lobby_voice.deafened,
                 &mut self.session_mic_sent,
                 false,
                 mode,
@@ -185,7 +189,6 @@ mod tests {
             ]
         );
         assert!(room(&state).deafened && room(&state).muted);
-        assert!(state.handle_action(UserAction::ToggleMute).is_empty());
         assert_eq!(
             state.handle_action(UserAction::ToggleDeafen),
             vec![
@@ -210,7 +213,55 @@ mod tests {
     }
 
     #[test]
-    fn mute_and_deafen_cues_cover_all_transitions_and_skip_ignored_mute_and_join() {
+    fn unmuting_while_deafened_turns_everything_on() {
+        let everything_on = vec![
+            UiCommand::SetDeafened(false),
+            UiCommand::SetMuted(false),
+            UiCommand::PlayCue(Cue::Undeafened),
+        ];
+        for muted_first in [false, true] {
+            for unmute in [
+                UserAction::ToggleMute,
+                UserAction::HotkeyPressed(HotkeyAction::ToggleMute),
+            ] {
+                let mut state = state_with_code();
+                in_room(&mut state);
+                if muted_first {
+                    state.handle_action(UserAction::ToggleMute);
+                }
+                state.handle_action(UserAction::ToggleDeafen);
+                assert_eq!(state.handle_action(unmute), everything_on);
+                assert!(!room(&state).muted && !room(&state).deafened);
+                assert!(!state.session_deafened && !state.session_mic_sent);
+            }
+        }
+
+        let mut lobby = AppState::new(&valid_settings(), Some("segredo".to_owned()));
+        lobby.handle_action(UserAction::ToggleMute);
+        lobby.handle_action(UserAction::ToggleDeafen);
+        assert_eq!(lobby.handle_action(UserAction::ToggleMute), everything_on);
+        assert!(!lobby.lobby_voice.muted && !lobby.lobby_voice.deafened);
+    }
+
+    #[test]
+    fn unmuting_while_deafened_keeps_push_to_talk_closed() {
+        let mut state = state_with_code();
+        in_room(&mut state);
+        state.handle_action(UserAction::SelectVoiceMode(VoiceMode::PushToTalk));
+        state.handle_action(UserAction::ToggleDeafen);
+        assert_eq!(
+            state.handle_action(UserAction::ToggleMute),
+            vec![
+                UiCommand::SetDeafened(false),
+                UiCommand::SetMuted(true),
+                UiCommand::PlayCue(Cue::Undeafened)
+            ]
+        );
+        assert!(!room(&state).muted && !room(&state).deafened);
+    }
+
+    #[test]
+    fn mute_and_deafen_cues_cover_all_transitions_and_skip_join() {
         let mut state = state_with_code();
         state.muted_on_join = true;
         let onboarding_cmds = state.handle_action(UserAction::SubmitOnboarding);
@@ -243,12 +294,6 @@ mod tests {
                 UiCommand::SetMuted(true),
                 UiCommand::PlayCue(Cue::Deafened)
             ]
-        );
-        assert!(state.handle_action(UserAction::ToggleMute).is_empty());
-        assert!(
-            state
-                .handle_action(UserAction::HotkeyPressed(HotkeyAction::ToggleMute))
-                .is_empty()
         );
         assert_eq!(
             state.handle_action(UserAction::ToggleDeafen),
