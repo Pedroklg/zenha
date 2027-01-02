@@ -7221,7 +7221,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "image",
 ]
@@ -7368,7 +7368,7 @@ dependencies = [
 
 [[package]]
 name = "zenha-client"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7393,7 +7393,7 @@ dependencies = [
 
 [[package]]
 name = "zenha-core"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "async-trait",
  "cc",
@@ -7416,7 +7416,7 @@ dependencies = [
 
 [[package]]
 name = "zenha-e2e"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "anyhow",
  "serde",
@@ -7431,7 +7431,7 @@ dependencies = [
 
 [[package]]
 name = "zenha-protocol"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "serde",
  "serde_json",
@@ -7440,7 +7440,7 @@ dependencies = [
 
 [[package]]
 name = "zenha-server"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "anyhow",
  "argon2",
