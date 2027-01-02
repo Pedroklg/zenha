@@ -44,7 +44,7 @@ pub struct RoomState {
     pub(super) connection_lost_cued: bool,
     pub muted: bool,
     pub deafened: bool,
-    muted_before_deafen: bool,
+    pub(super) muted_before_deafen: bool,
     pub ptt_held: bool,
     pub ptt_release_at: Option<Instant>,
     pub mic_sent: bool,
@@ -120,13 +120,7 @@ impl RoomState {
 
     pub(super) fn toggle_mute(&mut self, mode: VoiceMode) -> Vec<UiCommand> {
         let ptt_active = self.ptt_active();
-        toggle_mute_fields(
-            &mut self.muted,
-            self.deafened,
-            &mut self.mic_sent,
-            ptt_active,
-            mode,
-        )
+        toggle_mute_fields(&mut self.muted, &mut self.mic_sent, ptt_active, mode)
     }
 
     pub(super) fn toggle_deafen(&mut self, mode: VoiceMode) -> Vec<UiCommand> {

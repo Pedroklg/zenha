@@ -408,17 +408,14 @@ pub(super) fn user_footer(ui: &mut egui::Ui, user: SidebarUser<'_>, actions: &mu
                         actions.push(UserAction::ToggleDeafen);
                     }
 
-                    let mute_tip = if user.muted {
+                    let mute_tip = if user.deafened {
+                        "Ligar microfone e fone"
+                    } else if user.muted {
                         "Ligar microfone"
                     } else {
                         "Desligar microfone"
                     };
-                    let mute_resp = ui.add_enabled_ui(!user.deafened, |ui| {
-                        icons::icon_button(ui, FOOTER_BUTTON_SIZE, icons::mic, user.muted, mute_tip)
-                    });
-                    if mute_resp
-                        .inner
-                        .on_disabled_hover_text("Ligue o fone para mexer no microfone")
+                    if icons::icon_button(ui, FOOTER_BUTTON_SIZE, icons::mic, user.muted, mute_tip)
                         .clicked()
                     {
                         actions.push(UserAction::ToggleMute);
