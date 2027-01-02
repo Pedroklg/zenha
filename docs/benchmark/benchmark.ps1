@@ -1,7 +1,8 @@
 <#
 Measures the CPU, memory and GPU use of the Zenha client on this PC. See ../benchmark.md.
 Needs a local server, ffplay in the PATH and the release builds of zenha-client and zenha-e2e.
-It opens windows on the screen for about three minutes, with its own settings folder.
+It opens windows on the screen for about four minutes, with its own settings folder.
+-Talking measures only the voice call, with the noise gate off: the noise suppression never rests, as while you talk.
 #>
 param(
   [Parameter(Mandatory)] [string]$Server,
@@ -12,7 +13,8 @@ param(
   [int]$Friends = 4,
   [int]$Seconds = 12,
   [int]$Left = 60,
-  [int]$Top = 60
+  [int]$Top = 60,
+  [switch]$Talking
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -42,6 +44,7 @@ $NoActivate = 0x10
 $KeepPlace = 0x13
 $WmClose = 0x10
 $BitrateRampSeconds = 25
+$SettleSeconds = 10
 $Work = Join-Path ([IO.Path]::GetTempPath()) "zenha-benchmark-$PID"
 $Children = [Collections.Generic.List[Diagnostics.Process]]::new()
 $Bots = [Collections.Generic.List[object]]::new()
@@ -125,7 +128,7 @@ function Select-Tile($window, $title) {
   Push-Node $tile
 }
 function Measure-Client($process, $scenario) {
-  Start-Sleep -Seconds 5
+  Start-Sleep -Seconds $SettleSeconds
   $memory = @(); $private = @(); $gpu = @()
   $process.Refresh()
   $before = $process.TotalProcessorTime
@@ -157,8 +160,9 @@ if ((cmdkey /list) -match "=$([regex]::Escape($Server))\.") {
   throw "This PC already has an account on $Server. Use a local server made for the benchmark."
 }
 New-Item -ItemType Directory -Force "$Work\config", "$Work\temp" | Out-Null
-@{ display_name = 'Benchmark'; token_server_url = $Server; room_sounds = $false; stream_volume = 0 } |
-  ConvertTo-Json | Set-Content "$Work\config\settings.json"
+$settings = @{ display_name = 'Benchmark'; token_server_url = $Server; room_sounds = $false; stream_volume = 0 }
+if ($Talking) { $settings.noise_gate_threshold_db = $null }
+$settings | ConvertTo-Json | Set-Content "$Work\config\settings.json"
 $link = "zenha://entrar?servidor=$([uri]::EscapeDataString($Server))&senha=$([uri]::EscapeDataString($Invite))"
 try {
   $client = Start-Child (Resolve-Path $Exe) "`"$link`"" @{ ZENHA_CONFIG_DIR = "$Work\config"; TEMP = "$Work\temp"; TMP = "$Work\temp" }
@@ -173,6 +177,7 @@ try {
   $sharing = Start-Bot 'Transmissor' '--tone 300 --test-pattern --test-pattern-size 1920x1080 --video-codec h264'
   Push-Button $window "Entrar em $Room"
   Measure-Client $client "Voice call, $Friends friends talking"
+  if ($Talking) { return }
 
   Send-Bot $sharing @{ cmd = 'start_share'; preset = '1080p60' }
   Push-Node (Find-Node $window 'Assistir*' 20)
