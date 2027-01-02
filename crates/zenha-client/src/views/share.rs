@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, CornerRadius, Margin, RichText, Sense, Stroke, Vec2};
@@ -73,6 +74,7 @@ impl ThumbnailCache {
 #[derive(Default)]
 pub struct VideoRenderer {
     texture: Option<egui::TextureHandle>,
+    image: Arc<egui::ColorImage>,
     last_seen: u64,
     serial: u64,
     size: (usize, usize),
@@ -82,6 +84,9 @@ pub struct VideoRenderer {
 impl VideoRenderer {
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
+        if paused {
+            self.image = Arc::default();
+        }
     }
 
     pub fn reset(&mut self) {
@@ -115,7 +120,13 @@ impl VideoRenderer {
         if !valid {
             return;
         }
-        let image = egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], bytes);
+        let size = [frame.width, frame.height];
+        // Frames are opaque, and egui lets go of the image once it is uploaded.
+        match Arc::get_mut(&mut self.image) {
+            Some(image) if image.resolution() == size => image.as_raw_mut().copy_from_slice(bytes),
+            _ => self.image = Arc::new(egui::ColorImage::from_rgba_premultiplied(size, bytes)),
+        }
+        let image = Arc::clone(&self.image);
         match &mut self.texture {
             Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
             None => {
@@ -411,7 +422,7 @@ fn target_tile(
 }
 
 #[cfg(test)]
-mod picker_tests {
+mod tests {
     use egui_kittest::Harness;
 
     use super::*;
@@ -553,5 +564,42 @@ mod picker_tests {
         harness.key_press(egui::Key::Escape);
         harness.run_steps(2);
         assert!(!harness.state().0.open);
+    }
+
+    struct NewFrameEveryTime;
+
+    impl crate::ui_model::FrameFeed for NewFrameEveryTime {
+        fn take_newer(&self, last_seen: &mut u64) -> Option<crate::ui_model::UiFrame> {
+            *last_seen += 1;
+            Some(crate::ui_model::UiFrame {
+                width: 2,
+                height: 1,
+                rgba: Arc::new(vec![*last_seen as u8, 2, 3, 255, 5, 6, 7, 255]),
+            })
+        }
+    }
+
+    #[test]
+    fn video_frames_share_one_buffer_until_the_window_is_hidden() {
+        let feed = FeedHandle(Arc::new(NewFrameEveryTime));
+        let mut renderer = VideoRenderer::default();
+        let ctx = egui::Context::default();
+        let draw = |renderer: &mut VideoRenderer| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                renderer.show_feed(ui, 1, &feed, "");
+            });
+            out.textures_delta.clear();
+            (
+                Arc::as_ptr(&renderer.image),
+                renderer.image.as_raw().to_vec(),
+            )
+        };
+        let (first, pixels) = draw(&mut renderer);
+        assert_eq!(pixels, [1, 2, 3, 255, 5, 6, 7, 255]);
+        let (second, pixels) = draw(&mut renderer);
+        assert_eq!(pixels, [2, 2, 3, 255, 5, 6, 7, 255]);
+        assert_eq!(first, second);
+        renderer.set_paused(true);
+        assert!(renderer.image.as_raw().is_empty());
     }
 }
