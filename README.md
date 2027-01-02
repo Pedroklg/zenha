@@ -40,7 +40,7 @@ Every Zenha server also serves a web app for computers and phones, like [this on
 
 ## Light on the PC
 
-A voice call with four friends uses about 2% of the CPU, 66 MB of memory and no measurable GPU time on a Ryzen 7 5700X3D with a Radeon RX 9060 XT. The [benchmark](docs/benchmark.md) has the other scenarios, the limits of the test and the script to repeat it.
+Listening to four friends in a voice call uses less than 1% of the CPU, 68 MB of memory and no measurable GPU time on a Ryzen 7 5700X3D with a Radeon RX 9060 XT. While you talk, noise suppression takes it to about 2% of the CPU. The [benchmark](docs/benchmark.md) has the other scenarios, the limits of the test and the script to repeat it.
 
 ## Gamers Club
 
