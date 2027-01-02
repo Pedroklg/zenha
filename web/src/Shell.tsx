@@ -369,6 +369,11 @@ function Controls({
   onSettings: () => void;
 }) {
   const silent = session.muted || session.listenOnly;
+  const micLabel = session.deafened
+    ? "Ativar microfone e voltar a ouvir"
+    : silent
+      ? "Ativar microfone"
+      : "Mutar microfone";
   const connected = session.status === "connected";
   const share = session.sharing ? "Parar transmissão" : "Transmitir tela";
   const { pushToTalk, shortcuts } = session.preferences;
@@ -428,9 +433,8 @@ function Controls({
         <button
           type="button"
           className={`icon${silent ? " off" : ""}`}
-          aria-label={silent ? "Ativar microfone" : "Mutar microfone"}
-          title={silent ? "Ativar microfone" : "Mutar microfone"}
-          disabled={session.deafened}
+          aria-label={micLabel}
+          title={micLabel}
           onClick={() => void session.toggleMuted()}
         >
           {silent ? <MicOff /> : <Mic />}
